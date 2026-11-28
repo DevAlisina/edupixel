@@ -1,0 +1,86 @@
+name: Android Native Library (experimental)
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-native-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  jvm-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Compile and test
+        run: |
+          mkdir -p build/classes
+          javac --release 21 -cp 'lib/*' -d build/classes src/*.java tests/LifecycleTest.java
+          java -cp 'build/classes:lib/*' LifecycleTest
+  android:
+    needs: jvm-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NDK_VERSION: '28.2.13676358'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          version: '25.6'
+          distribution: graalvm
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install Android NDK
+        run: |
+          sdkmanager "ndk;$NDK_VERSION"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - name: Check experimental Android target
+        run: |
+          native-image --version
+          native-image --expert-options-all > native-options.txt
+          # A Linux ARM64 library is not an Android library. Never fall back.
+          mkdir -p build/classes dist/arm64-v8a
+          javac -cp 'lib/*' -d build/classes src/*.java native/*.java
+          native-image --shared --no-fallback --target=android-aarch64 --libc=bionic -H:CCompilerPath="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang" -cp "build/classes:$(echo lib/*.jar | tr ' ' ':')" -o dist/arm64-v8a/libedupixel
+      - name: Verify ELF and exported ABI
+        run: |
+          set -euo pipefail
+          so=dist/arm64-v8a/libedupixel.so
+          readelf -h "$so" | grep -E 'Machine:.*AArch64'
+          readelf -d "$so" > dynamic.txt
+          if grep -Eq 'libc\.so\.6|libpthread\.so\.0|ld-linux' dynamic.txt; then exit 1; fi
+          grep -E 'Shared library: \[libc.so\]' dynamic.txt
+          for symbol in edupixel_start edupixel_stop edupixel_is_running edupixel_get_port edupixel_get_last_error edupixel_api_version; do
+            nm -D --defined-only "$so" | grep -E "[[:space:]]${symbol}$"
+          done
+          cp -r public dist/public
+          (cd dist && find . -type f -print0 | sort -z | xargs -0 sha256sum > ../SHA256SUMS)
+          mv SHA256SUMS dist/
+          tar -czf edupixel-android-arm64.tar.gz -C dist .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edupixel-android-arm64
+          path: edupixel-android-arm64.tar.gz
+          if-no-files-found: error
+  release:
+    needs: android
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: edupixel-android-arm64
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "android-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" edupixel-android-arm64.tar.gz --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Experimental Android build ${GITHUB_RUN_NUMBER}" --notes "Experimental ABI build; device runtime compatibility is not verified."
