@@ -110,6 +110,20 @@ guard = '''#if defined(__ANDROID__) && !defined(_GNU_SOURCE)
 p.write_text(s.replace(anchor, guard + anchor, 1))
 PY
 git -C "$jdk" add src/java.base/unix/native/libjava/ProcessImpl_md.c
+
+# The LabsJDK bundled-zlib configuration enables these POSIX header
+# macros for Linux/macOS/AIX, but omits Android. Bionic provides both.
+python3 - "$jdk/make/autoconf/lib-bundled.m4" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+s = p.read_text()
+old = '''    if test "x$OPENJDK_TARGET_OS" = xmacosx -o "x$OPENJDK_TARGET_OS" = xaix -o "x$OPENJDK_TARGET_OS" = xlinux; then
+        LIBZ_CFLAGS="$LIBZ_CFLAGS -DHAVE_UNISTD_H=1 -DHAVE_STDARG_H=1"'''
+new = old.replace('= xlinux; then', '= xlinux -o "x$OPENJDK_TARGET_OS" = xandroid; then')
+assert s.count(old) == 1, "Unexpected bundled zlib configuration"
+p.write_text(s.replace(old, new, 1))
+PY
+git -C "$jdk" add make/autoconf/lib-bundled.m4
 git -C "$jdk" diff --cached --check
 
 # Fail early if the selected NDK cannot declare and link pipe2.
