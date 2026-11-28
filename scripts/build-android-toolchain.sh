@@ -50,12 +50,33 @@ PY
 git -C "$jdk" add make/autoconf/libraries.m4
 for patch in "$work/mobile-static.patch"; do
   test -s "$patch"
-  if ! git -C "$jdk" apply --3way --index "$patch"; then
+  if ! git -C "$jdk" apply --3way --index --exclude=src/hotspot/share/utilities/forbiddenFunctions.hpp "$patch"; then
     echo "::error::Upstream Android port requires a manual backport to $jdk_ref: $patch"
     git -C "$jdk" status --short
     exit 1
   fi
 done
+
+# Backport upstream Bionic guards without replacing JDK 25 macro signatures.
+python3 - "$jdk/src/hotspot/share/utilities/forbiddenFunctions.hpp" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+s = p.read_text()
+def replace_once(old, new):
+    global s
+    if s.count(old) != 1:
+        raise SystemExit("Unexpected forbiddenFunctions.hpp context: " + old)
+    s = s.replace(old, new, 1)
+replace_once('#else\n#include "forbiddenFunctions_posix.hpp"',
+             '#elif !defined(__BIONIC__)\n#include "forbiddenFunctions_posix.hpp"')
+replace_once('FORBID_IMPORTED_NORETURN_C_FUNCTION(void exit(int)',
+             '#if !defined(__BIONIC__)\nFORBID_IMPORTED_NORETURN_C_FUNCTION(void exit(int)')
+replace_once('#endif // SHARE_UTILITIES_FORBIDDENFUNCTIONS_HPP',
+             '#endif // !defined(__BIONIC__)\n#endif // SHARE_UTILITIES_FORBIDDENFUNCTIONS_HPP')
+p.write_text(s)
+PY
+git -C "$jdk" add src/hotspot/share/utilities/forbiddenFunctions.hpp
+git -C "$jdk" diff --cached --check
 
 # Cross-compile native JDK archives; never use a Linux/glibc JDK archive.
 (
