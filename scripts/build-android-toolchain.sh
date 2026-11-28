@@ -31,7 +31,24 @@ git -C "$jdk" fetch --no-tags --depth=1 https://github.com/openjdk/mobile.git \
 # Conflicts are an explicit porting failure, not permission to use JDK 27 binaries.
 git -C "$jdk" diff --binary "$mobile_base" "$mobile_port" -- make src > "$work/mobile-port.patch"
 git -C "$jdk" diff --binary "$mobile_fix_parent" "$mobile_fix" -- make src > "$work/mobile-static.patch"
-for patch in "$work/mobile-port.patch" "$work/mobile-static.patch"; do
+# Keep the LabsJDK headless X11 logic and add the upstream mobile targets.
+# macOS-only native code is irrelevant to this Android build.
+git -C "$jdk" apply --3way --index \
+  --exclude=make/autoconf/libraries.m4 \
+  --exclude=src/java.base/macosx/native/libjava/java_props_macosx.c \
+  "$work/mobile-port.patch"
+python3 - "$jdk/make/autoconf/libraries.m4" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+s = p.read_text()
+old = '     test "x$ENABLE_HEADLESS_ONLY" = xtrue; then'
+new = ('     test "x$OPENJDK_TARGET_OS" = xandroid ||\n'
+       '     test "x$OPENJDK_TARGET_OS" = xios ||\n' + old)
+assert s.count(old) == 1, "Unexpected LabsJDK X11 configuration"
+p.write_text(s.replace(old, new, 1))
+PY
+git -C "$jdk" add make/autoconf/libraries.m4
+for patch in "$work/mobile-static.patch"; do
   test -s "$patch"
   if ! git -C "$jdk" apply --3way --index "$patch"; then
     echo "::error::Upstream Android port requires a manual backport to $jdk_ref: $patch"
