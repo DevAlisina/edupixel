@@ -17,7 +17,10 @@ cc="$bin/aarch64-linux-android32-clang"
 cxx="$bin/aarch64-linux-android32-clang++"
 ar="$bin/llvm-ar"
 nm="$bin/llvm-nm"
-test -x "$cc"
+for tool in "$cc" "$cxx" "$ar" "$nm" "$bin/llvm-strip" \
+    "$bin/llvm-objcopy" "$bin/llvm-objdump" "$bin/llvm-cxxfilt"; do
+  test -x "$tool"
+done
 
 # Do not silently combine different Java/GraalVM releases.
 java -version 2>&1 | grep -F '25.0.5.1'
@@ -32,6 +35,7 @@ git -C "$jdk" fetch --no-tags --depth=1 https://github.com/openjdk/mobile.git \
 git -C "$jdk" diff --binary "$mobile_base" "$mobile_port" -- make src > "$work/mobile-port.patch"
 git -C "$jdk" diff --binary "$mobile_fix_parent" "$mobile_fix" -- make src > "$work/mobile-static.patch"
 # Keep the LabsJDK headless X11 logic and add the upstream mobile targets.
+# Android has no native AWT printing/fontconfig backend in OpenJDK Mobile.
 # macOS-only native code is irrelevant to this Android build.
 git -C "$jdk" apply --3way --index \
   --exclude=make/autoconf/libraries.m4 \
@@ -45,7 +49,19 @@ old = '     test "x$ENABLE_HEADLESS_ONLY" = xtrue; then'
 new = ('     test "x$OPENJDK_TARGET_OS" = xandroid ||\n'
        '     test "x$OPENJDK_TARGET_OS" = xios ||\n' + old)
 assert s.count(old) == 1, "Unexpected LabsJDK X11 configuration"
-p.write_text(s.replace(old, new, 1))
+s = s.replace(old, new, 1)
+# Mobile's java.desktop build excludes AwtLibraries.gmk and
+# ClientLibraries.gmk for Android. Do not probe Linux desktop headers
+# in the Android NDK sysroot.
+anchor = '  # A custom hook may have set this already'
+assert s.count(anchor) == 1, "Unexpected LabsJDK library dependency configuration"
+s = s.replace(anchor, '''  if test "x$OPENJDK_TARGET_OS" = xandroid; then
+    NEEDS_LIB_CUPS=false
+    NEEDS_LIB_FONTCONFIG=false
+  fi
+
+''' + anchor, 1)
+p.write_text(s)
 PY
 git -C "$jdk" add make/autoconf/libraries.m4
 for patch in "$work/mobile-static.patch"; do
@@ -81,7 +97,8 @@ git -C "$jdk" diff --cached --check
 # Cross-compile native JDK archives; never use a Linux/glibc JDK archive.
 (
   cd "$jdk"
-  CC="$cc" CXX="$cxx" AR="$ar" NM="$nm" \
+  # OpenJDK ignores most tool overrides from the environment; pass them
+  # as configure command-line variables, keeping BUILD_* tools native.
   bash configure \
     --build=x86_64-pc-linux-gnu \
     --openjdk-target=aarch64-linux-android \
@@ -94,7 +111,10 @@ git -C "$jdk" diff --cached --check
     --with-native-debug-symbols=none \
     --enable-headless-only \
     --with-zlib=bundled \
-    --disable-warnings-as-errors
+    --disable-warnings-as-errors \
+    CC="$cc" CXX="$cxx" AR="$ar" NM="$nm" \
+    STRIP="$bin/llvm-strip" OBJCOPY="$bin/llvm-objcopy" \
+    OBJDUMP="$bin/llvm-objdump" CXXFILT="$bin/llvm-cxxfilt"
   make JOBS="$(nproc)" LOG=info static-libs-graal-image
 )
 jdk_libs="$JAVA_HOME/lib/static/android-aarch64/bionic"
