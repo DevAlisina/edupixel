@@ -3,22 +3,45 @@ import org.graalvm.nativeimage.c.function.CEntryPoint;
 import org.graalvm.nativeimage.c.type.CCharPointer;
 import org.graalvm.nativeimage.c.type.CTypeConversion;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 
 public final class NativeEntryPoints {
     private static String lastError = "";
+
+    private static String describe(Throwable failure) {
+        StringBuilder message = new StringBuilder();
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Throwable cause = failure; cause != null && seen.add(cause); cause = cause.getCause()) {
+            if (!message.isEmpty()) message.append("\nCaused by: ");
+            message.append(cause);
+        }
+        return message.toString();
+    }
     @CEntryPoint(name="edupixel_start")
     public static synchronized int start(IsolateThread thread, CCharPointer data, CCharPointer assets, int port) {
         try {
             if (data.isNull() || assets.isNull()) throw new IllegalArgumentException("Paths required");
-            int actual = Main.start(CTypeConversion.toJavaString(data), CTypeConversion.toJavaString(assets), port);
+            String dataDirectory = CTypeConversion.toJavaString(data);
+            String assetsDirectory = CTypeConversion.toJavaString(assets);
+            if (!Main.isRunning()) {
+                // Android apps cannot rely on the build JVM's default /tmp.
+                Path nativeCache = Path.of(dataDirectory).toAbsolutePath().normalize().resolve(".sqlite-native");
+                Files.createDirectories(nativeCache);
+                System.setProperty("org.sqlite.tmpdir", nativeCache.toString());
+            }
+            int actual = Main.start(dataDirectory, assetsDirectory, port);
             lastError = "";
             return actual;
-        } catch (Throwable e) { lastError = e.toString(); return -1; }
+        } catch (Throwable e) { lastError = describe(e); return -1; }
     }
     @CEntryPoint(name="edupixel_stop")
     public static synchronized int stop(IsolateThread thread) {
         try { Main.stop(); lastError = ""; return 0; }
-        catch (Throwable e) { lastError = e.toString(); return -1; }
+        catch (Throwable e) { lastError = describe(e); return -1; }
     }
     @CEntryPoint(name="edupixel_is_running")
     public static int running(IsolateThread thread) { return Main.isRunning() ? 1 : 0; }
