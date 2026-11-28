@@ -92,7 +92,30 @@ replace_once('#endif // SHARE_UTILITIES_FORBIDDENFUNCTIONS_HPP',
 p.write_text(s)
 PY
 git -C "$jdk" add src/hotspot/share/utilities/forbiddenFunctions.hpp
+
+# LabsJDK 25 uses pipe2(O_CLOEXEC) when HAVE_PIPE2 is set. Bionic exposes
+# the declaration only with GNU extensions enabled before any header.
+# Preserve atomic close-on-exec rather than introducing a pipe/fcntl race.
+python3 - "$jdk/src/java.base/unix/native/libjava/ProcessImpl_md.c" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+s = p.read_text()
+anchor = '#undef  _LARGEFILE64_SOURCE'
+assert s.count(anchor) == 1, "Unexpected ProcessImpl_md.c header"
+guard = '''#if defined(__ANDROID__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE 1
+#endif
+
+'''
+p.write_text(s.replace(anchor, guard + anchor, 1))
+PY
+git -C "$jdk" add src/java.base/unix/native/libjava/ProcessImpl_md.c
 git -C "$jdk" diff --cached --check
+
+# Fail early if the selected NDK cannot declare and link pipe2.
+printf '%s\n' '#define _GNU_SOURCE 1' '#include <unistd.h>' '#include <fcntl.h>' \
+  'int main(void) { int fd[2]; return pipe2(fd, O_CLOEXEC); }' \
+  | "$cc" -x c -Werror=implicit-function-declaration -o "$work/pipe2-probe" -
 
 # Cross-compile native JDK archives; never use a Linux/glibc JDK archive.
 (
