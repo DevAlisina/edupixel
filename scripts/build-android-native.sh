@@ -13,8 +13,80 @@ mkdir -p build/classes build/android-queries build/android-cap dist/arm64-v8a
 "$JAVA_HOME/bin/javac" --source 25 --target 25 \
   --add-modules org.graalvm.nativeimage,org.graalvm.word \
   -cp 'lib/*' -d build/classes src/*.java native/*.java
-classpath="build/classes:$(printf '%s:' lib/*.jar)"
-classpath="${classpath%:}"
+# SQLite JDBC's hosted Native Image feature selects resources using the
+# build JVM's OS/architecture. Use a target-only copy of the verified JAR,
+# with the same fixed resource for the hosted feature and runtime loader.
+sqlite_jar=lib/sqlite-jdbc-3.50.3.0.jar
+sqlite_work=build/android-sqlite
+mkdir -p "$sqlite_work/src/org/sqlite/util" "$sqlite_work/classes"
+cat > "$sqlite_work/src/org/sqlite/util/LibraryLoaderUtil.java" <<'JAVA'
+// Android target-specific implementation of Xerial SQLite JDBC's resource API.
+package org.sqlite.util;
+
+import org.sqlite.SQLiteJDBCLoader;
+
+public class LibraryLoaderUtil {
+    public static final String NATIVE_LIB_BASE_NAME = "sqlitejdbc";
+
+    public static String getNativeLibResourcePath() {
+        return "/org/sqlite/native/Linux-Android/aarch64";
+    }
+
+    public static String getNativeLibName() {
+        return "libsqlitejdbc.so";
+    }
+
+    public static boolean hasNativeLib(String path, String libraryName) {
+        return SQLiteJDBCLoader.class.getResource(path + "/" + libraryName) != null;
+    }
+}
+JAVA
+"$JAVA_HOME/bin/javac" --release 8 -cp "$sqlite_jar" -d "$sqlite_work/classes" \
+  "$sqlite_work/src/org/sqlite/util/LibraryLoaderUtil.java"
+python3 - "$sqlite_jar" "$sqlite_work" <<'PY'
+import pathlib
+import sys
+import zipfile
+
+source, work = map(pathlib.Path, sys.argv[1:])
+prefix = "org/sqlite/native/"
+target = prefix + "Linux-Android/aarch64/libsqlitejdbc.so"
+helper = "org/sqlite/util/LibraryLoaderUtil.class"
+with zipfile.ZipFile(source) as original:
+    candidates = (target, prefix + "Linux-Android/arm64-v8a/libsqlitejdbc.so")
+    native = next((name for name in candidates if name in original.namelist()), None)
+    if native is None:
+        raise SystemExit("SQLite JDBC JAR lacks its Android ARM64 native library")
+    payload = original.read(native)
+    (work / "libsqlitejdbc.so").write_bytes(payload)
+    if helper not in original.namelist():
+        raise SystemExit("Unexpected SQLite JDBC resource helper layout")
+    if any(name.endswith("/" + helper) for name in original.namelist()):
+        raise SystemExit("Unexpected version-specific SQLite JDBC resource helper")
+    with zipfile.ZipFile(work / "sqlite-jdbc-android.jar", "w", zipfile.ZIP_DEFLATED) as out:
+        for info in original.infolist():
+            if info.filename.startswith(prefix):
+                continue
+            if info.filename == helper:
+                out.writestr(info, (work / "classes" / helper).read_bytes())
+            else:
+                out.writestr(info, original.read(info))
+        out.writestr(target, payload)
+PY
+sqlite_elf=$("$bin/llvm-readelf" -h -d "$sqlite_work/libsqlitejdbc.so")
+grep -E 'Machine:.*AArch64' <<<"$sqlite_elf"
+grep -F 'Shared library: [libc.so]' <<<"$sqlite_elf"
+if grep -Eq 'libc\.so\.6|libpthread\.so\.0|ld-linux' <<<"$sqlite_elf"; then
+  echo "::error::SQLite JNI is not an Android/Bionic library"
+  exit 1
+fi
+sha256sum "$sqlite_work/libsqlitejdbc.so"
+
+classpath="build/classes:$sqlite_work/sqlite-jdbc-android.jar"
+for jar in lib/*.jar; do
+  [[ "$jar" == "$sqlite_jar" ]] && continue
+  classpath="$classpath:$jar"
+done
 # Android cross builds do not need Java's FFM API: EduPixel exports C
 # entry points through GraalVM SDK and uses SQLite via JNI.
 # Disable the optional hosted foreign feature consistently in both passes.
