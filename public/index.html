@@ -1511,9 +1511,10 @@
       const name = form.elements.mdns_name;
       const showAddress = () => {
         const host = name.value.trim().toLowerCase().replace(/\.local$/, '');
+        const port = window.location.port || (window.location.protocol === 'https:' ? '443' : '80');
         form.querySelector('[data-bind]').textContent = toggle.checked
-          ? 'تمام رابط‌ها · 0.0.0.0:8080' + (host ? ' · http://' + host + '.local:8080' : '')
-          : 'محلی · 127.0.0.1:8080';
+          ? 'تمام رابط‌ها · 0.0.0.0:' + port + (host ? ' · http://' + host + '.local:' + port : '')
+          : 'محلی · 127.0.0.1:' + port;
       };
       const fill = settings => {
         toggle.checked = settings.all_interfaces;
@@ -1589,6 +1590,7 @@
             <fieldset disabled>
               <label><input type="checkbox" role="switch" name="all_interfaces"> گوش‌دادن روی تمام رابط‌ها</label>
               <p data-bind></p>
+              <p>دسترسی از سایر دستگاه‌ها فقط در شبکهٔ قابل اعتماد فعال شود؛ ارتباط HTTP رمزگذاری نمی‌شود. اگر درگاه به‌صورت خودکار تعیین شود، ممکن است پس از اجرای دوباره تغییر کند.</p>
               <label class="field">نام mDNS
                 <input class="input" name="mdns_name" dir="ltr" placeholder="edupixel" autocomplete="off">
               </label>
