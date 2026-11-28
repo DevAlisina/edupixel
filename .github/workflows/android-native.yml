@@ -20,16 +20,16 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
       - name: Compile and test
         run: |
           mkdir -p build/classes
-          javac --release 21 -cp 'lib/*' -d build/classes src/*.java tests/LifecycleTest.java
+          javac --release 25 -cp 'lib/*' -d build/classes src/*.java tests/LifecycleTest.java
           java -cp 'build/classes:lib/*' LifecycleTest
   android:
     needs: jvm-test
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 120
     env:
       NDK_VERSION: '28.2.13676358'
     steps:
@@ -55,72 +55,35 @@ jobs:
           command -v sdkmanager
           sdkmanager --sdk_root="$sdk_root" --install "ndk;$NDK_VERSION"
           ndk="$sdk_root/ndk/$NDK_VERSION"
-          compiler="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang"
+          compiler="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android32-clang"
           test -x "$compiler"
           "$compiler" --version
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
       - uses: graalvm/setup-graalvm@v1
         with:
           version: '25.6'
-          distribution: graalvm
+          distribution: graalvm-community
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Provision Android static JDK and SVM libraries
-        shell: bash
-        env:
-          ANDROID_STATIC_LIBS_URL: ${{ vars.ANDROID_STATIC_LIBS_URL }}
-          ANDROID_STATIC_LIBS_SHA256: ${{ vars.ANDROID_STATIC_LIBS_SHA256 }}
+      - name: Install source build prerequisites
         run: |
-          set -euo pipefail
-          jdk_libs="$JAVA_HOME/lib/static/android-aarch64/bionic"
-          svm_libs="$JAVA_HOME/lib/svm/clibraries/android-aarch64/bionic"
-          if [[ ! -s "$jdk_libs/libjava.a" || ! -s "$jdk_libs/libnio.a" || ! -s "$jdk_libs/libnet.a" || ! -s "$svm_libs/libjvm.a" || ! -s "$svm_libs/liblibchelper.a" ]]; then
-            if [[ -z "$ANDROID_STATIC_LIBS_URL" || -z "$ANDROID_STATIC_LIBS_SHA256" ]]; then
-              echo "::error::GraalVM lacks Android AArch64/Bionic static JDK/SVM libraries. Supply a compatible archive via ANDROID_STATIC_LIBS_URL and ANDROID_STATIC_LIBS_SHA256 repository variables. The official LabsJDK 25.6-b29 release does not ship these Android libraries."
-              exit 1
-            fi
-            [[ "$ANDROID_STATIC_LIBS_URL" == https://* ]]
-            [[ "$ANDROID_STATIC_LIBS_SHA256" =~ ^[a-fA-F0-9]{64}$ ]]
-            bundle="$RUNNER_TEMP/android-static-libs.tar.gz"
-            curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' "$ANDROID_STATIC_LIBS_URL" -o "$bundle"
-            printf '%s  %s\n' "$ANDROID_STATIC_LIBS_SHA256" "$bundle" | sha256sum --check --strict
-            # Archive must contain only .a files under the two exact target directories.
-            python3 - "$bundle" "$JAVA_HOME" <<'PY'
-          import pathlib, sys, tarfile
-          archive, java_home = sys.argv[1:]
-          prefixes = (
-              "lib/static/android-aarch64/bionic/",
-              "lib/svm/clibraries/android-aarch64/bionic/",
-          )
-          with tarfile.open(archive, "r:gz") as tf:
-              for member in tf.getmembers():
-                  name = member.name.removeprefix("./")
-                  if member.isdir():
-                      continue
-                  if not member.isfile() or not any(
-                      name.startswith(p) and "/" not in name[len(p):]
-                      and name[len(p):].startswith("lib") and name.endswith(".a")
-                      for p in prefixes
-                  ):
-                      raise SystemExit(f"Unexpected archive entry: {name}")
-                  dst = pathlib.Path(java_home, name)
-                  dst.parent.mkdir(parents=True, exist_ok=True)
-                  with tf.extractfile(member) as src, dst.open("wb") as out:
-                      out.write(src.read())
-          PY
-          fi
-          for lib in "$jdk_libs/libjava.a" "$jdk_libs/libnio.a" "$jdk_libs/libnet.a" "$svm_libs/libjvm.a" "$svm_libs/liblibchelper.a"; do
-            test -s "$lib"
-            echo "Found $lib"
-          done
-          # Native compilation still has to prove the archive matches this GraalVM and NDK.
-      - name: Check experimental Android target
-        run: |
-          native-image --version
-          native-image --expert-options-all > native-options.txt
-          # A Linux ARM64 library is not an Android library. Never fall back.
-          mkdir -p build/classes dist/arm64-v8a
-          javac -cp 'lib/*' -d build/classes src/*.java native/*.java
-          native-image --shared --target=android-aarch64 --libc=bionic -H:+UnlockExperimentalVMOptions -H:CCompilerPath="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang" -cp "build/classes:$(echo lib/*.jar | tr ' ' ':')" -o dist/arm64-v8a/libedupixel
+          sudo apt-get update
+          sudo apt-get install -y autoconf build-essential zip unzip pkg-config qemu-user             libx11-dev libxext-dev libxrender-dev libxtst-dev libxt-dev libcups2-dev             libfontconfig1-dev libasound2-dev libfreetype6-dev
+      - name: Build Android libraries from pinned official source
+        run: bash scripts/build-android-toolchain.sh
+      - name: Cross-compile EduPixel with target C layout
+        run: bash scripts/build-android-native.sh
+      - name: Collect source-build diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-build-diagnostics
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/android-toolchain/*.patch
+            ${{ runner.temp }}/android-toolchain/jdk/build/*/configure.log
+            ${{ runner.temp }}/android-toolchain/jdk/build/*/build.log
+            build/android-queries/*.c
+            build/android-cap/*.cap
       - name: Verify ELF and exported ABI
         run: |
           set -euo pipefail
@@ -133,6 +96,7 @@ jobs:
             nm -D --defined-only "$so" | grep -E "[[:space:]]${symbol}$"
           done
           cp -r public dist/public
+          cp "$RUNNER_TEMP/android-toolchain/source-versions.txt" dist/
           (cd dist && find . -type f -print0 | sort -z | xargs -0 sha256sum > ../SHA256SUMS)
           mv SHA256SUMS dist/
           tar -czf edupixel-android-arm64.tar.gz -C dist .
@@ -155,4 +119,4 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "android-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" edupixel-android-arm64.tar.gz --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Experimental Android build ${GITHUB_RUN_NUMBER}" --notes "Experimental ABI build; device runtime compatibility is not verified."
+          gh release create "android-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" edupixel-android-arm64.tar.gz --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Experimental Android build ${GITHUB_RUN_NUMBER}" --notes "Experimental Android ARM64/Bionic build (API 32); device runtime compatibility is not verified."

@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Experimental source port: exact LabsJDK + upstream OpenJDK Mobile changes.
+set -euo pipefail
+: "${JAVA_HOME:?}" "${ANDROID_NDK_HOME:?}" "${RUNNER_TEMP:?}"
+jdk_ref=jvmci-25.6-b29
+mobile_base=9186cc7310c0cca2fca776031280f08d84e43b74
+mobile_port=e680e51b4cd166a9da1cb325758482f0f9485978
+mobile_fix_parent=dd64c46e5fdef075c404c9beeef50793d546f48d
+mobile_fix=a4899b4917c8bc6a9726d38a35ae79ee0f4364aa
+graal_ref=db58d6521e3030e12eb3a26bfb1a92f0123c6de9
+work="$RUNNER_TEMP/android-toolchain"
+mkdir -p "$work"
+jdk="$work/jdk"
+graal="$work/graal"
+bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+cc="$bin/aarch64-linux-android32-clang"
+cxx="$bin/aarch64-linux-android32-clang++"
+ar="$bin/llvm-ar"
+nm="$bin/llvm-nm"
+test -x "$cc"
+
+# Do not silently combine different Java/GraalVM releases.
+java -version 2>&1 | grep -F '25.0.5.1'
+native-image --version 2>&1 | grep -F '25.6.5.1'
+
+git clone --depth=1 --branch "$jdk_ref" https://github.com/graalvm/labs-openjdk.git "$jdk"
+git -C "$jdk" fetch --no-tags --depth=1 https://github.com/openjdk/mobile.git \
+  "$mobile_base" "$mobile_port" "$mobile_fix_parent" "$mobile_fix"
+# The JDK 25-era mobile delta plus the later Android static-library fix.
+# Apply only build/native source changes to the matching LabsJDK release.
+# Conflicts are an explicit porting failure, not permission to use JDK 27 binaries.
+git -C "$jdk" diff --binary "$mobile_base" "$mobile_port" -- make src > "$work/mobile-port.patch"
+git -C "$jdk" diff --binary "$mobile_fix_parent" "$mobile_fix" -- make src > "$work/mobile-static.patch"
+for patch in "$work/mobile-port.patch" "$work/mobile-static.patch"; do
+  test -s "$patch"
+  if ! git -C "$jdk" apply --3way --index "$patch"; then
+    echo "::error::Upstream Android port requires a manual backport to $jdk_ref: $patch"
+    git -C "$jdk" status --short
+    exit 1
+  fi
+done
+
+# Cross-compile native JDK archives; never use a Linux/glibc JDK archive.
+(
+  cd "$jdk"
+  CC="$cc" CXX="$cxx" AR="$ar" NM="$nm" \
+  bash configure \
+    --openjdk-target=aarch64-linux-android \
+    --with-toolchain-type=clang \
+    --with-toolchain-path="$bin" \
+    --with-sysroot="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot" \
+    --with-boot-jdk="$JAVA_HOME" \
+    --with-jvm-variants=server \
+    --with-debug-level=release \
+    --with-native-debug-symbols=none \
+    --enable-headless-only \
+    --with-zlib=bundled \
+    --disable-warnings-as-errors
+  make JOBS="$(nproc)" LOG=info static-libs-graal-image
+)
+jdk_libs="$JAVA_HOME/lib/static/android-aarch64/bionic"
+svm_libs="$JAVA_HOME/lib/svm/clibraries/android-aarch64/bionic"
+mkdir -p "$jdk_libs" "$svm_libs"
+find "$jdk/build" -type f -path '*/images/static-libs-graal/lib/*.a' -exec cp -v {} "$jdk_libs/" \;
+for name in java nio net; do test -s "$jdk_libs/lib$name.a"; done
+
+# Native Image uses its own libjvm implementation, not the HotSpot libjvm.
+git init "$graal"
+git -C "$graal" fetch --depth=1 https://github.com/oracle/graal.git "$graal_ref"
+git -C "$graal" checkout --detach FETCH_HEAD
+svm="$graal/substratevm/src"
+helper="$svm/com.oracle.svm.native.libchelper"
+jvm="$svm/com.oracle.svm.native.jvm.posix/src"
+flags=(-fPIC -O2 -D_LITTLE_ENDIAN -ffunction-sections -fdata-sections -fvisibility=hidden -D_FORTIFY_SOURCE=0)
+mkdir -p "$work/obj"
+for file in "$helper"/src/*.c; do
+  "$cc" "${flags[@]}" -I"$helper/include" -c "$file" -o "$work/obj/$(basename "$file" .c).o"
+done
+"$ar" rcs "$svm_libs/liblibchelper.a" "$work"/obj/*.o
+cp -a "$helper/include/." "$svm_libs/"
+"$cc" "${flags[@]}" -D_GNU_SOURCE -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+  -c "$jvm/JvmFuncs.c" -o "$work/JvmFuncs.o"
+
+# Follow the upstream mx fallback strategy: unresolved JVM_* calls are fatal.
+# No dummy success implementations. Generate from target archives, not host archives.
+"$nm" --undefined-only "$jdk_libs"/*.a > "$work/jdk-undefined.txt"
+"$nm" --defined-only "$work/JvmFuncs.o" > "$work/jvm-defined.txt"
+python3 - "$work" <<'PY'
+import pathlib, re, sys
+p = pathlib.Path(sys.argv[1])
+def names(path):
+    return set(re.findall(r"\bJVM_[A-Za-z0-9_]+$", path.read_text(), re.M))
+required = names(p / "jdk-undefined.txt")
+defined = names(p / "jvm-defined.txt")
+if not required or not defined:
+    raise SystemExit("Cannot derive JVM symbols from target archives")
+with (p / "JvmFuncsFallbacks.c").open("w") as out:
+    out.write('#include <stdlib.h>\n#include <stdio.h>\n')
+    for name in sorted(required - defined):
+        out.write(f'__attribute__((visibility("default"))) void {name}(void) '
+                  f'{{ fputs("{name}: unimplemented\\n", stderr); abort(); }}\n')
+PY
+"$cc" "${flags[@]}" -c "$work/JvmFuncsFallbacks.c" -o "$work/JvmFuncsFallbacks.o"
+"$ar" rcs "$svm_libs/libjvm.a" "$work/JvmFuncs.o" "$work/JvmFuncsFallbacks.o"
+
+# Verify architecture for every archive member before linking.
+for archive in "$jdk_libs"/*.a "$svm_libs"/*.a; do
+  report=$("$bin/llvm-readelf" -h "$archive")
+  grep -q 'Machine:.*AArch64' <<<"$report"
+  if grep 'Machine:' <<<"$report" | grep -v 'AArch64'; then
+    echo "::error::Non-AArch64 object in $archive"
+    exit 1
+  fi
+done
+printf '%s\n' "LabsJDK=$jdk_ref" "Mobile=$mobile_port" "MobileFix=$mobile_fix" "Graal=$graal_ref" "AndroidAPI=32" > "$work/source-versions.txt"
