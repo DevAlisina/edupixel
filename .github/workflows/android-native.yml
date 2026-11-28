@@ -64,6 +64,55 @@ jobs:
           version: '25.6'
           distribution: graalvm
           github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Provision Android static JDK and SVM libraries
+        shell: bash
+        env:
+          ANDROID_STATIC_LIBS_URL: ${{ vars.ANDROID_STATIC_LIBS_URL }}
+          ANDROID_STATIC_LIBS_SHA256: ${{ vars.ANDROID_STATIC_LIBS_SHA256 }}
+        run: |
+          set -euo pipefail
+          jdk_libs="$JAVA_HOME/lib/static/android-aarch64/bionic"
+          svm_libs="$JAVA_HOME/lib/svm/clibraries/android-aarch64/bionic"
+          if [[ ! -s "$jdk_libs/libjava.a" || ! -s "$jdk_libs/libnio.a" || ! -s "$jdk_libs/libnet.a" || ! -s "$svm_libs/libjvm.a" || ! -s "$svm_libs/liblibchelper.a" ]]; then
+            if [[ -z "$ANDROID_STATIC_LIBS_URL" || -z "$ANDROID_STATIC_LIBS_SHA256" ]]; then
+              echo "::error::GraalVM lacks Android AArch64/Bionic static JDK/SVM libraries. Supply a compatible archive via ANDROID_STATIC_LIBS_URL and ANDROID_STATIC_LIBS_SHA256 repository variables. The official LabsJDK 25.6-b29 release does not ship these Android libraries."
+              exit 1
+            fi
+            [[ "$ANDROID_STATIC_LIBS_URL" == https://* ]]
+            [[ "$ANDROID_STATIC_LIBS_SHA256" =~ ^[a-fA-F0-9]{64}$ ]]
+            bundle="$RUNNER_TEMP/android-static-libs.tar.gz"
+            curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' "$ANDROID_STATIC_LIBS_URL" -o "$bundle"
+            printf '%s  %s\n' "$ANDROID_STATIC_LIBS_SHA256" "$bundle" | sha256sum --check --strict
+            # Archive must contain only .a files under the two exact target directories.
+            python3 - "$bundle" "$JAVA_HOME" <<'PY'
+          import pathlib, sys, tarfile
+          archive, java_home = sys.argv[1:]
+          prefixes = (
+              "lib/static/android-aarch64/bionic/",
+              "lib/svm/clibraries/android-aarch64/bionic/",
+          )
+          with tarfile.open(archive, "r:gz") as tf:
+              for member in tf.getmembers():
+                  name = member.name.removeprefix("./")
+                  if member.isdir():
+                      continue
+                  if not member.isfile() or not any(
+                      name.startswith(p) and "/" not in name[len(p):]
+                      and name[len(p):].startswith("lib") and name.endswith(".a")
+                      for p in prefixes
+                  ):
+                      raise SystemExit(f"Unexpected archive entry: {name}")
+                  dst = pathlib.Path(java_home, name)
+                  dst.parent.mkdir(parents=True, exist_ok=True)
+                  with tf.extractfile(member) as src, dst.open("wb") as out:
+                      out.write(src.read())
+          PY
+          fi
+          for lib in "$jdk_libs/libjava.a" "$jdk_libs/libnio.a" "$jdk_libs/libnet.a" "$svm_libs/libjvm.a" "$svm_libs/liblibchelper.a"; do
+            test -s "$lib"
+            echo "Found $lib"
+          done
+          # Native compilation still has to prove the archive matches this GraalVM and NDK.
       - name: Check experimental Android target
         run: |
           native-image --version
@@ -71,7 +120,7 @@ jobs:
           # A Linux ARM64 library is not an Android library. Never fall back.
           mkdir -p build/classes dist/arm64-v8a
           javac -cp 'lib/*' -d build/classes src/*.java native/*.java
-          native-image --shared --no-fallback --target=android-aarch64 --libc=bionic -H:CCompilerPath="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang" -cp "build/classes:$(echo lib/*.jar | tr ' ' ':')" -o dist/arm64-v8a/libedupixel
+          native-image --shared --target=android-aarch64 --libc=bionic -H:+UnlockExperimentalVMOptions -H:CCompilerPath="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang" -cp "build/classes:$(echo lib/*.jar | tr ' ' ':')" -o dist/arm64-v8a/libedupixel
       - name: Verify ELF and exported ABI
         run: |
           set -euo pipefail
