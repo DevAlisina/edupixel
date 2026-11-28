@@ -22,10 +22,24 @@ args=(--shared --target=android-aarch64 --libc=bionic
 
 # Generate target-specific C layout probes, run them with the Android target
 # compiler and userspace emulation, then feed their actual output to Native Image.
-native-image "${args[@]}" -H:+ExitAfterQueryCodeGeneration -H:QueryCodeDir="$PWD/build/android-queries"
+# Native Image deliberately exits with status 1 after emitting C query code.
+# Accept only that documented marker and fresh probe output, not real failures.
 shopt -s nullglob
+rm -f -- build/android-queries/*.c build/android-cap/*.cap
+query_log=build/android-queries/native-image.log
+query_status=0
+native-image "${args[@]}" -H:+ExitAfterQueryCodeGeneration -H:QueryCodeDir="$PWD/build/android-queries" >"$query_log" 2>&1 || query_status=$?
+cat "$query_log"
+if (( query_status != 0 )); then
+  if (( query_status != 1 )) || ! grep -Fq 'Info: Exiting image generation because of -H:+ExitAfterQueryCodeGeneration' "$query_log"; then
+    exit "$query_status"
+  fi
+fi
 queries=(build/android-queries/*.c)
-(( ${#queries[@]} > 0 ))
+if (( ${#queries[@]} == 0 )); then
+  echo 'Native Image generated no target C queries' >&2
+  exit 1
+fi
 for source in "${queries[@]}"; do
   name=$(basename "$source" .c)
   "$cc" -static -D_GNU_SOURCE -I"$svm" -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
