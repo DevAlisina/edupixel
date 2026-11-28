@@ -199,6 +199,75 @@ PY
 "$cc" "${flags[@]}" -c "$work/JvmFuncsFallbacks.c" -o "$work/JvmFuncsFallbacks.o"
 "$ar" rcs "$svm_libs/libjvm.a" "$work/JvmFuncs.o" "$work/JvmFuncsFallbacks.o"
 
+# GraalVM 25.6's StaticLibrarySymbolsBuildTask (manifest format 4)
+# requires sidecar manifests for its static JNI libraries. Re-create the
+# symbol list from the Android archives, never from the host object code.
+# For JDK dependency records, use the matching release's host manifest
+# (logical Java library relationships, not host system libraries).
+python3 - "$nm" "$JAVA_HOME" "$jdk_libs" "$svm_libs" <<'PY'
+import pathlib, subprocess, sys
+
+nm = sys.argv[1]
+home, jdk_dir, svm_dir = map(pathlib.Path, sys.argv[2:])
+host_dir = home / "lib/static/linux-amd64/glibc"
+archives = sorted(jdk_dir.glob("*.a")) + sorted(svm_dir.glob("*.a"))
+available = {p.stem[3:] for p in archives}
+common = ("JNI_OnLoad_", "JNI_OnUnload_", "Java_")
+java_prefixes = ("JDK_", "JNU_", "jio_", "GetStringPlatformChars",
+                 "getErrorString", "getEncodingFromLangID", "getJavaIDFromLangID")
+
+for archive in archives:
+    name = archive.stem[3:]
+    prefixes = common
+    if name == "java":
+        prefixes += java_prefixes
+    elif name == "jvm":
+        prefixes += ("JVM_", "jio_")
+    output = subprocess.check_output([nm, "-g", "--defined-only", str(archive)], text=True)
+    symbols = set()
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) >= 2 and fields[-2] in ("T", "W") and fields[-1].startswith(prefixes):
+            symbols.add(fields[-1])
+
+    # These are implemented/exported by Native Image itself (upstream mx).
+    if name == "java":
+        symbols.update(("jio_fprintf", "jio_snprintf"))
+    elif name == "jvm":
+        if not any(symbol.startswith("JVM_") for symbol in symbols):
+            raise SystemExit("No JVM ABI symbols found in " + str(archive))
+        symbols.update(("JNI_CreateJavaVM", "JNI_GetCreatedJavaVMs", "JNI_GetDefaultJavaVMInitArgs"))
+
+    dependencies = set()
+    if archive.parent == jdk_dir:
+        host_manifest = host_dir / (archive.name + ".symbols")
+        if host_manifest.is_file():
+            for line in host_manifest.read_text().splitlines():
+                if line.startswith("dependency:"):
+                    dep = line.removeprefix("dependency:")
+                    if dep in available and dep != name:
+                        dependencies.add(dep)
+        elif symbols:
+            # Some distributions place metadata only next to their dynamic
+            # libraries. Derive the same logical dependency names from DT_NEEDED.
+            candidates = [home / "lib" / (archive.stem + ".so"),
+                          home / "lib/server" / (archive.stem + ".so")]
+            dynamic = next((p for p in candidates if p.is_file()), None)
+            if dynamic is None:
+                raise SystemExit("Missing matching-release JDK dependency metadata: " + str(host_manifest))
+            import re
+            readelf = str(pathlib.Path(nm).with_name("llvm-readelf"))
+            dynamic_info = subprocess.check_output([readelf, "-d", str(dynamic)], text=True)
+            for dependency in re.findall(r"Shared library: \[lib([^\]]+)\.so\]", dynamic_info):
+                if dependency in available and dependency != name:
+                    dependencies.add(dependency)
+
+    manifest = archive.with_name(archive.name + ".symbols")
+    manifest.write_text("".join("dependency:" + dep + "\n" for dep in sorted(dependencies)) +
+                        "".join(symbol + "\n" for symbol in sorted(symbols)))
+    print(f"{manifest.name}: {len(symbols)} symbols, {len(dependencies)} dependencies")
+PY
+
 # Verify architecture for every archive member before linking.
 for archive in "$jdk_libs"/*.a "$svm_libs"/*.a; do
   report=$("$bin/llvm-readelf" -h "$archive")
