@@ -17,6 +17,10 @@ public class LifecycleTest {
                 Main.stop(); Main.stop();
                 if (Main.isRunning() || Main.getPort()!=0 || !Files.exists(root.resolve("school.db"))) throw new AssertionError();
             }
+            var disabledMdns = new TechnicalSettings(false, "edupixel").publishMdns(12345).response();
+            if (!"disabled".equals(disabledMdns.get("state")) || !Integer.valueOf(12345).equals(disabledMdns.get("port"))) throw new AssertionError(disabledMdns);
+            var unnamedMdns = new TechnicalSettings(true, "").publishMdns(12345).response();
+            if (!"disabled".equals(unnamedMdns.get("state"))) throw new AssertionError(unnamedMdns);
             // Network settings must be applied to the embedded entry point
             // on restart, just as they are to the standalone application.
             Main.start(root.toString(), "public", 0);
