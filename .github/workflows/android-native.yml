@@ -15,6 +15,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
+      - name: Restore and verify SQLite JDBC dependency
+        run: bash scripts/restore-dependencies.sh
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -32,6 +34,8 @@ jobs:
       NDK_VERSION: '28.2.13676358'
     steps:
       - uses: actions/checkout@v6
+      - name: Restore and verify SQLite JDBC dependency
+        run: bash scripts/restore-dependencies.sh
       - uses: graalvm/setup-graalvm@v1
         with:
           version: '25.6'
