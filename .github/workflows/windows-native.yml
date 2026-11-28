@@ -1,0 +1,53 @@
+name: Windows x64 Native Library (experimental)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-native.yml'
+      - 'scripts/restore-dependencies.sh'
+      - 'tests/windows_native.py'
+      - 'src/**'
+      - 'native/**'
+      - 'lib/**'
+      - 'public/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - name: Restore and verify SQLite JDBC dependency
+        shell: bash
+        run: bash scripts/restore-dependencies.sh
+      - uses: actions/setup-java@v6
+        with:
+          distribution: liberica-nik
+          java-version: '25'
+          architecture: x64
+      - name: Compile shared library
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          native-image --version
+          New-Item -ItemType Directory -Force build/classes, dist | Out-Null
+          $sources = @(Get-ChildItem -Path src, native -Filter '*.java' -File | ForEach-Object FullName)
+          javac --source 25 --target 25 --add-modules org.graalvm.nativeimage,org.graalvm.word -encoding UTF-8 -cp 'lib/*' -d build/classes @sources
+          $jars = @(Get-ChildItem lib -Filter '*.jar' -File | Sort-Object Name | ForEach-Object FullName)
+          $classpath = (@((Resolve-Path build/classes).Path) + $jars) -join ';'
+          native-image --shared --no-fallback '-march=compatibility' '-H:+ReportExceptionStackTraces' -cp $classpath -o dist/edupixel
+          Copy-Item public dist/public -Recurse
+      - name: Smoke-test the DLL exported ABI and local HTTP server
+        shell: pwsh
+        run: python tests/windows_native.py dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edupixel-windows-x64-experimental
+          path: dist/
+          if-no-files-found: error
