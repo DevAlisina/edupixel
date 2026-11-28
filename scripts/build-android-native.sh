@@ -80,6 +80,7 @@ if grep -Eq 'libc\.so\.6|libpthread\.so\.0|ld-linux' <<<"$sqlite_elf"; then
   echo "::error::SQLite JNI is not an Android/Bionic library"
   exit 1
 fi
+echo "Verified SQLite JDBC 3.50.3.0 native dependency for Android ARM64/Bionic"
 sha256sum "$sqlite_work/libsqlitejdbc.so"
 
 classpath="build/classes:$sqlite_work/sqlite-jdbc-android.jar"
