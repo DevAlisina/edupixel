@@ -17,7 +17,51 @@ public class LifecycleTest {
                 Main.stop(); Main.stop();
                 if (Main.isRunning() || Main.getPort()!=0 || !Files.exists(root.resolve("school.db"))) throw new AssertionError();
             }
-            System.out.println("Lifecycle test passed");
+            // Network settings must be applied to the embedded entry point
+            // on restart, just as they are to the standalone application.
+            Main.start(root.toString(), "public", 0);
+            TechnicalSettings.save(java.util.Map.of("all_interfaces", false, "mdns_name", ""));
+            Main.stop();
+
+            InetAddress lan = NetworkInterface.networkInterfaces()
+                .filter(network -> {
+                    try { return network.isUp() && !network.isLoopback(); }
+                    catch (SocketException e) { throw new java.io.UncheckedIOException(e); }
+                })
+                .flatMap(NetworkInterface::inetAddresses)
+                .filter(address -> address instanceof Inet4Address && !address.isLoopbackAddress())
+                .findFirst().orElseThrow(() -> new AssertionError("Network test needs a non-loopback IPv4 address"));
+
+            int localPort = Main.start(root.toString(), "public", 0);
+            try (Socket socket = new Socket()) {
+                try {
+                    socket.connect(new InetSocketAddress(lan, localPort), 2000);
+                    throw new AssertionError("Local-only server accepted a non-loopback connection");
+                } catch (java.io.IOException expected) {
+                    // Connection to the non-loopback address must fail.
+                }
+            }
+            TechnicalSettings.save(java.util.Map.of("all_interfaces", true, "mdns_name", ""));
+            Main.stop();
+
+            int lanPort = Main.start(root.toString(), "public", 0);
+            var lanUri = URI.create("http://" + lan.getHostAddress() + ":" + lanPort + "/api/health");
+            var lanResponse = HttpClient.newHttpClient().send(
+                HttpRequest.newBuilder(lanUri).timeout(java.time.Duration.ofSeconds(5)).build(),
+                HttpResponse.BodyHandlers.ofString());
+            if (lanResponse.statusCode() != 200) throw new AssertionError(lanResponse.statusCode());
+            TechnicalSettings.save(java.util.Map.of("all_interfaces", false, "mdns_name", ""));
+            Main.stop();
+
+            int restoredPort = Main.start(root.toString(), "public", 0);
+            try (Socket socket = new Socket()) {
+                try {
+                    socket.connect(new InetSocketAddress(lan, restoredPort), 2000);
+                    throw new AssertionError("Local-only binding was not restored");
+                } catch (java.io.IOException expected) {}
+            }
+            Main.stop();
+            System.out.println("Lifecycle and network settings tests passed");
         } finally { Main.stop(); try(var paths=Files.walk(root)){ for(var p:paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(p); } }
     }
 }
