@@ -41,7 +41,7 @@ jobs:
           javac --source 25 --target 25 --add-modules org.graalvm.nativeimage,org.graalvm.word -encoding UTF-8 -cp 'lib/*' -d build/classes @sources
           $jars = @(Get-ChildItem lib -Filter '*.jar' -File | Sort-Object Name | ForEach-Object FullName)
           $classpath = (@((Resolve-Path build/classes).Path) + $jars) -join ';'
-          native-image --shared --no-fallback '-march=compatibility' '-H:+ReportExceptionStackTraces' -cp $classpath -o dist/edupixel
+          native-image --shared --no-fallback '-Djava.net.preferIPv4Stack=true' '-march=compatibility' '-H:+ReportExceptionStackTraces' -cp $classpath -o dist/edupixel
           Copy-Item public dist/public -Recurse
       - name: Smoke-test the DLL exported ABI and local HTTP server
         shell: pwsh
