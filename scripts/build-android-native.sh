@@ -15,8 +15,12 @@ mkdir -p build/classes build/android-queries build/android-cap dist/arm64-v8a
   -cp 'lib/*' -d build/classes src/*.java native/*.java
 classpath="build/classes:$(printf '%s:' lib/*.jar)"
 classpath="${classpath%:}"
+# Android cross builds do not need Java's FFM API: EduPixel exports C
+# entry points through GraalVM SDK and uses SQLite via JNI.
+# Disable the optional hosted foreign feature consistently in both passes.
 args=(--shared --target=android-aarch64 --libc=bionic
-  -H:+UnlockExperimentalVMOptions "-H:CCompilerPath=$cc"
+  -H:+UnlockExperimentalVMOptions -H:-ForeignAPISupport
+  -H:+ReportExceptionStackTraces "-H:CCompilerPath=$cc"
   "-H:CLibraryPath=$jdk,$svm" "-H:CCompilerOption=-I$svm"
   -cp "$classpath" -o dist/arm64-v8a/libedupixel)
 
