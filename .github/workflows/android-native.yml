@@ -68,8 +68,66 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y autoconf build-essential zip unzip pkg-config qemu-user             libx11-dev libxext-dev libxrender-dev libxtst-dev libxt-dev libcups2-dev             libfontconfig1-dev libasound2-dev libfreetype6-dev
+      - name: Identify Android toolchain cache
+        id: toolchain-key
+        shell: bash
+        run: |
+          set -euo pipefail
+          fingerprint=$(
+            {
+              "$JAVA_HOME/bin/java" -version 2>&1
+              "$JAVA_HOME/bin/native-image" --version
+              cat "$ANDROID_NDK_HOME/source.properties"
+            } | sha256sum | cut -d ' ' -f1
+          )
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+      - name: Restore Android toolchain cache
+        id: toolchain-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.JAVA_HOME }}/lib/static/android-aarch64/bionic
+            ${{ env.JAVA_HOME }}/lib/svm/clibraries/android-aarch64/bionic
+            ${{ runner.temp }}/android-toolchain/source-versions.txt
+            ${{ runner.temp }}/android-toolchain/archive-sha256sums.txt
+          key: android-toolchain-v1-ubuntu24.04-${{ runner.arch }}-arm64-api32-ndk${{ env.NDK_VERSION }}-${{ steps.toolchain-key.outputs.fingerprint }}-${{ hashFiles('scripts/build-android-toolchain.sh') }}
       - name: Build Android libraries from pinned official source
+        if: steps.toolchain-cache.outputs.cache-hit != 'true'
         run: bash scripts/build-android-toolchain.sh
+      - name: Verify Android toolchain cache contents
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.toolchain-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          metadata="$RUNNER_TEMP/android-toolchain"
+          test -s "$metadata/source-versions.txt"
+          cd "$JAVA_HOME"
+          for name in java nio net; do
+            test -s "lib/static/android-aarch64/bionic/lib$name.a"
+            test -f "lib/static/android-aarch64/bionic/lib$name.a.symbols"
+          done
+          test -s lib/svm/clibraries/android-aarch64/bionic/libjvm.a
+          test -s lib/svm/clibraries/android-aarch64/bionic/libjvm.a.symbols
+          test -s lib/svm/clibraries/android-aarch64/bionic/liblibchelper.a
+          if [[ "$CACHE_HIT" != true ]]; then
+            find lib/static/android-aarch64/bionic lib/svm/clibraries/android-aarch64/bionic -type f -print0 \
+              | sort -z | xargs -0 sha256sum > "$metadata/archive-sha256sums.txt"
+          fi
+          test -s "$metadata/archive-sha256sums.txt"
+          sha256sum --check --quiet "$metadata/archive-sha256sums.txt"
+      # Save immediately: a later Native Image failure must not discard a
+      # successful toolchain build. Only trusted pushes/manual runs save.
+      - name: Save Android toolchain cache
+        if: steps.toolchain-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.JAVA_HOME }}/lib/static/android-aarch64/bionic
+            ${{ env.JAVA_HOME }}/lib/svm/clibraries/android-aarch64/bionic
+            ${{ runner.temp }}/android-toolchain/source-versions.txt
+            ${{ runner.temp }}/android-toolchain/archive-sha256sums.txt
+          key: ${{ steps.toolchain-cache.outputs.cache-primary-key }}
       - name: Cross-compile EduPixel with target C layout
         run: bash scripts/build-android-native.sh
       - name: Collect source-build diagnostics
