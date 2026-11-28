@@ -25,15 +25,15 @@ public class Main {
     private static java.util.List<javax.jmdns.JmDNS> publishers = java.util.List.of();
 
     public static void main(String[] args) throws Exception {
-        startInternal(java.nio.file.Path.of("."), java.nio.file.Path.of("public"), PORT, false);
+        startInternal(java.nio.file.Path.of("."), java.nio.file.Path.of("public"), PORT);
         Runtime.getRuntime().addShutdownHook(new Thread(Main::stop));
     }
 
     public static synchronized int start(String writableDirectory, String assetsDirectory, int port) throws Exception {
-        return startInternal(java.nio.file.Path.of(writableDirectory), java.nio.file.Path.of(assetsDirectory), port, true);
+        return startInternal(java.nio.file.Path.of(writableDirectory), java.nio.file.Path.of(assetsDirectory), port);
     }
 
-    private static synchronized int startInternal(java.nio.file.Path data, java.nio.file.Path assets, int port, boolean embedded) throws Exception {
+    private static synchronized int startInternal(java.nio.file.Path data, java.nio.file.Path assets, int port) throws Exception {
         if (activeServer != null) throw new IllegalStateException("Already running");
         if (port < 0 || port > 65535) throw new IllegalArgumentException("Invalid port");
         data = data.toAbsolutePath().normalize();
@@ -48,7 +48,7 @@ public class Main {
         Database.init();
         TechnicalSettings.initialize();
         var technical = TechnicalSettings.load();
-        String bind = embedded ? "127.0.0.1" : technical.bindAddress();
+        String bind = technical.bindAddress();
         HttpServer server = HttpServer.create(new InetSocketAddress(bind, port), 0);
         var pool = Executors.newFixedThreadPool(4);
         try {
@@ -69,7 +69,7 @@ public class Main {
         server.createContext("/", ex -> handle(ex, Main::serveUi));
 
         server.start();
-        if (!embedded) publishers = technical.publishMdns();
+        publishers = technical.publishMdns();
         executor = pool;
         activeServer = server;
         return server.getAddress().getPort();
