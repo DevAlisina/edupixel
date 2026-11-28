@@ -83,6 +83,7 @@ git -C "$jdk" diff --cached --check
   cd "$jdk"
   CC="$cc" CXX="$cxx" AR="$ar" NM="$nm" \
   bash configure \
+    --build=x86_64-pc-linux-gnu \
     --openjdk-target=aarch64-linux-android \
     --with-toolchain-type=clang \
     --with-toolchain-path="$bin" \
