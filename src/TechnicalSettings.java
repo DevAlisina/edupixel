@@ -2,6 +2,12 @@ import java.io.IOException;
 import java.net.Inet4Address;
 import java.net.NetworkInterface;
 import javax.jmdns.JmDNS;
+import javax.jmdns.ServiceInfo;
+import javax.jmdns.impl.JmDNSImpl;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.LinkedHashMap;
 import java.sql.SQLException;
 import java.util.Locale;
 import java.util.Map;
@@ -49,29 +55,84 @@ record TechnicalSettings(boolean allInterfaces, String mdnsName) {
         return Map.of("all_interfaces", allInterfaces, "mdns_name", mdnsName);
     }
 
-    java.util.List<JmDNS> publishMdns() {
-        var publishers = new java.util.ArrayList<JmDNS>();
-        if (!allInterfaces || mdnsName.isEmpty()) return publishers;
+    record MdnsEndpoint(JmDNS publisher, String network, String address) {}
+
+    record MdnsPublication(boolean enabled, int port, List<MdnsEndpoint> endpoints, List<String> diagnostics) {
+        static MdnsPublication disabled() {
+            return new MdnsPublication(false, 0, List.of(), List.of());
+        }
+
+        Map<String, Object> response() {
+            var results = new ArrayList<Map<String, Object>>();
+            boolean announced = false;
+            for (var endpoint : endpoints) {
+                var publisher = endpoint.publisher();
+                var state = publisher instanceof JmDNSImpl impl
+                    ? (impl.isAnnounced() ? "announced" : impl.isClosed() || impl.isClosing() ? "closed" : "starting")
+                    : "starting";
+                announced |= "announced".equals(state);
+                String host = publisher.getHostName();
+                if (host.endsWith(".")) host = host.substring(0, host.length() - 1);
+                results.add(Map.of("interface", endpoint.network(), "address", endpoint.address(),
+                    "hostname", host, "state", state));
+            }
+            boolean starting = results.stream().anyMatch(row -> "starting".equals(row.get("state")));
+            String state = !enabled ? "disabled" : announced ? "announced" : starting ? "starting" : "failed";
+            return Map.of("state", state, "port", port, "endpoints", results, "diagnostics", diagnostics);
+        }
+
+        void close() {
+            for (var endpoint : endpoints) {
+                try { endpoint.publisher().close(); }
+                catch (IOException | RuntimeException e) { System.err.println("mDNS close: " + e); }
+            }
+        }
+    }
+
+    Map<String, Object> response(MdnsPublication publication) {
+        var result = new LinkedHashMap<>(response());
+        result.put("mdns_runtime", publication.response());
+        return result;
+    }
+
+    MdnsPublication publishMdns(int port) {
+        if (!allInterfaces || mdnsName.isEmpty()) return new MdnsPublication(false, port, List.of(), List.of());
+        var endpoints = new ArrayList<MdnsEndpoint>();
+        var diagnostics = new ArrayList<String>();
         try {
-            boolean published = false;
-            for (var network : java.util.Collections.list(NetworkInterface.getNetworkInterfaces())) {
-                if (!network.isUp() || network.isLoopback() || !network.supportsMulticast()) continue;
-                for (var address : java.util.Collections.list(network.getInetAddresses())) {
-                    if (!(address instanceof Inet4Address) || address.isLoopbackAddress()) continue;
-                    try {
-                        var publisher = JmDNS.create(address, mdnsName);
-                        publishers.add(publisher);
-                        published = true;
-                        break;
-                    } catch (IOException e) {
-                        System.err.println("mDNS on " + network.getName() + ": " + e.getMessage());
+            var networks = NetworkInterface.getNetworkInterfaces();
+            if (networks != null) for (var network : Collections.list(networks)) {
+                try {
+                    if (!network.isUp() || network.isLoopback()) continue;
+                    if (!network.supportsMulticast()) {
+                        diagnostics.add(network.getName() + ": multicast not supported");
+                        continue;
                     }
+                    for (var address : Collections.list(network.getInetAddresses())) {
+                        if (!(address instanceof Inet4Address) || address.isLoopbackAddress()) continue;
+                        String ip = address.getHostAddress();
+                        try {
+                            var publisher = JmDNS.create(address, mdnsName);
+                            endpoints.add(new MdnsEndpoint(publisher, network.getName(), ip));
+                            try {
+                                publisher.registerService(ServiceInfo.create("_http._tcp.local.", mdnsName, port, "path=/"));
+                            } catch (IOException | RuntimeException | LinkageError e) {
+                                diagnostics.add(network.getName() + " " + ip + ": HTTP service registration: " + e);
+                            }
+                            break;
+                        } catch (IOException | RuntimeException | LinkageError e) {
+                            diagnostics.add(network.getName() + " " + ip + ": " + e);
+                        }
+                    }
+                } catch (IOException | RuntimeException | LinkageError e) {
+                    diagnostics.add(network.getName() + ": " + e);
                 }
             }
-            if (!published) System.err.println("mDNS: no active multicast IPv4 interface.");
-        } catch (IOException e) {
-            System.err.println("mDNS unavailable: " + e.getMessage());
+        } catch (IOException | RuntimeException | LinkageError e) {
+            diagnostics.add("Network enumeration: " + e);
         }
-        return publishers;
+        if (endpoints.isEmpty()) diagnostics.add("No active multicast IPv4 publisher");
+        for (String diagnostic : diagnostics) System.err.println("mDNS: " + diagnostic);
+        return new MdnsPublication(true, port, List.copyOf(endpoints), List.copyOf(diagnostics));
     }
 }

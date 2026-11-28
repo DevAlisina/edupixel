@@ -22,7 +22,7 @@ public class Main {
     private static HttpServer activeServer;
     private static java.util.concurrent.ExecutorService executor;
     private static java.nio.file.Path publicRoot = java.nio.file.Path.of("public").toAbsolutePath();
-    private static java.util.List<javax.jmdns.JmDNS> publishers = java.util.List.of();
+    private static volatile TechnicalSettings.MdnsPublication mdns = TechnicalSettings.MdnsPublication.disabled();
 
     public static void main(String[] args) throws Exception {
         startInternal(java.nio.file.Path.of("."), java.nio.file.Path.of("public"), PORT);
@@ -69,7 +69,7 @@ public class Main {
         server.createContext("/", ex -> handle(ex, Main::serveUi));
 
         server.start();
-        publishers = technical.publishMdns();
+        mdns = technical.publishMdns(server.getAddress().getPort());
         executor = pool;
         activeServer = server;
         return server.getAddress().getPort();
@@ -91,10 +91,8 @@ public class Main {
             try { executor.awaitTermination(1, java.util.concurrent.TimeUnit.SECONDS); }
             catch (InterruptedException e) { interrupted = true; }
         }
-        for (var publisher : publishers) {
-            try { publisher.close(); } catch (IOException e) { System.err.println(e); }
-        }
-        publishers = java.util.List.of();
+        mdns.close();
+        mdns = TechnicalSettings.MdnsPublication.disabled();
         Auth.reset();
         activeServer = null;
         executor = null;
@@ -289,8 +287,8 @@ public class Main {
         if (!"".equals(subPath(ex, "/api/technical-settings"))) { notFound(ex); return; }
         ex.getResponseHeaders().set("Cache-Control", "no-store");
         switch (ex.getRequestMethod()) {
-            case "GET" -> sendJson(ex, 200, TechnicalSettings.load().response());
-            case "PUT" -> sendJson(ex, 200, TechnicalSettings.save(readJsonBody(ex)).response());
+            case "GET" -> sendJson(ex, 200, TechnicalSettings.load().response(mdns));
+            case "PUT" -> sendJson(ex, 200, TechnicalSettings.save(readJsonBody(ex)).response(mdns));
             default -> methodNotAllowed(ex);
         }
     }

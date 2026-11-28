@@ -1513,13 +1513,25 @@
         const host = name.value.trim().toLowerCase().replace(/\.local$/, '');
         const port = window.location.port || (window.location.protocol === 'https:' ? '443' : '80');
         form.querySelector('[data-bind]').textContent = toggle.checked
-          ? 'تمام رابط‌ها · 0.0.0.0:' + port + (host ? ' · http://' + host + '.local:' + port : '')
-          : 'محلی · 127.0.0.1:' + port;
+          ? 'تنظیم انتخاب‌شده: تمام رابط‌ها · 0.0.0.0:' + port + (host ? ' · ' + host + '.local' : '')
+          : 'تنظیم انتخاب‌شده: محلی · 127.0.0.1:' + port;
       };
       const fill = settings => {
         toggle.checked = settings.all_interfaces;
         name.value = settings.mdns_name;
         showAddress();
+        const runtime = settings.mdns_runtime;
+        const report = form.querySelector('[data-mdns-runtime]');
+        if (!runtime) { report.textContent = ''; return; }
+        const labels = {disabled: 'غیرفعال', starting: 'در حال انتشار', announced: 'منتشرشده', failed: 'خطا در انتشار'};
+        const lines = ['وضعیت mDNS: ' + (labels[runtime.state] || runtime.state)];
+        for (const endpoint of runtime.endpoints) {
+          lines.push(endpoint.interface + ' · ' + (labels[endpoint.state] || endpoint.state));
+          if (endpoint.state === 'announced') lines.push('http://' + endpoint.hostname + ':' + runtime.port);
+          lines.push('http://' + endpoint.address + ':' + runtime.port);
+        }
+        lines.push(...runtime.diagnostics);
+        report.textContent = lines.join('\n');
       };
       try {
         fill(await api(path));
@@ -1590,6 +1602,7 @@
             <fieldset disabled>
               <label><input type="checkbox" role="switch" name="all_interfaces"> گوش‌دادن روی تمام رابط‌ها</label>
               <p data-bind></p>
+              <p data-mdns-runtime dir="auto" style="white-space: pre-line; overflow-wrap: anywhere;"></p>
               <p>دسترسی از سایر دستگاه‌ها فقط در شبکهٔ قابل اعتماد فعال شود؛ ارتباط HTTP رمزگذاری نمی‌شود. اگر درگاه به‌صورت خودکار تعیین شود، ممکن است پس از اجرای دوباره تغییر کند.</p>
               <label class="field">نام mDNS
                 <input class="input" name="mdns_name" dir="ltr" placeholder="edupixel" autocomplete="off">
