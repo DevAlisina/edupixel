@@ -42,9 +42,20 @@ if (( ${#queries[@]} == 0 )); then
 fi
 for source in "${queries[@]}"; do
   name=$(basename "$source" .c)
+  echo "Compiling target C query: $name"
   "$cc" -static -D_GNU_SOURCE -I"$svm" -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
     "$source" -o "build/android-queries/$name" -ldl -lm
-  qemu-aarch64 "build/android-queries/$name" > "build/android-cap/$name.cap"
-  test -s "build/android-cap/$name.cap"
+  cap="build/android-cap/$name.cap"
+  echo "Running target C query: $name"
+  qemu-aarch64 "build/android-queries/$name" > "$cap"
+  # Empty directive groups legitimately emit no properties. Keep their empty
+  # cache files, but reject missing results if the generated C expects output.
+  if [[ ! -s "$cap" ]]; then
+    if grep -Eq 'NativeCodeInfo:' "$source"; then
+      echo "Target query $name produced no expected C layout properties" >&2
+      exit 1
+    fi
+    echo "Target query $name has no C layout properties (valid empty cache)"
+  fi
 done
 native-image "${args[@]}" -H:+UseCAPCache -H:CAPCacheDir="$PWD/build/android-cap"
