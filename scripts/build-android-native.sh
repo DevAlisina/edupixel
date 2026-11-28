@@ -6,7 +6,13 @@ cc="$bin/aarch64-linux-android32-clang"
 svm="$JAVA_HOME/lib/svm/clibraries/android-aarch64/bionic"
 jdk="$JAVA_HOME/lib/static/android-aarch64/bionic"
 mkdir -p build/classes build/android-queries build/android-cap dist/arm64-v8a
-javac --release 25 -cp 'lib/*' -d build/classes src/*.java native/*.java
+# Use the installed GraalVM SDK modules, not Java SE's --release API
+# snapshot (which excludes GraalVM-specific C entry point types).
+"$JAVA_HOME/bin/java" --describe-module org.graalvm.nativeimage
+"$JAVA_HOME/bin/java" --describe-module org.graalvm.word
+"$JAVA_HOME/bin/javac" --source 25 --target 25 \
+  --add-modules org.graalvm.nativeimage,org.graalvm.word \
+  -cp 'lib/*' -d build/classes src/*.java native/*.java
 classpath="build/classes:$(printf '%s:' lib/*.jar)"
 classpath="${classpath%:}"
 args=(--shared --target=android-aarch64 --libc=bionic
