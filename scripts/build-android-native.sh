@@ -18,8 +18,11 @@ classpath="${classpath%:}"
 # Android cross builds do not need Java's FFM API: EduPixel exports C
 # entry points through GraalVM SDK and uses SQLite via JNI.
 # Disable the optional hosted foreign feature consistently in both passes.
+# The Android toolchain does not provide GraalVM's Linux cgroup library
+# (libsvm_container). Disable hosted container support in both passes so
+# runtime CPU/memory detection does not reference its unavailable symbols.
 args=(--shared --target=android-aarch64 --libc=bionic
-  -H:+UnlockExperimentalVMOptions -H:-ForeignAPISupport
+  -H:+UnlockExperimentalVMOptions -H:-ForeignAPISupport -H:-UseContainerSupport
   -H:+ReportExceptionStackTraces "-H:CCompilerPath=$cc"
   "-H:CLibraryPath=$jdk,$svm" "-H:CCompilerOption=-I$svm"
   -cp "$classpath" -o dist/arm64-v8a/libedupixel)
@@ -62,4 +65,16 @@ for source in "${queries[@]}"; do
     echo "Target query $name has no C layout properties (valid empty cache)"
   fi
 done
-native-image "${args[@]}" -H:+UseCAPCache -H:CAPCacheDir="$PWD/build/android-cap"
+# Unlike an executable, an ELF shared library may otherwise link with
+# unresolved strong symbols. Pass the strict flag through the compiler
+# driver to LLD; Android's loader must not discover missing symbols later.
+native-image "${args[@]}" -H:+UseCAPCache -H:CAPCacheDir="$PWD/build/android-cap" \
+  -H:NativeLinkerOption=-Xlinker -H:NativeLinkerOption=--no-undefined
+
+# Guard against regressions in the Android runtime configuration, including
+# weak or externally provided container references that could evade LLD.
+undefined=$("$bin/llvm-nm" --dynamic --undefined-only dist/arm64-v8a/libedupixel.so)
+if grep -E '(^|[[:space:]])svm_container_' <<<"$undefined"; then
+  echo "::error::Unexpected GraalVM container symbols in Android library"
+  exit 1
+fi
