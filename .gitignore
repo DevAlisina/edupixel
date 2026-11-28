@@ -1,0 +1,9 @@
+/out/
+/build/
+/target/
+/data/
+*.db
+*.db-wal
+*.db-shm
+.env
+*.so
