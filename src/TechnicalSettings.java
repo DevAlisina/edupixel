@@ -1,4 +1,6 @@
 import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.net.Inet4Address;
 import java.net.NetworkInterface;
 import javax.jmdns.JmDNS;
@@ -84,7 +86,9 @@ record TechnicalSettings(boolean allInterfaces, String mdnsName) {
         void close() {
             for (var endpoint : endpoints) {
                 try { endpoint.publisher().close(); }
-                catch (IOException | RuntimeException e) { System.err.println("mDNS close: " + e); }
+                catch (IOException | RuntimeException e) {
+                    System.err.println("mDNS: " + diagnostic("Close on " + endpoint.network() + " " + endpoint.address(), e));
+                }
             }
         }
     }
@@ -93,6 +97,14 @@ record TechnicalSettings(boolean allInterfaces, String mdnsName) {
         var result = new LinkedHashMap<>(response());
         result.put("mdns_runtime", publication.response());
         return result;
+    }
+
+    private static String diagnostic(String operation, Throwable error) {
+        var trace = new StringWriter();
+        try (var writer = new PrintWriter(trace)) {
+            error.printStackTrace(writer);
+        }
+        return operation + ":\n" + trace.toString().stripTrailing();
     }
 
     MdnsPublication publishMdns(int port) {
@@ -117,19 +129,19 @@ record TechnicalSettings(boolean allInterfaces, String mdnsName) {
                             try {
                                 publisher.registerService(ServiceInfo.create("_http._tcp.local.", mdnsName, port, "path=/"));
                             } catch (IOException | RuntimeException | LinkageError e) {
-                                diagnostics.add(network.getName() + " " + ip + ": HTTP service registration: " + e);
+                                diagnostics.add(diagnostic(network.getName() + " " + ip + ": HTTP service registration", e));
                             }
                             break;
                         } catch (IOException | RuntimeException | LinkageError e) {
-                            diagnostics.add(network.getName() + " " + ip + ": " + e);
+                            diagnostics.add(diagnostic(network.getName() + " " + ip + ": create JmDNS publisher", e));
                         }
                     }
                 } catch (IOException | RuntimeException | LinkageError e) {
-                    diagnostics.add(network.getName() + ": " + e);
+                    diagnostics.add(diagnostic(network.getName() + ": inspect network interface", e));
                 }
             }
         } catch (IOException | RuntimeException | LinkageError e) {
-            diagnostics.add("Network enumeration: " + e);
+            diagnostics.add(diagnostic("Network enumeration", e));
         }
         if (endpoints.isEmpty()) diagnostics.add("No active multicast IPv4 publisher");
         for (String diagnostic : diagnostics) System.err.println("mDNS: " + diagnostic);
