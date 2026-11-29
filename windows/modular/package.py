@@ -1,6 +1,7 @@
 """Build deterministic, signed Windows distribution modules."""
 import argparse
 import hashlib
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -40,30 +41,54 @@ def build(source, out, arch, sequence, key, bootstrap, previous=None):
     lines = ["EDUPIXEL-MODULAR-2", arch, str(sequence)]
     inventory = []
     archives = []
+    old = set()
+    previous_modules = {}
+    previous_inventory = {}
+    if previous:
+        previous_lines = previous.read_text(encoding="utf-8").splitlines()
+        if previous_lines[:2] != ["EDUPIXEL-MODULAR-2", arch]:
+            raise ValueError("Previous manifest format or architecture mismatch")
+        for line in previous_lines[3:3 + len(MODULES)]:
+            name, sha, size = line.split()
+            if name not in MODULES or not re.fullmatch(r"[0-9a-f]{64}", sha):
+                raise ValueError("Invalid previous module")
+            previous_modules[name] = (sha, int(size))
+            old.add(sha)
+        for line in previous_lines[3 + len(MODULES):]:
+            name = line.split("\t", 1)[0]
+            previous_inventory.setdefault(name, []).append(line)
     for name in MODULES:
         files = [p for p in groups[name] if p.is_file()]
         if not files:
             raise ValueError(f"Empty module: {name}")
+        entries = []
+        for file in sorted(files):
+            relative = file.relative_to(source).as_posix()
+            if any(c in relative for c in "\t\r\n"):
+                raise ValueError(f"Invalid inventory path: {relative}")
+            entries.append(f"{name}\t{digest(file)}\t{file.stat().st_size}\t{relative}")
+        inventory.extend(entries)
+        if name in previous_modules and entries == previous_inventory.get(name):
+            sha, size = previous_modules[name]
+            prior_archive = previous.parent / (sha + ".zip")
+            if (prior_archive.is_file() and prior_archive.stat().st_size == size
+                    and digest(prior_archive) == sha):
+                lines.append(f"{name} {sha} {size}")
+                print(f"Reused archive: {name}")
+                continue
         temp = assets / (name + ".zip")
         archive(temp, files, source)
         sha = digest(temp)
         dest = assets / (sha + ".zip")
         temp.rename(dest)
         lines.append(f"{name} {sha} {dest.stat().st_size}")
-        for file in sorted(files):
-            relative = file.relative_to(source).as_posix()
-            if any(c in relative for c in "\t\r\n"):
-                raise ValueError(f"Invalid inventory path: {relative}")
-            inventory.append(f"{name}\t{digest(file)}\t{file.stat().st_size}\t{relative}")
         archives.append(dest)
+        print(f"Built archive: {name}")
     manifest = assets / f"manifest-{arch}.txt"
     signature = assets / f"manifest-{arch}.sig"
     manifest.write_bytes(("\n".join(lines + inventory) + "\n").encode("utf-8"))
     subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", str(key),
                     "-in", str(manifest), "-out", str(signature)], check=True)
-    old = set()
-    if previous:
-        old = {line.split()[1] for line in previous.read_text(encoding="utf-8").splitlines()[3:3 + len(MODULES)]}
     if previous:
         with zipfile.ZipFile(out / f"EduPixel-Update-{arch}.epupdate", "w") as z:
             z.write(manifest, "manifest.txt")

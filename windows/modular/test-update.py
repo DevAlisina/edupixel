@@ -2,6 +2,7 @@
 import argparse
 from contextlib import closing, contextmanager
 import os
+import hashlib
 from pathlib import Path
 import subprocess
 import sqlite3
@@ -9,7 +10,7 @@ import zipfile
 
 
 @contextmanager
-def deny_delete(path):
+def deny_delete(path, sharing=0x00000001 | 0x00000002):
     if os.name != "nt":
         yield
         return
@@ -24,7 +25,7 @@ def deny_delete(path):
     close = kernel.CloseHandle
     close.argtypes = (wintypes.HANDLE,)
     close.restype = wintypes.BOOL
-    handle = create(str(path), 0x80000000, 0x00000001 | 0x00000002,
+    handle = create(str(path), 0x80000000, sharing,
                     None, 3, 0x80, None)
     if handle == ctypes.c_void_p(-1).value:
         raise ctypes.WinError(ctypes.get_last_error())
@@ -65,6 +66,10 @@ def main():
     command = [str(args.java.resolve()), "-jar", str(current / "updater.jar"),
                str(root), "--apply"]
 
+    def db_hash():
+        with db.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+    original_hash = db_hash()
     def run(file, success):
         with deny_delete(current / "updater.jar"), deny_delete(current / "runtime/bin/java.exe"):
             result = subprocess.run(command + [str(file.resolve())], capture_output=True, text=True)
@@ -89,6 +94,22 @@ def main():
             run(bad, False)
             assert pointer.read_text() == before
             bad.unlink()
+        missing = args.update.with_name("missing-module.epupdate")
+        with zipfile.ZipFile(missing, "w") as output:
+            for name in entries:
+                if name not in modules:
+                    output.writestr(name, z.read(name))
+        run(missing, False)
+        assert pointer.read_text() == before
+        missing.unlink()
+    if os.name == "nt":
+        lockfile = root / "session.lock"
+        lockfile.touch()
+        with deny_delete(lockfile, sharing=0):
+            run(args.update, False)
+        assert pointer.read_text() == before
+    assert db_hash() == original_hash
+    verify_data(data)
     assert not (root / "modules").exists(), "Redundant module cache in distribution"
     backend = current / "edupixel.jar"
     original = backend.read_bytes()
@@ -131,6 +152,7 @@ def main():
     for backup in backups:
         verify_data(backup)
         assert (backup / "versions.txt").read_text() == f"from={before}\nto={after}\n"
+    assert db_hash() == original_hash, "Live database bytes changed during update"
     verify_data(data)
     assert (root / "versions" / after / "public" / "update-test.txt").read_text() == "next"
     activated = root / "versions" / after
@@ -147,6 +169,8 @@ def main():
     assert pointer.read_text() == after
     # Recovery requires an explicit compatibility confirmation and verifies the retained release.
     recovery = command[:-1] + ["--recover-previous", "--confirm-data-compatible"]
+    result = subprocess.run(recovery[:-1], capture_output=True, text=True)
+    assert result.returncode != 0 and pointer.read_text() == after
     previous_frontend = current / "public/login.html"
     previous_bytes = previous_frontend.read_bytes()
     try:
@@ -161,6 +185,7 @@ def main():
     verify_data(data)
     run(args.update, True)
     assert pointer.read_text() == after
+    assert db_hash() == original_hash
     verify_data(data)
     print("Verified signature, corruption and replay rejection, interrupted activation and cleanup, verified school data backup, explicit recovery, and reapplication")
 

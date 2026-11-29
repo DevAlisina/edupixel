@@ -106,8 +106,36 @@ one-module update with signature/hash corruption, installed-file corruption,
 hard-link verification, locked execution-dependency isolation and replay
 rejection. Installer, portable, full offline update and module assets are uploaded
 separately for each architecture. Intermediate build artifacts expire after
-three days. Windows 7 SP1 runtime verification must still be performed on
-actual legacy machines.
+three days. CEF archives are verified on every build, but extracted only on
+an exact host cache miss. Native cache keys include the build scripts and
+toolchain fingerprints rather than unrelated workflow instructions.
+The incremental fixture reuses unchanged module archives only after matching
+the file inventory, compressed size and SHA-256; its manifest is signed separately.
+
+The Windows CI matrix also applies the signed fixture to the actual Inno Setup
+installation, verifies the database hash, photo and backup, launches the
+updated application, verifies Start menu shortcuts and checks that uninstall
+does not change school data. Portable regression tests additionally reject
+an incomplete offline bundle, a held session lock and recovery without
+explicit confirmation. These tests use synthetic data and an ephemeral
+fixture signing key.
+
+### Compatibility gate
+
+The hosted Windows Server 2022 runners exercise both architectures, not
+the Windows 7, 10 or 11 desktop editions. Before merging to main, record
+installation, server and CEF startup, previous-beta update, offline update,
+recovery and uninstall/data retention on actual supported desktop systems:
+
+| OS | Required evidence |
+| --- | --- |
+| Windows 7 SP1 x86 and x64 | Manual test on each available architecture |
+| Windows 10 x64 | Manual test |
+| Windows 11 x64 | Manual test |
+
+Use a disposable installation and synthetic school records. Record OS build,
+architecture, source/target release and pass/fail results; do not claim
+legacy desktop compatibility from the hosted CI result alone.
 
 ## Beta releases
 
