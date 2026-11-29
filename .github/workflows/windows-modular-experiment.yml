@@ -3,6 +3,10 @@ name: Windows modular distribution experiment
 on:
   push:
     branches: [test/windows-modular]
+    paths-ignore:
+      - 'branding/**'
+      - 'windows/modular/qa/**'
+      - '.github/workflows/windows-release-qa.yml'
   workflow_dispatch:
 
 permissions:
