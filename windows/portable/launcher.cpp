@@ -25,6 +25,7 @@ std::wstring exePath, payloadRoot;
 #ifdef EDUPIXEL_MODULAR
 std::wstring installationRoot, dataRoot, logsRoot;
 bool logWriteFailed = false;
+HANDLE updateCheck = nullptr;
 #endif
 
 std::wstring dataDirectory() {
@@ -287,6 +288,51 @@ std::wstring quote(const std::wstring& arg) {
     return result + L"\"";
 }
 
+#ifdef EDUPIXEL_MODULAR
+void startUpdateCheck() {
+    const auto java = payloadRoot + L"\\runtime\\bin\\javaw.exe";
+    const auto jar = payloadRoot + L"\\updater.jar";
+    const auto command = quote(java) + L" -jar " + quote(jar) + L" " +
+                         quote(installationRoot) + L" --check-only";
+    std::vector<wchar_t> args(command.begin(), command.end());
+    args.push_back(0);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(java.c_str(), args.data(), nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW, nullptr, payloadRoot.c_str(), &si, &pi)) {
+        log(L"Unable to start update check: " + winError(GetLastError()));
+        return;
+    }
+    CloseHandle(pi.hThread);
+    updateCheck = pi.hProcess;
+}
+
+void pollUpdateCheck() {
+    if (!updateCheck || WaitForSingleObject(updateCheck, 0) != WAIT_OBJECT_0) return;
+    DWORD result = 1;
+    GetExitCodeProcess(updateCheck, &result);
+    closeHandle(updateCheck);
+    if (result == 10) {
+        SetWindowTextW(GetDlgItem(window, 106), L"Updates *");
+        log(L"A new EduPixel version is available. Open Updates to install it.");
+    } else if (result == 0) {
+        log(L"Update check complete.");
+    } else {
+        log(L"Update check unavailable. See updater logs or retry manually.");
+    }
+}
+
+void stopUpdateCheck() {
+    if (!updateCheck) return;
+    if (WaitForSingleObject(updateCheck, 0) == WAIT_TIMEOUT) {
+        TerminateProcess(updateCheck, 1);
+        WaitForSingleObject(updateCheck, 2000);
+    }
+    closeHandle(updateCheck);
+}
+#endif
+
 #ifdef EDUPIXEL_DESKTOP
 void openDesktop() {
     if (url.empty() || stopping || closing || desktop) return;
@@ -527,6 +573,9 @@ LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wparam, LPARAM lpar
         }
         break;
     case WM_TIMER:
+#ifdef EDUPIXEL_MODULAR
+        pollUpdateCheck();
+#endif
         pollChild();
 #ifdef EDUPIXEL_DESKTOP
         pollDesktop();
@@ -543,6 +592,9 @@ LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wparam, LPARAM lpar
         return 0;
     case WM_CLOSE:
         closing = true;
+#ifdef EDUPIXEL_MODULAR
+        stopUpdateCheck();
+#endif
 #ifdef EDUPIXEL_DESKTOP
         if (child || desktop) { stop(); return 0; }
 #else
@@ -640,6 +692,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     SetTimer(window, 1, 250, nullptr);
     log(L"Choose a port and press Start.");
     SetFocus(portBox);
+#ifdef EDUPIXEL_MODULAR
+    startUpdateCheck();
+#endif
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

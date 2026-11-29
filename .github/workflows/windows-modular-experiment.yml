@@ -210,6 +210,9 @@ jobs:
           cp build/modular/native/EduPixelLauncher.exe build/modular/payload/
           mkdir -p build/modular/classes
           javac --release 21 -d build/modular/classes windows/modular/Updater.java
+          mkdir -p build/modular/tests
+          javac --release 21 -cp build/modular/classes -d build/modular/tests windows/modular/UpdaterTest.java
+          java -cp build/modular/classes:build/modular/tests UpdaterTest
           cp windows/branding/EduPixel.png build/modular/classes/
           jar --create --file build/modular/payload/updater.jar --main-class Updater --date=1980-01-01T00:00:02Z -C build/modular/classes .
       - name: Assemble signed distribution and incremental fixture

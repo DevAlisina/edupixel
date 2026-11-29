@@ -132,3 +132,21 @@ must permit asset replacement, while versioned releases can be immutable.
 
 This is the beta channel only. Stable channel policy, production key rotation,
 bootstrap migration and database-aware rollback are not yet implemented.
+
+## Update interaction
+
+The launcher starts a read-only background check using the bundled Java runtime.
+The Updates button is marked when a newer signed beta is available. A failed
+check does not block the server. The manual updater verifies the target and
+local inventory before displaying the version, acquisition size and a conservative
+free-space estimate. The user confirms before staging starts. Transfer progress
+is based on verified inventory lengths; verification, extraction and activation
+have separate status messages. Interrupted online transfers retry up to three
+attempts within the current session, using validated HTTP range responses when
+available and restarting the module if the server returns a full response.
+Partial archives are removed on cancellation or final failure. Cancellation is
+cooperative; the atomic activation step is not interrupted. Offline packages
+missing required modules are rejected before staging. On successful update,
+the updater offers to reopen EduPixel with a helper that waits for the bootstrap
+to exit and release the session lock. Manual reopening remains a fallback.
+No automatic rollback of application data is attempted.

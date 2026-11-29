@@ -1,11 +1,12 @@
 import java.io.*;
 import java.net.URI;
-import java.net.http.*;
+import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.*;
 import java.security.spec.X509EncodedKeySpec;
-import java.time.Duration;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.*;
 import java.util.zip.*;
 import javax.swing.*;
@@ -21,8 +22,21 @@ public final class Updater {
     private static final Logger LOG = Logger.getLogger("EduPixel.Updater");
     private final Path root;
     private final PublicKey key;
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30))
-            .followRedirects(HttpClient.Redirect.NORMAL).build();
+    private static final int CHECK_AVAILABLE = 10;
+    private static final int RETRIES = 3;
+    record Progress(String message, long completed, long total) {}
+    interface Observer {
+        void update(Progress progress);
+        default boolean cancelled() { return false; }
+    }
+    private static final Observer SILENT = progress -> {};
+    record Plan(Manifest old, Manifest next, Set<String> reuse, long download, long disk) {}
+    record Download(InputStream stream, long offset) implements AutoCloseable {
+        public void close() throws IOException { stream.close(); }
+    }
+    static final class Cancelled extends IOException {
+        Cancelled() { super("Update cancelled"); }
+    }
 
     record FileEntry(String path, String hash, long size) {}
     record Module(String name, String hash, long size, List<FileEntry> files) {}
@@ -31,6 +45,11 @@ public final class Updater {
         byte[] manifest() throws Exception;
         byte[] signature() throws Exception;
         InputStream module(String hash) throws Exception;
+        default boolean network() { return false; }
+        default boolean hasModule(String hash) { return true; }
+        default Download openModule(Module module, long offset) throws Exception {
+            return new Download(module(module.hash), 0);
+        }
         default void close() throws Exception {}
     }
 
@@ -136,18 +155,54 @@ public final class Updater {
             public byte[] manifest() throws Exception { return limited(entry("manifest.txt"), MAX_MANIFEST); }
             public byte[] signature() throws Exception { return limited(entry("manifest.sig"), 64); }
             public InputStream module(String hash) throws Exception { return entry(hash + ".zip"); }
+            public boolean hasModule(String hash) { return zip.getEntry(hash + ".zip") != null; }
             public void close() throws IOException { zip.close(); }
         };
     }
-    InputStream download(String name) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create(FEED + name))
-                .timeout(Duration.ofMinutes(10)).GET().build();
-        var response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
-        if (response.statusCode() != 200 || !response.uri().getScheme().equals("https")) {
-            response.body().close();
-            throw new IOException("Download failed: " + response.statusCode());
+    Download download(String name, long offset, long expectedSize) throws IOException {
+        URI uri = URI.create(FEED + name);
+        for (int redirects = 0; redirects <= 5; redirects++) {
+            if (!"https".equals(uri.getScheme()) || uri.getUserInfo() != null)
+                throw new IOException("Insecure update redirect");
+            HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(20000);
+            connection.setRequestProperty("Accept-Encoding", "identity");
+            if (offset > 0) connection.setRequestProperty("Range", "bytes=" + offset + "-");
+            try {
+                int code = connection.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String location = connection.getHeaderField("Location");
+                    if (location == null) throw new IOException("Missing redirect location");
+                    uri = uri.resolve(location);
+                    connection.disconnect();
+                    continue;
+                }
+                long start = 0;
+                if (code == 206 && offset > 0) {
+                    String expected = "bytes " + offset + "-" + (expectedSize - 1) + "/" + expectedSize;
+                    if (!expected.equals(connection.getHeaderField("Content-Range")))
+                        throw new IOException("Invalid partial response");
+                    start = offset;
+                } else if (code != 200) {
+                    throw new IOException("Download failed: HTTP " + code);
+                }
+                return new Download(new FilterInputStream(connection.getInputStream()) {
+                    @Override public void close() throws IOException {
+                        try { super.close(); } finally { connection.disconnect(); }
+                    }
+                }, start);
+            } catch (IOException | RuntimeException e) {
+                connection.disconnect();
+                throw e;
+            }
         }
-        return response.body();
+        throw new IOException("Too many update redirects");
+    }
+
+    InputStream download(String name) throws IOException {
+        return download(name, 0, 0).stream;
     }
     Source online(String arch) {
         return new Source() {
@@ -176,8 +231,13 @@ public final class Updater {
 
             public byte[] manifest() throws Exception { return target().bytes; }
             public byte[] signature() throws Exception { return target().signature; }
-            public InputStream module(String hash) throws Exception {
-                return download("desktop-v0.1." + target().sequence / 2 + "-beta/" + hash + ".zip");
+            private String modulePath(String hash) throws Exception {
+                return "desktop-v0.1." + target().sequence / 2 + "-beta/" + hash + ".zip";
+            }
+            public InputStream module(String hash) throws Exception { return download(modulePath(hash)); }
+            public boolean network() { return true; }
+            public Download openModule(Module module, long offset) throws Exception {
+                return download(modulePath(module.hash), offset, module.size);
             }
         };
     }
@@ -245,14 +305,63 @@ public final class Updater {
         }
         if (total != size) throw new IOException("Unexpected data length");
     }
-    void downloadModule(Module module, Source source, Path stage) throws Exception {
+    static void checkCancelled(Observer observer) throws Cancelled {
+        if (observer.cancelled()) throw new Cancelled();
+    }
+
+    static void receive(Path temp, Module module, Source source, Observer observer,
+                        long completed, long total) throws Exception {
+        int attempts = source.network() ? RETRIES : 1;
+        for (int attempt = 1; attempt <= attempts; attempt++) {
+            checkCancelled(observer);
+            long offset = Files.size(temp);
+            try (Download part = source.openModule(module, offset);
+                 OutputStream out = Files.newOutputStream(temp, StandardOpenOption.WRITE,
+                         part.offset == 0 ? StandardOpenOption.TRUNCATE_EXISTING : StandardOpenOption.APPEND)) {
+                if (part.offset != 0 && part.offset != offset) throw new IOException("Invalid resume offset");
+                long received = part.offset;
+                long lastReport = 0;
+                byte[] buffer = new byte[65536];
+                observer.update(new Progress("Receiving " + module.name, completed + received, total));
+                for (int n; (n = part.stream.read(buffer)) != -1;) {
+                    checkCancelled(observer);
+                    if (received + n > module.size) throw new IOException("Data exceeds signed size");
+                    out.write(buffer, 0, n);
+                    received += n;
+                    long now = System.nanoTime();
+                    if (now - lastReport >= 150_000_000L) {
+                        observer.update(new Progress("Receiving " + module.name, completed + received, total));
+                        lastReport = now;
+                    }
+                }
+                if (received != module.size) throw new EOFException("Incomplete module");
+            } catch (Cancelled e) {
+                throw e;
+            } catch (IOException e) {
+                if (attempt == attempts) throw e;
+                LOG.log(Level.WARNING, "Module transfer interrupted: " + module.name, e);
+                if (Files.size(temp) >= module.size) {
+                    if (valid(temp, module.size, module.hash)) return;
+                    Files.newOutputStream(temp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING).close();
+                }
+                observer.update(new Progress("Retrying " + module.name + " (" + (attempt + 1) + "/" + attempts + ")",
+                        completed + Files.size(temp), total));
+                Thread.sleep(attempt * 1000L);
+                continue;
+            }
+            return;
+        }
+    }
+
+    void downloadModule(Module module, Source source, Path stage, Observer observer,
+                        long completed, long total) throws Exception {
         Path temp = Files.createTempFile(root, "download-", ".part");
         try {
-            try (InputStream in = source.module(module.hash); OutputStream out = Files.newOutputStream(temp)) {
-                transfer(in, out, module.size);
-            }
+            receive(temp, module, source, observer, completed, total);
             if (!valid(temp, module.size, module.hash))
                 throw new IOException("Module hash mismatch: " + module.name);
+            checkCancelled(observer);
+            observer.update(new Progress("Verifying and extracting " + module.name, completed + module.size, total));
             extract(temp, stage, module);
             status("Downloaded " + module.name + " (" + module.size + " bytes)");
         } finally {
@@ -282,11 +391,50 @@ public final class Updater {
             for (Path p : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
         }
     }
-    void apply(Source source) throws Exception {
-        Manifest old = current();
+    Manifest target(Source source, Manifest old) throws Exception {
         Manifest next = verify(source.manifest(), source.signature());
         if (!old.arch.equals(next.arch)) throw new IOException("Update architecture mismatch");
+        return next;
+    }
+
+    static String version(Manifest manifest) {
+        return manifest.sequence % 2 == 0 ? "0.1." + manifest.sequence / 2 + "-beta"
+                : "Test build " + manifest.sequence;
+    }
+
+    Plan plan(Source source, Observer observer) throws Exception {
+        Manifest old = current();
+        Manifest next = target(source, old);
         if (next.sequence <= old.sequence) throw new IOException("Update is not newer than installed version");
+        Path active = root.resolve("versions").resolve(digest(old.bytes));
+        Set<String> reuse = new HashSet<>();
+        long download = 0, unpacked = 0, largestArchive = 0;
+        for (Module module : next.modules) {
+            checkCancelled(observer);
+            observer.update(new Progress("Checking " + module.name, 0, 0));
+            unpacked += module.files.stream().mapToLong(FileEntry::size).sum();
+            if (reusable(active, module)) reuse.add(module.name);
+            else {
+                if (!source.hasModule(module.hash))
+                    throw new IOException("Offline package is missing " + module.name + ". Use a full offline update.");
+                download += module.size;
+                largestArchive = Math.max(largestArchive, module.size);
+            }
+        }
+        return new Plan(old, next, Set.copyOf(reuse), download,
+                unpacked + largestArchive + 16L * 1024 * 1024);
+    }
+
+    void apply(Source source) throws Exception {
+        apply(source, plan(source, SILENT), SILENT);
+    }
+
+    void apply(Source source, Plan plan, Observer observer) throws Exception {
+        Manifest old = plan.old, next = plan.next;
+        if (!digest(current().bytes).equals(digest(old.bytes))) throw new IOException("Installed version changed");
+        if (Files.getFileStore(root).getUsableSpace() < plan.disk)
+            throw new IOException("Not enough free disk space. Required: " + sizeText(plan.disk));
+        checkCancelled(observer);
         String id = digest(next.bytes);
         String oldId = digest(old.bytes);
         Path versions = root.resolve("versions");
@@ -296,16 +444,26 @@ public final class Updater {
         try {
             pointer = Files.createTempFile(root, "current-", ".tmp");
             Path active = versions.resolve(oldId);
+            long completed = 0;
             for (Module module : next.modules) {
-                if (reusable(active, module)) reuse(active, stage, module);
-                else downloadModule(module, source, stage);
+                checkCancelled(observer);
+                if (plan.reuse.contains(module.name)) {
+                    observer.update(new Progress("Reusing " + module.name, completed, plan.download));
+                    reuse(active, stage, module);
+                } else {
+                    downloadModule(module, source, stage, observer, completed, plan.download);
+                    completed += module.size;
+                }
             }
+            checkCancelled(observer);
             for (String required : List.of("EduPixelLauncher.exe", "edupixel.jar", "public/login.html",
                     "desktop/EduPixelDesktop.exe", "desktop/libcef.dll", "runtime/bin/java.exe",
                     "runtime/bin/javaw.exe", "updater.jar"))
                 if (!Files.isRegularFile(stage.resolve(required))) throw new IOException("Missing " + required);
             Files.write(stage.resolve("manifest.txt"), next.bytes, StandardOpenOption.CREATE_NEW);
             Files.write(stage.resolve("manifest.sig"), next.signature, StandardOpenOption.CREATE_NEW);
+            checkCancelled(observer);
+            observer.update(new Progress("Activating update", plan.download, plan.download));
             if (Files.exists(release)) deleteTree(release);
             Files.move(stage, release, StandardCopyOption.ATOMIC_MOVE);
             Files.writeString(pointer, id, StandardCharsets.US_ASCII);
@@ -341,64 +499,178 @@ public final class Updater {
             }
         }
     }
-    void gui() {
-        var icon = Updater.class.getResource("/EduPixel.png");
-        if (icon != null) JOptionPane.getRootFrame().setIconImage(new ImageIcon(icon).getImage());
-        Object[] options = {"Offline update", "Check online", "Cancel"};
-        int choice = JOptionPane.showOptionDialog(null, "EduPixel must be closed while updating.",
-                "EduPixel Updates", JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE,
-                null, options, options[0]);
-        try {
-            Source source;
-            if (choice == 0) {
-                JFileChooser chooser = new JFileChooser();
-                chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("EduPixel update", "epupdate"));
-                if (chooser.showOpenDialog(null) != JFileChooser.APPROVE_OPTION) return;
-                source = offline(chooser.getSelectedFile().toPath());
-            } else if (choice == 1) source = online(current().arch);
-            else return;
-            JDialog progress = new JDialog((java.awt.Frame) null, "EduPixel Updates", false);
-            JProgressBar bar = new JProgressBar();
-            bar.setIndeterminate(true);
-            progress.add(bar);
-            if (icon != null) progress.setIconImage(new ImageIcon(icon).getImage());
-            progress.setSize(350, 80);
-            progress.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
-            progress.setLocationRelativeTo(null);
-            progress.setVisible(true);
-            new SwingWorker<Void, Void>() {
-                protected Void doInBackground() throws Exception {
-                    try (source) { apply(source); }
-                    return null;
-                }
-                protected void done() {
-                    progress.dispose();
-                    try {
-                        get();
-                        JOptionPane.showMessageDialog(null, "Update installed. Reopen EduPixel.");
-                    } catch (Exception e) {
-                        LOG.log(Level.SEVERE, "Update failed", e);
-                        JOptionPane.showMessageDialog(null, e.getCause() == null ? e.toString() : e.getCause().toString(),
-                                "Update failed", JOptionPane.ERROR_MESSAGE);
-                    }
-                    System.exit(0);
-                }
-            }.execute();
-        } catch (Exception e) {
-            LOG.log(Level.SEVERE, "Update failed", e);
-            JOptionPane.showMessageDialog(null, e.toString(), "Update failed", JOptionPane.ERROR_MESSAGE);
+    static String sizeText(long bytes) {
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024 * 1024) return String.format(Locale.ROOT, "%.1f KiB", bytes / 1024.0);
+        if (bytes < 1024L * 1024 * 1024) return String.format(Locale.ROOT, "%.1f MiB", bytes / 1048576.0);
+        return String.format(Locale.ROOT, "%.2f GiB", bytes / 1073741824.0);
+    }
+
+    int checkOnly() throws Exception {
+        Manifest old = current();
+        try (Source source = online(old.arch)) {
+            Manifest next = target(source, old);
+            LOG.info("Installed " + version(old) + "; channel " + version(next));
+            return next.sequence > old.sequence ? CHECK_AVAILABLE : 0;
         }
     }
+
+    boolean restart() {
+        try {
+            var parent = ProcessHandle.current().parent();
+            if (parent.isEmpty()) return false;
+            Path active = root.resolve("versions").resolve(digest(current().bytes));
+            new ProcessBuilder(active.resolve("runtime/bin/javaw.exe").toString(), "-jar",
+                    active.resolve("updater.jar").toString(), root.toString(),
+                    "--restart-after", Long.toString(parent.get().pid()))
+                    .directory(root.toFile()).start();
+            return true;
+        } catch (Exception e) {
+            LOG.log(Level.WARNING, "Automatic restart unavailable", e);
+            return false;
+        }
+    }
+
+    void restartAfter(long pid) throws Exception {
+        var parent = ProcessHandle.of(pid);
+        if (parent.isPresent() && parent.get().isAlive())
+            parent.get().onExit().get(30, TimeUnit.SECONDS);
+        new ProcessBuilder(root.resolve("EduPixel.exe").toString())
+                .directory(root.toFile()).start();
+    }
+
+    void gui() {
+        try {
+            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
+        } catch (Exception e) {
+            LOG.log(Level.FINE, "System look and feel unavailable", e);
+        }
+        var icon = Updater.class.getResource("/EduPixel.png");
+        if (icon != null) JOptionPane.getRootFrame().setIconImage(new ImageIcon(icon).getImage());
+        Object[] options = {"Check online", "Offline update", "Cancel"};
+        int choice = JOptionPane.showOptionDialog(null, "Check for a new EduPixel version or select an offline update.",
+                "EduPixel Updates", JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE,
+                null, options, options[0]);
+        Path offlineFile = null;
+        if (choice == 1) {
+            JFileChooser chooser = new JFileChooser();
+            chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("EduPixel update", "epupdate"));
+            if (chooser.showOpenDialog(null) != JFileChooser.APPROVE_OPTION) { System.exit(0); return; }
+            offlineFile = chooser.getSelectedFile().toPath();
+        } else if (choice != 0) { System.exit(0); return; }
+        Path selectedFile = offlineFile;
+        AtomicBoolean cancelled = new AtomicBoolean();
+        JDialog dialog = new JDialog((java.awt.Frame) null, "EduPixel Updates", false);
+        JLabel detail = new JLabel("Checking for updates...");
+        JProgressBar bar = new JProgressBar(0, 100);
+        bar.setIndeterminate(true);
+        bar.setStringPainted(true);
+        bar.setString("Checking");
+        JButton cancel = new JButton("Cancel");
+        cancel.addActionListener(event -> {
+            cancelled.set(true);
+            cancel.setEnabled(false);
+            detail.setText("Cancelling safely...");
+        });
+        JPanel panel = new JPanel(new java.awt.BorderLayout(8, 12));
+        panel.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
+        panel.add(detail, java.awt.BorderLayout.NORTH);
+        panel.add(bar, java.awt.BorderLayout.CENTER);
+        JPanel buttons = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 0, 0));
+        buttons.add(cancel);
+        panel.add(buttons, java.awt.BorderLayout.SOUTH);
+        dialog.setContentPane(panel);
+        if (icon != null) dialog.setIconImage(new ImageIcon(icon).getImage());
+        dialog.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+        dialog.setSize(470, 155);
+        dialog.setLocationRelativeTo(null);
+        dialog.setVisible(true);
+
+        new SwingWorker<String, Progress>() {
+            protected String doInBackground() throws Exception {
+                Observer observer = new Observer() {
+                    public void update(Progress value) { publish(value); }
+                    public boolean cancelled() { return cancelled.get(); }
+                };
+                Manifest old = current();
+                try (Source source = selectedFile == null ? online(old.arch) : offline(selectedFile)) {
+                    Manifest next = target(source, old);
+                    if (next.sequence == old.sequence) return "EduPixel is up to date (" + version(old) + ").";
+                    if (next.sequence < old.sequence) return "No newer version is available.";
+                    Plan plan = plan(source, observer);
+                    checkCancelled(observer);
+                    if (Files.getFileStore(root).getUsableSpace() < plan.disk)
+                        throw new IOException("Not enough free disk space. Required: " + sizeText(plan.disk));
+                    AtomicBoolean approved = new AtomicBoolean();
+                    SwingUtilities.invokeAndWait(() -> {
+                        if (cancelled.get()) return;
+                        StringBuilder summary = new StringBuilder("Installed: " + version(plan.old) +
+                                "\nAvailable: " + version(plan.next) + "\n\n");
+                        for (Module module : plan.next.modules)
+                            summary.append(module.name).append(": ")
+                                    .append(plan.reuse.contains(module.name) ? "Unchanged" : sizeText(module.size))
+                                    .append("\n");
+                        summary.append("\n").append(source.network() ? "Download: " : "Read from package: ")
+                                .append(sizeText(plan.download))
+                                .append("\nRequired free disk space (upper estimate): ").append(sizeText(plan.disk));
+                        approved.set(JOptionPane.showConfirmDialog(dialog, summary.toString(),
+                                "Install update", JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION);
+                    });
+                    if (!approved.get()) throw new Cancelled();
+                    apply(source, plan, observer);
+                    return null;
+                }
+            }
+            protected void process(List<Progress> chunks) {
+                Progress value = chunks.get(chunks.size() - 1);
+                if (!cancelled.get()) detail.setText(value.message);
+                if (value.message.equals("Activating update")) cancel.setEnabled(false);
+                bar.setIndeterminate(value.total == 0);
+                if (value.total > 0) {
+                    int percent = (int) Math.min(100, value.completed * 100 / value.total);
+                    bar.setValue(percent);
+                    bar.setString(percent + "% - " + sizeText(value.completed) + " / " + sizeText(value.total));
+                } else bar.setString(value.message);
+            }
+            protected void done() {
+                dialog.dispose();
+                try {
+                    String result = get();
+                    if (result == null) {
+                        int action = JOptionPane.showConfirmDialog(null, "Update installed. Reopen EduPixel now?",
+                                "EduPixel Updates", JOptionPane.YES_NO_OPTION);
+                        if (action == JOptionPane.YES_OPTION && !restart())
+                            JOptionPane.showMessageDialog(null, "Please reopen EduPixel manually.");
+                    } else JOptionPane.showMessageDialog(null, result);
+                } catch (Exception e) {
+                    Throwable cause = e.getCause() == null ? e : e.getCause();
+                    if (!(cause instanceof Cancelled)) {
+                        LOG.log(Level.SEVERE, "Update failed", cause);
+                        JOptionPane.showMessageDialog(null, "Update failed. Check the current installation.\n"
+                                + cause.getMessage() + "\nSee the updater log for details.",
+                                "EduPixel Updates", JOptionPane.ERROR_MESSAGE);
+                    }
+                    System.exit(cause instanceof Cancelled ? 0 : 1);
+                }
+                System.exit(0);
+            }
+        }.execute();
+    }
+
     public static void main(String[] args) throws Exception {
+        if (args.length == 0) throw new IllegalArgumentException("Usage: updater.jar ROOT [--apply FILE | --check-only]");
+        Updater updater = new Updater(Path.of(args[0]));
+        updater.initializeLogging();
         if (args.length == 1) {
-            Updater updater = new Updater(Path.of(args[0]));
-            updater.initializeLogging();
             SwingUtilities.invokeLater(updater::gui);
+        } else if (args.length == 2 && args[1].equals("--check-only")) {
+            try { System.exit(updater.checkOnly()); }
+            catch (Exception e) { LOG.log(Level.WARNING, "Background update check failed", e); System.exit(1); }
+        } else if (args.length == 3 && args[1].equals("--restart-after")) {
+            updater.restartAfter(Long.parseLong(args[2]));
         } else if (args.length == 3 && args[1].equals("--apply")) {
-            Updater updater = new Updater(Path.of(args[0]));
-            updater.initializeLogging();
             try (Source source = updater.offline(Path.of(args[2]))) { updater.apply(source); }
             catch (Exception e) { LOG.log(Level.SEVERE, "Update failed", e); throw e; }
-        } else throw new IllegalArgumentException("Usage: updater.jar ROOT [--apply FILE]");
+        } else throw new IllegalArgumentException("Usage: updater.jar ROOT [--apply FILE | --check-only]");
     }
 }
