@@ -66,19 +66,21 @@ a beta asset as stable merely to change its display name.
 
 ## Integration gate
 
-Automated evidence from commit `fb26a17`:
+Automated evidence:
 
-- Distribution: run 46290002911, both architectures passed.
-- Published-release QA: run 46290003185, real 0.1.4-beta to 0.1.5-beta
+- Distribution: run 46296672359 (commit `c291f23`), both architectures passed,
+  including uninstall exclusion and interrupted publication recovery.
+- Published-release QA: run 46294309097 (commit `221be8d`), real 0.1.4-beta to 0.1.5-beta
   upgrade, signed discovery, recovery and full offline repair passed for x86
   and x64.
 
 Before merging, record the real Windows 7 SP1 x86/x64, Windows 10 x64 and
 Windows 11 x64 results from the checklist in
 `windows/modular/qa/README.md`. The hosted runner is Windows Server 2022;
-it cannot substitute for this evidence. Actual online download, physical
-interruption behavior and compatibility on the legacy desktops are not
-certified by the hosted tests. Do not claim them as passed.
+it cannot substitute for this evidence. The independent QA workflow also
+exercises actual module downloads using the older published updater against
+the live signed beta channel. Record its result before integration; physical
+interruption behavior and desktop compatibility still require manual evidence.
 
 See [Windows modular distribution](../windows/modular/README.md) for
 installation, updates, backup and recovery details.

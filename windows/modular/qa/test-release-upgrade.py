@@ -17,13 +17,13 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def run(command, expected=(0,)):
-    result = subprocess.run([str(part) for part in command], timeout=240,
+def run(command, expected=(0,), *, timeout=240):
+    result = subprocess.run([str(part) for part in command], timeout=timeout,
                             capture_output=True, text=True, errors="replace")
     print(result.stdout, result.stderr, flush=True)
     if result.returncode not in expected:
         raise RuntimeError(f"Unexpected exit {result.returncode}: {command[0]}")
-    return result.returncode
+    return result.stdout
 
 
 def bundle_id(path, arch, version):
@@ -100,6 +100,42 @@ def main():
             original = digest(db)
             updater("--check-only", expected=(10,))
             assert pointer.read_text() == before and digest(db) == original
+            # Run the installed updater against its actual signed online feed.
+            classes = Path(directory) / "qa-classes"
+            classes.mkdir()
+            installed_updater = base / "updater.jar"
+            run(["javac", "--release", "21", "-cp", installed_updater, "-d", classes,
+                 Path(__file__).with_name("OnlineUpgrade.java")])
+            output = run([base / "runtime/bin/java.exe", "-cp",
+                          os.pathsep.join((str(classes), str(installed_updater))),
+                          "OnlineUpgrade", root], timeout=600)
+            planned = int(re.search(r"^Online planned module bytes: ([0-9]+)$", output, re.M)[1])
+            sequence = int(re.search(r"^Online target sequence: ([0-9]+)$", output, re.M)[1])
+            online_id = re.search(r"^Online target manifest: ([0-9a-f]{64})$", output, re.M)[1]
+            downloaded = sum(int(size) for size in re.findall(
+                r"^Downloaded [a-z-]+ \(([0-9]+) bytes\)$", output, re.M))
+            assert downloaded == planned > 0, "Actual online module bytes did not match the plan"
+            assert sequence > 2 * args.from_version and sequence % 2 == 0
+            assert pointer.read_text() == online_id and digest(db) == original
+            online_manifest = root / "versions" / online_id / "manifest.txt"
+            assert digest(online_manifest) == online_id
+            assert online_manifest.read_text().splitlines()[:3] == [
+                "EDUPIXEL-MODULAR-2", args.arch, str(sequence)]
+            check_immutable()
+            verify(data)
+            backups = list((data / "update-backups").glob("backup-*"))
+            assert backups
+            for backup in backups:
+                verify(backup)
+            run([sys.executable, smoke, root, "--modular", "--desktop", "--installed"])
+            verify(data)
+            original = digest(db)
+            updater("--recover-previous", "--confirm-data-compatible")
+            assert pointer.read_text() == before and digest(db) == original
+            verify(data)
+            print(f"Verified real online upgrade to 0.1.{sequence // 2}-beta "
+                  f"({downloaded} module bytes), data retention and recovery.")
+
             updater("--apply", patch)
             assert pointer.read_text() == target_id and digest(db) == original
             check_immutable()
@@ -138,7 +174,7 @@ def main():
         assert not (root / "versions").exists()
         verify(data)
         assert digest(db) == final_db_hash and digest(photo) == final_photo_hash
-        print("Verified published installer, signed channel check, real patch, recovery, full offline repair and uninstall data retention.")
+        print("Verified published installer, signed online module download, real patch, recovery, full offline repair and uninstall data retention.")
 
 
 if __name__ == "__main__":
