@@ -1,10 +1,11 @@
-name: Windows modular distribution experiment
+name: Windows modular distribution
 
 on:
   push:
-    branches: [test/windows-modular]
+    branches: [main, test/windows-modular]
     paths-ignore:
       - 'branding/**'
+      - 'docs/release-management.md'
       - 'windows/modular/qa/**'
       - '.github/workflows/windows-release-qa.yml'
   workflow_dispatch:
@@ -14,11 +15,11 @@ permissions:
 
 jobs:
   fat-jar:
-    if: github.ref == 'refs/heads/test/windows-modular'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/windows-modular'
     uses: ./.github/workflows/fat-jar.yml
 
   cef-host:
-    if: github.ref == 'refs/heads/test/windows-modular'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/windows-modular'
     runs-on: windows-2022
     timeout-minutes: 45
     strategy:
@@ -368,7 +369,7 @@ jobs:
 
   publish-beta:
     needs: smoke-and-installer
-    if: github.ref == 'refs/heads/test/windows-modular'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:

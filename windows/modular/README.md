@@ -1,8 +1,10 @@
 # Windows modular distribution (experimental)
 
-The experimental workflow builds on the existing CEF 109 and bundled Liberica
-runtime pipeline. It publishes beta releases after both architecture matrices pass;
-it does not modify the stable workflow.
+The modular workflow builds on the existing CEF 109 and bundled Liberica
+runtime pipeline. Only main publishes beta releases after both architecture
+matrices pass. The integration branch builds and tests without publishing.
+See [release management](../../docs/release-management.md) for the integration
+and stable-channel gates.
 Both Windows architectures use the same Java 21-compatible updater.
 
 ## Layout

@@ -2,7 +2,7 @@ name: Windows published release QA
 
 on:
   push:
-    branches: [test/windows-modular]
+    branches: [main, test/windows-modular]
     paths:
       - '.github/workflows/windows-release-qa.yml'
       - 'windows/modular/qa/**'
@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   upgrade:
-    if: github.ref == 'refs/heads/test/windows-modular'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/windows-modular'
     runs-on: windows-2022
     timeout-minutes: 30
     strategy:
