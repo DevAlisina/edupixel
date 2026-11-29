@@ -153,6 +153,7 @@ jobs:
           done
           cp -r public dist/public
           cp "$RUNNER_TEMP/android-toolchain/source-versions.txt" dist/
+          git rev-parse HEAD > dist/SOURCE_COMMIT
           (cd dist && find . -type f -print0 | sort -z | xargs -0 sha256sum > ../SHA256SUMS)
           mv SHA256SUMS dist/
           tar -czf edupixel-android-arm64.tar.gz -C dist .

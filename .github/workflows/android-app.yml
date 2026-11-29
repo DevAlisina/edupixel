@@ -1,0 +1,76 @@
+name: Android APK (experimental)
+
+on:
+  workflow_call:
+    secrets:
+      ANDROID_DEBUG_KEYSTORE_BASE64:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Download native library from this run
+        uses: actions/download-artifact@v4
+        with:
+          name: edupixel-android-arm64
+          path: build/android-input
+      - name: Verify and stage native library and web assets
+        run: bash android/scripts/stage-native.sh build/android-input/edupixel-android-arm64.tar.gz "$GITHUB_SHA"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-36.1 build-tools;36.0.0"
+      - name: Verify Android SDK
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK not configured}}"
+          test -f "$sdk/platforms/android-36.1/android.jar"
+      - name: Prepare debug signing key
+        working-directory: android
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+          else
+            echo "::warning::No persistent debug signing key configured; this APK may not update an existing installation."
+            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      - name: Check and assemble debug APK
+        working-directory: android
+        run: |
+          export EDUPIXEL_ANDROID_VERSION_CODE=$((8 + GITHUB_RUN_NUMBER))
+          gradle --no-daemon testDebugUnitTest lintDebug assembleDebug
+      - name: Verify APK signature and exact embedded files
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK not configured}}"
+          "$sdk/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+          python3 android/scripts/verify-apk.py "$apk" android/app/build/generated/edupixel
+          mkdir -p build/android-release
+          cp "$apk" build/android-release/EduPixel-Android-arm64-debug.apk
+          git rev-parse HEAD > build/android-release/SOURCE_COMMIT
+          cd build/android-release
+          sha256sum EduPixel-Android-arm64-debug.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edupixel-android-app
+          path: build/android-release/
+          if-no-files-found: error
+          overwrite: true

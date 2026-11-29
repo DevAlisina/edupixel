@@ -11,6 +11,11 @@ permissions:
 jobs:
   android-native:
     uses: ./.github/workflows/android-native.yml
+  android-app:
+    needs: android-native
+    uses: ./.github/workflows/android-app.yml
+    secrets:
+      ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
   windows-native:
     uses: ./.github/workflows/windows-native.yml
   fat-jar:
@@ -26,7 +31,7 @@ jobs:
     with:
       architecture: x64
   release:
-    needs: [android-native, windows-native, fat-jar, windows-portable-x86, windows-portable-x64]
+    needs: [android-native, android-app, windows-native, fat-jar, windows-portable-x86, windows-portable-x64]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
@@ -52,10 +57,14 @@ jobs:
         with:
           name: edupixel-android-arm64
           path: artifacts/edupixel-android-arm64
+      - uses: actions/download-artifact@v4
+        with:
+          name: edupixel-android-app
+          path: artifacts/edupixel-android-app
       - name: Collect and verify release assets
         run: |
           set -euo pipefail
-          for dir in edupixel-jvm edupixel-windows-x86-portable edupixel-windows-x64-portable; do
+          for dir in edupixel-jvm edupixel-windows-x86-portable edupixel-windows-x64-portable edupixel-android-app; do
             (
               cd "artifacts/$dir"
               test "$(cat SOURCE_COMMIT)" = "$GITHUB_SHA"
@@ -68,6 +77,7 @@ jobs:
           cp artifacts/edupixel-windows-x64-portable/EduPixel-Portable-Win64.exe release/
           cp artifacts/edupixel-windows-x64-release/edupixel-windows-x64.zip release/
           cp artifacts/edupixel-android-arm64/edupixel-android-arm64.tar.gz release/
+          cp artifacts/edupixel-android-app/EduPixel-Android-arm64-debug.apk release/
           (cd release && sha256sum * > SHA256SUMS)
       - name: Publish one prerelease for all successful builds
         env:
@@ -78,6 +88,7 @@ jobs:
           Source commit: $GITHUB_SHA
 
           - Android ARM64/Bionic native library (API 32); device runtime compatibility not verified.
+          - Android ARM64 debug APK, including the same native library and web assets; Android 12L+ (API 32). Unit tests, lint and APK content verification passed; actual device runtime not verified by CI.
           - Windows x64 native library archive, including its required files.
           - Java 21+ executable fat JAR; extract edupixel-public.zip next to edupixel.jar before launching with java -jar edupixel.jar.
           - Standalone Windows x86 launcher with that exact JAR and embedded BellSoft Liberica JRE 21.0.13.1+5. Smoke-tested on Windows Server 2022; Windows 7 SP1 compatibility remains unverified on the actual OS.
