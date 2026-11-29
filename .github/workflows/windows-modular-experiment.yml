@@ -72,7 +72,7 @@ jobs:
           path: |
             build/cef/output
             build/cef/provenance.json
-          key: cef-host-v1-${{ matrix.arch }}-${{ steps.fingerprint.outputs.value }}-${{ hashFiles('windows/desktop/**', 'scripts/build-cache.py', '.github/workflows/windows-cef-experiment.yml') }}
+          key: cef-host-v1-${{ matrix.arch }}-${{ steps.fingerprint.outputs.value }}-${{ hashFiles('windows/desktop/**', 'windows/branding/**', 'scripts/build-cache.py', '.github/workflows/windows-cef-experiment.yml') }}
       - name: Build C++ host with CEF sandbox
         if: steps.host-cache.outputs.cache-hit != 'true'
         shell: pwsh
@@ -184,7 +184,7 @@ jobs:
           path: |
             build/modular/native
             build/modular/native-provenance.json
-          key: modular-native-v1-${{ matrix.arch }}-${{ steps.compiler.outputs.fingerprint }}-${{ hashFiles('windows/portable/launcher.cpp', 'windows/modular/bootstrap.cpp', 'scripts/build-cache.py', '.github/workflows/windows-modular-experiment.yml') }}
+          key: modular-native-v1-${{ matrix.arch }}-${{ steps.compiler.outputs.fingerprint }}-${{ hashFiles('windows/portable/launcher.cpp', 'windows/modular/bootstrap.cpp', 'windows/modular/deployment.h', 'windows/branding/**', 'scripts/build-cache.py', '.github/workflows/windows-modular-experiment.yml') }}
       - name: Install cross-compiler
         if: steps.native.outputs.cache-hit != 'true'
         run: sudo apt-get install -y "$COMPILER_PACKAGE"
@@ -196,8 +196,9 @@ jobs:
           set -euo pipefail
           mkdir -p build/modular/native
           flags=(-std=c++17 -O2 -Wall -Wextra -static -static-libgcc -static-libstdc++ -mwindows -Wl,--major-subsystem-version,6,--minor-subsystem-version,1,--no-insert-timestamp)
-          "${TRIPLET}-g++-posix" "${flags[@]}" -DEDUPIXEL_DESKTOP -DEDUPIXEL_MODULAR windows/portable/launcher.cpp -o build/modular/native/EduPixelLauncher.exe -liphlpapi -lws2_32 -lshell32 -lgdi32
-          "${TRIPLET}-g++-posix" "${flags[@]}" windows/modular/bootstrap.cpp -o build/modular/native/EduPixel.exe -lshell32
+          "${TRIPLET}-windres" -I windows/branding windows/branding/EduPixel.rc -O coff -o build/modular/icon.o
+          "${TRIPLET}-g++-posix" "${flags[@]}" -DEDUPIXEL_DESKTOP -DEDUPIXEL_MODULAR windows/portable/launcher.cpp build/modular/icon.o -o build/modular/native/EduPixelLauncher.exe -liphlpapi -lws2_32 -lshell32 -lgdi32
+          "${TRIPLET}-g++-posix" "${flags[@]}" windows/modular/bootstrap.cpp build/modular/icon.o -o build/modular/native/EduPixel.exe -lshell32
           python3 scripts/build-cache.py record build/modular/native build/modular/native-provenance.json "$BUILD_KEY"
       - name: Build updater and verify native output
         env:
@@ -209,6 +210,7 @@ jobs:
           cp build/modular/native/EduPixelLauncher.exe build/modular/payload/
           mkdir -p build/modular/classes
           javac --release 21 -d build/modular/classes windows/modular/Updater.java
+          cp windows/branding/EduPixel.png build/modular/classes/
           jar --create --file build/modular/payload/updater.jar --main-class Updater --date=1980-01-01T00:00:02Z -C build/modular/classes .
       - name: Assemble signed distribution and incremental fixture
         env:
@@ -294,10 +296,14 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Installation failed: $($p.ExitCode)" }
           if (!(Test-Path "$target\installed.mode") -or !(Test-Path "$target\EduPixel.exe")) { throw 'Installation incomplete' }
           if (Test-Path "$target\modules") { throw 'Redundant module cache in installation' }
+          $legacy = Join-Path $env:LOCALAPPDATA 'EduPixel-experimental-data'
+          New-Item -ItemType Directory -Force $legacy | Out-Null
+          Set-Content (Join-Path $legacy 'migration-test.txt') 'preserve'
           python windows/portable/smoke.py "$target" --modular --desktop --installed
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $data = Join-Path $env:LOCALAPPDATA 'EduPixel-experimental-data\school.db'
+          $data = Join-Path $env:LOCALAPPDATA 'EduPixel\data\school.db'
           if (!(Test-Path $data)) { throw 'Installed data not found' }
+          if (!(Test-Path (Join-Path $env:LOCALAPPDATA 'EduPixel\data\migration-test.txt')) -or (Test-Path $legacy)) { throw 'Legacy data migration failed' }
           $p = Start-Process "$target\unins000.exe" -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
           if ($p.ExitCode -ne 0 -or !(Test-Path $data)) { throw 'Uninstall failed or removed user data' }
       - name: Test signed incremental update and rerun launcher

@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.zip.*;
 import javax.swing.*;
+import java.util.logging.*;
 
 public final class Updater {
     private static final List<String> MODULES = List.of(
@@ -17,6 +18,7 @@ public final class Updater {
             "https://github.com/DevAlisina/edupixel-test/releases/download/desktop-experimental/";
     private static final int MAX_MANIFEST = 4 * 1024 * 1024;
     private static final long MAX_MODULE = 2L * 1024 * 1024 * 1024;
+    private static final Logger LOG = Logger.getLogger("EduPixel.Updater");
     private final Path root;
     private final PublicKey key;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30))
@@ -38,6 +40,26 @@ public final class Updater {
                 new X509EncodedKeySpec(Files.readAllBytes(root.resolve("trust.der"))));
     }
 
+    private void initializeLogging() {
+        try {
+            Path directory = Files.exists(root.resolve("installed.mode"))
+                    ? Path.of(System.getenv("LOCALAPPDATA"), "EduPixel", "logs")
+                    : root.resolve("EduPixel-data").resolve("logs");
+            Files.createDirectories(directory);
+            FileHandler handler = new FileHandler(directory.resolve("updater-%g.log").toString(), 2 * 1024 * 1024, 4, true);
+            handler.setEncoding(StandardCharsets.UTF_8.name());
+            handler.setFormatter(new SimpleFormatter());
+            LOG.setUseParentHandlers(false);
+            LOG.addHandler(handler);
+            LOG.info("Updater started");
+        } catch (Exception e) {
+            System.err.println("Logging unavailable: " + e);
+        }
+    }
+    private static void status(String message) {
+        System.out.println(message);
+        LOG.info(message);
+    }
     static String hex(byte[] value) { return HexFormat.of().formatHex(value); }
     static String digest(byte[] bytes) throws Exception {
         return hex(MessageDigest.getInstance("SHA-256").digest(bytes));
@@ -187,7 +209,7 @@ public final class Updater {
             }
             if (!valid(to, entry.size, entry.hash)) throw new IOException("Reused file changed: " + entry.path);
         }
-        System.out.println("Reused " + module.name);
+        status("Reused " + module.name);
     }
     static void transfer(InputStream in, OutputStream out, long size) throws IOException {
         byte[] buffer = new byte[65536];
@@ -207,7 +229,7 @@ public final class Updater {
             if (!valid(temp, module.size, module.hash))
                 throw new IOException("Module hash mismatch: " + module.name);
             extract(temp, stage, module);
-            System.out.println("Downloaded " + module.name + " (" + module.size + " bytes)");
+            status("Downloaded " + module.name + " (" + module.size + " bytes)");
         } finally {
             Files.deleteIfExists(temp);
         }
@@ -264,11 +286,11 @@ public final class Updater {
             Files.writeString(pointer, id, StandardCharsets.US_ASCII);
             Files.move(pointer, root.resolve("current.txt"), StandardCopyOption.ATOMIC_MOVE,
                     StandardCopyOption.REPLACE_EXISTING);
-            System.out.println("Activated " + id);
+            status("Activated " + id);
             try {
                 prune(oldId, id);
             } catch (IOException e) {
-                System.err.println("Cleanup deferred: " + e);
+                LOG.log(Level.WARNING, "Cleanup deferred", e);
             }
         } catch (Exception failure) {
             try {
@@ -281,7 +303,7 @@ public final class Updater {
             try {
                 if (pointer != null) Files.deleteIfExists(pointer);
             } catch (IOException cleanup) {
-                System.err.println("Pointer cleanup deferred: " + cleanup);
+                LOG.log(Level.WARNING, "Pointer cleanup deferred", cleanup);
             }
         }
     }
@@ -295,6 +317,8 @@ public final class Updater {
         }
     }
     void gui() {
+        var icon = Updater.class.getResource("/EduPixel.png");
+        if (icon != null) JOptionPane.getRootFrame().setIconImage(new ImageIcon(icon).getImage());
         Object[] options = {"Offline update", "Check online", "Cancel"};
         int choice = JOptionPane.showOptionDialog(null, "EduPixel must be closed while updating.",
                 "EduPixel Updates", JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE,
@@ -312,6 +336,7 @@ public final class Updater {
             JProgressBar bar = new JProgressBar();
             bar.setIndeterminate(true);
             progress.add(bar);
+            if (icon != null) progress.setIconImage(new ImageIcon(icon).getImage());
             progress.setSize(350, 80);
             progress.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
             progress.setLocationRelativeTo(null);
@@ -327,6 +352,7 @@ public final class Updater {
                         get();
                         JOptionPane.showMessageDialog(null, "Update installed. Reopen EduPixel.");
                     } catch (Exception e) {
+                        LOG.log(Level.SEVERE, "Update failed", e);
                         JOptionPane.showMessageDialog(null, e.getCause() == null ? e.toString() : e.getCause().toString(),
                                 "Update failed", JOptionPane.ERROR_MESSAGE);
                     }
@@ -334,16 +360,20 @@ public final class Updater {
                 }
             }.execute();
         } catch (Exception e) {
+            LOG.log(Level.SEVERE, "Update failed", e);
             JOptionPane.showMessageDialog(null, e.toString(), "Update failed", JOptionPane.ERROR_MESSAGE);
         }
     }
     public static void main(String[] args) throws Exception {
         if (args.length == 1) {
             Updater updater = new Updater(Path.of(args[0]));
+            updater.initializeLogging();
             SwingUtilities.invokeLater(updater::gui);
         } else if (args.length == 3 && args[1].equals("--apply")) {
             Updater updater = new Updater(Path.of(args[0]));
+            updater.initializeLogging();
             try (Source source = updater.offline(Path.of(args[2]))) { updater.apply(source); }
+            catch (Exception e) { LOG.log(Level.SEVERE, "Update failed", e); throw e; }
         } else throw new IllegalArgumentException("Usage: updater.jar ROOT [--apply FILE]");
     }
 }

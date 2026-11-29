@@ -21,9 +21,31 @@ EduPixel-data/                    # portable only
 
 The bootstrap holds an exclusive session lock while the application or updater
 runs. The launcher runs in-place, without temporary payload extraction.
-The per-user Inno Setup installation uses a separate experimental application
-directory and stores data in `%LOCALAPPDATA%\EduPixel-experimental-data`.
-Uninstall removes the application but leaves that data directory intact.
+The per-user Inno Setup installation uses a per-user application
+directory at `%LOCALAPPDATA%\Programs\EduPixel`. Installed data resides in
+`%LOCALAPPDATA%\EduPixel\data`; diagnostic logs reside in
+`%LOCALAPPDATA%\EduPixel\logs`. The launcher moves the legacy experimental
+data directory once, only if the destination does not exist. If both exist,
+it refuses to overwrite either database. Uninstall retains data and logs.
+Portable installations keep data and logs next to the bootstrap. Uninstall the
+previous experimental installation before installing at the new default path.
+The old bootstrap is immutable under the update protocol.
+
+## Desktop resources and diagnostics
+
+The shared multi-resolution ICO is embedded in the launcher, bootstrap, CEF
+host and Inno Setup. The vector source is retained in `windows/branding`;
+the Swing updater uses a PNG derived from the ICO. The main CEF window
+opens maximized using the Windows work area; report popups retain their
+normal sizing.
+
+Launcher output (including server stdout/stderr) is appended to UTF-8 logs
+with a 2 MiB rotation threshold and three retained backups. The on-screen
+log is bounded independently. The Logs button opens the diagnostic directory.
+The updater uses four rotating 2 MiB log files. CEF warning/error logs are
+rotated before each browser launch with three retained previous sessions;
+the active CEF session log can grow until that session closes. Logs stay local
+and are never submitted automatically.
 
 ## Update protocol
 

@@ -38,7 +38,17 @@ public:
     CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
 
     void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
+        const bool main = browsers_.empty();
         browsers_.push_back(browser->GetIdentifier());
+        HWND hwnd = browser->GetHost()->GetWindowHandle();
+        HINSTANCE instance = GetModuleHandleW(nullptr);
+        for (int size : {ICON_BIG, ICON_SMALL}) {
+            const int x = GetSystemMetrics(size == ICON_BIG ? SM_CXICON : SM_CXSMICON);
+            const int y = GetSystemMetrics(size == ICON_BIG ? SM_CYICON : SM_CYSMICON);
+            auto icon = LoadImageW(instance, MAKEINTRESOURCEW(101), IMAGE_ICON, x, y, LR_SHARED);
+            if (icon) SendMessageW(hwnd, WM_SETICON, size, reinterpret_cast<LPARAM>(icon));
+        }
+        if (main) ShowWindow(hwnd, SW_MAXIMIZE);
     }
     void OnBeforeClose(CefRefPtr<CefBrowser> browser) override {
         for (auto it = browsers_.begin(); it != browsers_.end(); ++it) {
@@ -108,7 +118,14 @@ public:
         }
         CefWindowInfo window;
         window.SetAsPopup(nullptr, kTitle);
-        window.bounds = CefRect(80, 80, 1100, 760);
+        RECT work{};
+        if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0))
+            work = RECT{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+        const int width = work.right - work.left;
+        const int height = work.bottom - work.top;
+        window.bounds = CefRect(work.left + width / 16, work.top + height / 16,
+                                width * 7 / 8, height * 7 / 8);
+        window.style |= WS_MAXIMIZE;
         CefBrowserSettings settings;
         if (!CefBrowserHost::CreateBrowser(window, new BrowserClient(origin),
                                            url_, settings, nullptr, nullptr)) {

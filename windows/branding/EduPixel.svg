@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="298.8 377.1 937 738.5">
+  <title>EduPixel</title>
+  <defs>
+    <linearGradient id="upper" gradientUnits="userSpaceOnUse" x1="651" y1="624" x2="827" y2="560">
+      <stop stop-color="#d4d0f8"/>
+      <stop offset=".28" stop-color="#e7e5fb"/>
+      <stop offset=".55" stop-color="#f1effc"/>
+      <stop offset="1" stop-color="#fefefe"/>
+    </linearGradient>
+    <linearGradient id="middle" gradientUnits="userSpaceOnUse" x1="658" y1="0" x2="1050" y2="0">
+      <stop stop-color="#8681fa"/>
+      <stop offset=".11" stop-color="#9b98fd"/>
+      <stop offset=".235" stop-color="#b5b2fd"/>
+      <stop offset=".36" stop-color="#cbc9fc"/>
+      <stop offset=".49" stop-color="#dfddfc"/>
+      <stop offset=".62" stop-color="#eeeefe"/>
+      <stop offset=".75" stop-color="#f8f7fe"/>
+      <stop offset=".9" stop-color="#fdfdfd"/>
+      <stop offset="1" stop-color="#fefefe"/>
+    </linearGradient>
+    <linearGradient id="lower" gradientUnits="userSpaceOnUse" x1="747" y1="959" x2="1195" y2="958">
+      <stop stop-color="#5c55f9"/>
+      <stop offset=".16" stop-color="#7f7bfc"/>
+      <stop offset=".34" stop-color="#acaafc"/>
+      <stop offset=".45" stop-color="#c3c1fd"/>
+      <stop offset=".56" stop-color="#d6d4fc"/>
+      <stop offset=".68" stop-color="#e7e5fc"/>
+      <stop offset=".8" stop-color="#f4f2fd"/>
+      <stop offset=".92" stop-color="#fcfcfe"/>
+      <stop offset="1" stop-color="#fefefe"/>
+    </linearGradient>
+    <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="574" y1="695" x2="574" y2="944">
+      <stop stop-color="#b9b4f7"/>
+      <stop offset=".2" stop-color="#d5d2f9"/>
+      <stop offset=".5" stop-color="#eae8fc"/>
+      <stop offset=".82" stop-color="#fafafa"/>
+      <stop offset="1" stop-color="#fefefe"/>
+    </linearGradient>
+    <radialGradient id="shade" gradientUnits="userSpaceOnUse" cx="796" cy="1040" r="120">
+      <stop stop-color="#e9e9e6" stop-opacity=".57"/>
+      <stop offset="1" stop-color="#e9e9e6" stop-opacity="0"/>
+    </radialGradient>
+    <path id="ribbon" d="M658.2 693.7 C614 725 564 758 532 788 C506 814 496.4 846 496.4 875 L496.4 941 C496.4 978 511 1003 535 1026 L589 1076 C619 1104 643 1115.6 684 1115.6 H928 C918 1113 910 1105 899 1094 L687 891 C668 873 657.8 855 657.8 830 Z"/>
+  </defs>
+  <g fill="#fdfdfd">
+    <rect x="424.1" y="377.1" width="112.3" height="111.5" rx="10"/>
+    <rect x="298.8" y="497" width="110" height="111.1" rx="10"/>
+    <rect x="511.4" y="544" width="123.7" height="119.8" rx="10.2"/>
+    <rect x="384.3" y="661.9" width="125.2" height="121.4" rx="10.5"/>
+  </g>
+  <path fill="url(#upper)" d="M661.2 692.7 V550.4 C661.2 477.5 721 422 792.4 422 H1227.4 V440.3 C1227.4 535.7 1158.5 605.7 1071.5 605.7 H822.6 C795 605.7 770.5 616.3 752.5 629 Z"/>
+  <path fill="url(#middle)" d="M645 706.4 H1161.6 L1106 804 C1078 853 1044 878.6 991.5 878.6 H650 Z"/>
+  <path fill="url(#lower)" d="M738.1 943.9 H1235.8 L1180 1040.5 C1153.4 1087 1115 1115.6 1059 1115.6 H911 Z"/>
+  <use xlink:href="#ribbon" fill="url(#fold)"/>
+  <use xlink:href="#ribbon" fill="url(#shade)"/>
+</svg>

@@ -10,14 +10,16 @@
 
 [Setup]
 AppId={{ECDEBDA4-F04F-4DA6-84E0-0F955D02904E}
-AppName=EduPixel (Experimental)
+AppName=EduPixel
 AppVersion={#BuildVersion}
 AppPublisher=EduPixel
-DefaultDirName={localappdata}\Programs\EduPixel Experimental
-DefaultGroupName=EduPixel Experimental
+DefaultDirName={localappdata}\Programs\EduPixel
+DefaultGroupName=EduPixel
 PrivilegesRequired=lowest
 MinVersion=6.1sp1
 UninstallDisplayIcon={app}\EduPixel.exe
+SetupIconFile=..\branding\EduPixel.ico
+UsePreviousAppDir=no
 OutputBaseFilename=EduPixel-Setup-{#BuildArch}
 Compression=lzma2
 SolidCompression=yes
@@ -37,7 +39,7 @@ Source: "{#SourceRoot}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubd
 [Icons]
 Name: "{group}\EduPixel"; Filename: "{app}\EduPixel.exe"
 Name: "{group}\EduPixel Updates"; Filename: "{app}\EduPixel.exe"; Parameters: "--update"
-Name: "{autodesktop}\EduPixel Experimental"; Filename: "{app}\EduPixel.exe"; Tasks: desktopicon
+Name: "{autodesktop}\EduPixel"; Filename: "{app}\EduPixel.exe"; Tasks: desktopicon
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
@@ -54,7 +56,9 @@ Type: files; Name: "{app}\current.txt"
 [Code]
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  if FileExists(ExpandConstant('{app}\current.txt')) then
+  if FileExists(ExpandConstant('{localappdata}\Programs\EduPixel Experimental\current.txt')) then
+    Result := 'Uninstall the previous experimental installation first. Your data will be preserved.'
+  else if FileExists(ExpandConstant('{app}\current.txt')) then
     Result := 'An existing EduPixel installation was found. Use EduPixel Updates or uninstall the application first.'
   else
     Result := '';

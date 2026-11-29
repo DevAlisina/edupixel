@@ -25,6 +25,8 @@ user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, win
 user.PostMessageW.restype = wintypes.BOOL
 user.IsWindowVisible.argtypes = [wintypes.HWND]
 user.IsWindowVisible.restype = wintypes.BOOL
+user.IsZoomed.argtypes = [wintypes.HWND]
+user.IsZoomed.restype = wintypes.BOOL
 user.IsWindowEnabled.argtypes = [wintypes.HWND]
 user.IsWindowEnabled.restype = wintypes.BOOL
 user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
@@ -45,7 +47,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="EduPixel smoke ") as directory:
         installed = "--installed" in sys.argv[2:]
         root = Path(sys.argv[1]).resolve() if installed else Path(directory)
-        data_root = Path(os.environ["LOCALAPPDATA"]) / "EduPixel-experimental-data" if installed else root / "EduPixel-data"
+        data_root = Path(os.environ["LOCALAPPDATA"]) / "EduPixel" / "data" if installed else root / "EduPixel-data"
         exe = root / "EduPixel.exe"
         modular = '--modular' in sys.argv[2:]
         if installed:
@@ -54,6 +56,10 @@ def main():
             shutil.copytree(sys.argv[1], root, dirs_exist_ok=True)
         else:
             shutil.copy2(sys.argv[1], exe)
+        logs = Path(os.environ["LOCALAPPDATA"]) / "EduPixel" / "logs" if installed else data_root / "logs"
+        if modular:
+            logs.mkdir(parents=True, exist_ok=True)
+            (logs / "launcher.log").write_bytes(b"x" * (2 * 1024 * 1024))
         p = subprocess.Popen([str(exe)], cwd=root)
         hwnd = None
         desktop = '--desktop' in sys.argv[2:]
@@ -104,7 +110,10 @@ def main():
                                 user.GetWindowThreadProcessId(handle, ctypes.byref(pid))
                                 if pid.value != p.pid:
                                     return handle
-                        return wait_for(ready, 90, "CEF window did not load the app", p)
+                        handle = wait_for(ready, 90, "CEF window did not load the app", p)
+                        if modular:
+                            wait_for(lambda: user.IsZoomed(handle), 10, "CEF main window is not maximized", p)
+                        return handle
                     browser = open_ui()
                     user.PostMessageW(browser, 0x0010, 0, 0)
                     wait_for(lambda: not user.FindWindowW(None, "EduPixel Desktop - Ready"),
@@ -132,6 +141,9 @@ def main():
             user.PostMessageW(hwnd, 0x0010, 0, 0) # WM_CLOSE
             if p.wait(15) != 0:
                 raise RuntimeError("Launcher closed with failure")
+            if modular:
+                assert (logs / "launcher.log.1").is_file(), "Launcher log did not rotate"
+                assert "Starting" in (logs / "launcher.log").read_text(encoding="utf-8"), "Persistent launcher log missing"
         except Exception:
             if hwnd:
                 log = user.GetDlgItem(hwnd, 105)
@@ -139,7 +151,7 @@ def main():
                     buf = ctypes.create_unicode_buffer(65536)
                     user.SendMessageW(log, 0x000D, len(buf), ctypes.cast(buf, ctypes.c_void_p))
                     print("Launcher log:\n" + buf.value)
-            cef_log = data_root / "cef-debug.log"
+            cef_log = logs / "cef.log" if modular else data_root / "cef-debug.log"
             if cef_log.is_file():
                 print("CEF log:\n" + cef_log.read_text(encoding="utf-8", errors="replace")[-30000:])
             raise

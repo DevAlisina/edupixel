@@ -9,6 +9,7 @@
 #include <shellapi.h>
 #ifdef EDUPIXEL_MODULAR
 #include <shlobj.h>
+#include "../modular/deployment.h"
 #endif
 #include <cstdint>
 #include <string>
@@ -22,7 +23,8 @@ HWND window, logBox, stopButton, openButton, portBox, addressBox;
 HFONT addressFont;
 std::wstring exePath, payloadRoot;
 #ifdef EDUPIXEL_MODULAR
-std::wstring installationRoot, dataRoot;
+std::wstring installationRoot, dataRoot, logsRoot;
+bool logWriteFailed = false;
 #endif
 
 std::wstring dataDirectory() {
@@ -51,6 +53,22 @@ void log(const std::wstring& line) {
     wchar_t time[24];
     wsprintfW(time, L"[%02u:%02u:%02u] ", now.wHour, now.wMinute, now.wSecond);
     const std::wstring message = time + line + L"\r\n";
+#ifdef EDUPIXEL_MODULAR
+    if (!logsRoot.empty()) {
+        std::wstring stamped = std::to_wstring(now.wYear) + L"-";
+        wchar_t date[16];
+        wsprintfW(date, L"%02u-%02u ", now.wMonth, now.wDay);
+        stamped += date + message;
+        if (!deployment::appendLog(logsRoot + L"\\launcher.log", stamped) && !logWriteFailed) {
+            logWriteFailed = true;
+            SetWindowTextW(window, L"EduPixel (log write failed)");
+        }
+    }
+    if (GetWindowTextLengthW(logBox) > 128 * 1024) {
+        SendMessageW(logBox, EM_SETSEL, 0, 32 * 1024);
+        SendMessageW(logBox, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(L""));
+    }
+#endif
     SendMessageW(logBox, EM_SETSEL, -1, -1);
     SendMessageW(logBox, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(message.c_str()));
     SendMessageW(logBox, EM_SCROLLCARET, 0, 0);
@@ -274,7 +292,12 @@ void openDesktop() {
     if (url.empty() || stopping || closing || desktop) return;
     const auto directory = payloadRoot + L"\\desktop";
     const auto executable = directory + L"\\EduPixelDesktop.exe";
+#ifdef EDUPIXEL_MODULAR
+    const auto logPath = logsRoot + L"\\cef.log";
+    if (!deployment::rotateLog(logPath, 0)) log(L"CEF log rotation failed.");
+#else
     const auto logPath = dataDirectory() + L"\\cef-debug.log";
+#endif
     const auto command = quote(executable) + L" --edupixel-url=" + quote(url) +
                          L" --edupixel-log=" + quote(logPath);
     std::vector<wchar_t> arguments(command.begin(), command.end());
@@ -470,6 +493,9 @@ LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wparam, LPARAM lpar
     case WM_COMMAND:
         switch (LOWORD(wparam)) {
 #ifdef EDUPIXEL_MODULAR
+        case 107:
+            ShellExecuteW(handle, L"open", logsRoot.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            return 0;
         case 106:
             if (child || desktop) {
                 log(L"Stop the server before updating.");
@@ -546,17 +572,19 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     payloadRoot = exePath.substr(0, exePath.find_last_of(L"\\/"));
     const auto versions = payloadRoot.substr(0, payloadRoot.find_last_of(L"\\/"));
     installationRoot = versions.substr(0, versions.find_last_of(L"\\/"));
-    dataRoot = installationRoot + L"\\EduPixel-data";
-    if (GetFileAttributesW((installationRoot + L"\\installed.mode").c_str()) != INVALID_FILE_ATTRIBUTES) {
-        wchar_t local[MAX_PATH]{};
-        if (FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, local))) return 1;
-        dataRoot = std::wstring(local) + L"\\EduPixel-experimental-data";
+    if (!deployment::paths(installationRoot, dataRoot, logsRoot)) {
+        MessageBoxW(nullptr, L"Unable to prepare EduPixel data and log folders. Existing data has not been overwritten.",
+                    L"EduPixel", MB_OK | MB_ICONERROR);
+        return 1;
     }
 #endif
     WNDCLASSW type{};
     type.lpfnWndProc = procedure;
     type.hInstance = instance;
     type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+#ifdef EDUPIXEL_MODULAR
+    type.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(101));
+#endif
     type.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
     type.lpszClassName = L"EduPixelPortableJavaLauncher";
     if (!RegisterClassW(&type)) return 1;
@@ -564,6 +592,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
                            WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                            660, 420, nullptr, nullptr, instance, nullptr);
     if (!window) return 1;
+#ifdef EDUPIXEL_MODULAR
+    SendMessageW(window, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(LoadImageW(instance, MAKEINTRESOURCEW(101), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED)));
+#endif
     auto control = [&](DWORD ex, const wchar_t* kind, const wchar_t* title, DWORD style,
                        int x, int y, int width, int height, int id) {
         HWND item = CreateWindowExW(ex, kind, title, WS_CHILD | WS_VISIBLE | style, x,
@@ -586,6 +617,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
                          302, 12, 130, 28, Open);
 #ifdef EDUPIXEL_MODULAR
     control(0, L"BUTTON", L"Updates", WS_TABSTOP, 440, 12, 100, 28, 106);
+    control(0, L"BUTTON", L"Logs", WS_TABSTOP, 548, 12, 76, 28, 107);
 #endif
     addressBox = control(0, L"EDIT", L"Wi-Fi address will appear after startup.",
                          ES_READONLY | ES_AUTOHSCROLL, 12, 51, 610, 25, 0);
