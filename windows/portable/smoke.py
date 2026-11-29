@@ -1,4 +1,5 @@
 """Exercise either architecture of the final portable EXE, including restart and SQLite."""
+from contextlib import closing
 import ctypes
 from ctypes import wintypes
 import json
@@ -88,7 +89,9 @@ def main():
                 db = root / "EduPixel-data" / "school.db"
                 if not db.is_file():
                     raise RuntimeError("Persistent database not created")
-                with sqlite3.connect(db) as conn:
+                # SQLite connection context managers do not close file handles.
+                # Close explicitly before Windows removes the temporary directory.
+                with closing(sqlite3.connect(db)) as conn:
                     assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
                 print(f"Verified start, health, UI, stop and database on port {port}")
             run_server()
