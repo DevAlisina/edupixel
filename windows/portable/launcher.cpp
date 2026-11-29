@@ -1,0 +1,473 @@
+#define WINVER 0x0601
+#define _WIN32_WINNT 0x0601
+#define UNICODE
+#define _UNICODE
+#include <winsock2.h>
+#include <windows.h>
+#include <iphlpapi.h>
+#include <ws2tcpip.h>
+#include <shellapi.h>
+#include <cstdint>
+#include <string>
+#include <vector>
+#include <cstdlib>
+
+
+namespace {
+constexpr int StartServer = 101, Stop = 102, Open = 103;
+HWND window, logBox, stopButton, openButton, portBox, addressBox;
+HFONT addressFont;
+std::wstring exePath, payloadRoot;
+std::vector<std::wstring> extractedFiles, extractedDirectories;
+int activePort;
+HANDLE child = nullptr, inputWrite = nullptr, outputRead = nullptr;
+bool stopping = false, closing = false;
+ULONGLONG deadline = 0, nextWifi = 0;
+std::string pending;
+std::wstring url;
+
+void log(const std::wstring& line) {
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    wchar_t time[24];
+    wsprintfW(time, L"[%02u:%02u:%02u] ", now.wHour, now.wMinute, now.wSecond);
+    const std::wstring message = time + line + L"\r\n";
+    SendMessageW(logBox, EM_SETSEL, -1, -1);
+    SendMessageW(logBox, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(message.c_str()));
+    SendMessageW(logBox, EM_SCROLLCARET, 0, 0);
+    UpdateWindow(logBox);
+}
+
+std::wstring winError(DWORD code) {
+    wchar_t* message = nullptr;
+    FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM |
+                       FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, code, 0,
+                   reinterpret_cast<wchar_t*>(&message), 0, nullptr);
+    std::wstring result = L"Windows error " + std::to_wstring(code);
+    if (message) {
+        std::wstring detail(message);
+        LocalFree(message);
+        detail.erase(detail.find_last_not_of(L"\r\n ") + 1);
+        result += L": " + detail;
+    }
+    return result;
+}
+
+void closeHandle(HANDLE& h) {
+    if (h && h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    h = nullptr;
+}
+std::wstring decode(const std::string& value) {
+    if (value.empty()) return L"";
+    const int n = MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), nullptr, 0);
+    std::wstring result(n, L'\0');
+    if (n) MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), &result[0], n);
+    return result;
+}
+void setIdle() {
+    url.clear();
+    activePort = 0;
+    SetWindowTextW(addressBox, L"Wi-Fi address will appear after startup.");
+    EnableWindow(portBox, TRUE);
+    EnableWindow(GetDlgItem(window, StartServer), TRUE);
+    EnableWindow(stopButton, FALSE);
+    EnableWindow(openButton, FALSE);
+}
+void stop() {
+    if (!child || stopping) return;
+    stopping = true;
+    closeHandle(inputWrite); // EOF tells the Java bridge to stop cleanly.
+    deadline = GetTickCount64() + 30000;
+    EnableWindow(stopButton, FALSE);
+    EnableWindow(openButton, FALSE);
+    log(L"Stopping EduPixel...");
+}
+
+struct FileHandle {
+    HANDLE handle;
+    ~FileHandle() { if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle); }
+};
+
+bool readExact(HANDLE file, void* buffer, DWORD count) {
+    DWORD got;
+    return ReadFile(file, buffer, count, &got, nullptr) && got == count;
+}
+
+bool safeName(const std::wstring& name) {
+    size_t start = 0;
+    while (start < name.size()) {
+        const auto end = name.find(L'/', start);
+        const auto part = name.substr(start, end - start);
+        if (part.empty() || part == L"." || part == L".." ||
+            part.find_first_of(L"\\:*?\"<>|") != std::wstring::npos) return false;
+        if (end == std::wstring::npos) return true;
+        start = end + 1;
+    }
+    return false;
+}
+
+void removePayload() {
+    for (const auto& file : extractedFiles) DeleteFileW(file.c_str());
+    for (auto it = extractedDirectories.rbegin(); it != extractedDirectories.rend(); ++it)
+        RemoveDirectoryW(it->c_str());
+    extractedFiles.clear();
+    extractedDirectories.clear();
+    payloadRoot.clear();
+}
+
+bool unpack() {
+    FileHandle input{CreateFileW(exePath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
+    LARGE_INTEGER size, offset;
+    offset.QuadPart = -16;
+    std::uint64_t payloadOffset;
+    char magic[8];
+    if (input.handle == INVALID_HANDLE_VALUE || !GetFileSizeEx(input.handle, &size) ||
+        size.QuadPart < 16 || !SetFilePointerEx(input.handle, offset, nullptr, FILE_END) ||
+        !readExact(input.handle, &payloadOffset, 8) || !readExact(input.handle, magic, 8) ||
+        std::string(magic, 8) != "EDUPIX32" ||
+        payloadOffset > static_cast<std::uint64_t>(size.QuadPart - 16)) return false;
+    offset.QuadPart = payloadOffset;
+    std::uint32_t count;
+    if (!SetFilePointerEx(input.handle, offset, nullptr, FILE_BEGIN) ||
+        !readExact(input.handle, &count, 4) || count < 1 || count > 8192) return false;
+
+    wchar_t temp[MAX_PATH], unique[MAX_PATH];
+    const DWORD length = GetTempPathW(MAX_PATH, temp);
+    if (!length || length >= MAX_PATH || !GetTempFileNameW(temp, L"edu", 0, unique)) return false;
+    DeleteFileW(unique);
+    const std::wstring root = std::wstring(unique) + L".dir";
+    if (!CreateDirectoryW(root.c_str(), nullptr)) return false;
+    payloadRoot = root;
+    extractedDirectories.push_back(root);
+
+    std::vector<char> buffer(65536);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        std::uint32_t nameLength, bytes;
+        if (!readExact(input.handle, &nameLength, 4) || !readExact(input.handle, &bytes, 4) ||
+            nameLength < 1 || nameLength > 1024) return false;
+        std::wstring name(nameLength, L'\0');
+        if (!readExact(input.handle, &name[0], nameLength * sizeof(wchar_t)) ||
+            name.find(L'\0') != std::wstring::npos || !safeName(name)) return false;
+        std::wstring output = root;
+        size_t start = 0;
+        for (auto slash = name.find(L'/'); slash != std::wstring::npos; slash = name.find(L'/', start)) {
+            output += L"\\" + name.substr(start, slash - start);
+            if (CreateDirectoryW(output.c_str(), nullptr)) extractedDirectories.push_back(output);
+            else if (GetLastError() != ERROR_ALREADY_EXISTS) return false;
+            start = slash + 1;
+        }
+        output += L"\\" + name.substr(start);
+        FileHandle target{CreateFileW(output.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                     FILE_ATTRIBUTE_NORMAL, nullptr)};
+        if (target.handle == INVALID_HANDLE_VALUE) return false;
+        extractedFiles.push_back(output);
+        while (bytes) {
+            const DWORD part = bytes < buffer.size() ? bytes : static_cast<DWORD>(buffer.size());
+            DWORD written;
+            if (!readExact(input.handle, buffer.data(), part) ||
+                !WriteFile(target.handle, buffer.data(), part, &written, nullptr) ||
+                written != part) return false;
+            bytes -= part;
+        }
+    }
+    LARGE_INTEGER end;
+    offset.QuadPart = 0;
+    return SetFilePointerEx(input.handle, offset, &end, FILE_CURRENT) && end.QuadPart == size.QuadPart - 16;
+}
+
+std::wstring httpUrl(const std::wstring& host, int port) {
+    return L"http://" + host + L":" + std::to_wstring(port);
+}
+
+void showWifi() {
+    if (!activePort) return;
+    ULONG size = 15000;
+    std::vector<unsigned char> buffer(size);
+    auto* adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data());
+    constexpr ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    ULONG status = GetAdaptersAddresses(AF_INET, flags, nullptr, adapters, &size);
+    if (status == ERROR_BUFFER_OVERFLOW) {
+        buffer.resize(size);
+        adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data());
+        status = GetAdaptersAddresses(AF_INET, flags, nullptr, adapters, &size);
+    }
+    std::wstring list;
+    if (status == NO_ERROR) for (auto* adapter = adapters; adapter; adapter = adapter->Next) {
+        if (adapter->IfType != IF_TYPE_IEEE80211 || adapter->OperStatus != IfOperStatusUp) continue;
+        for (auto* entry = adapter->FirstUnicastAddress; entry; entry = entry->Next) {
+            const auto* sa = entry->Address.lpSockaddr;
+            if (!sa || sa->sa_family != AF_INET ||
+                entry->Address.iSockaddrLength < static_cast<int>(sizeof(sockaddr_in))) continue;
+            const auto* octets = reinterpret_cast<const unsigned char*>(
+                &reinterpret_cast<const sockaddr_in*>(sa)->sin_addr);
+            if (!octets[0] || octets[0] == 127) continue;
+            wchar_t ip[16];
+            wsprintfW(ip, L"%u.%u.%u.%u", octets[0], octets[1], octets[2], octets[3]);
+            if (!list.empty()) list += L"   ";
+            list += httpUrl(ip, activePort);
+        }
+    }
+    if (list.empty()) list = L"No connected Wi-Fi IPv4 address found.";
+    SetWindowTextW(addressBox, list.c_str());
+}
+
+// Windows command-line quoting (backslashes before a closing quote must be doubled).
+std::wstring quote(const std::wstring& arg) {
+    std::wstring result = L"\"";
+    size_t slashes = 0;
+    for (wchar_t c : arg) {
+        if (c == L'\\') { ++slashes; continue; }
+        if (c == L'"') result.append(slashes * 2 + 1, L'\\');
+        else result.append(slashes, L'\\');
+        slashes = 0;
+        result += c;
+    }
+    result.append(slashes * 2, L'\\');
+    return result + L"\"";
+}
+
+void processLine(std::string line) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    const std::string prefix = "EDUPIXEL_READY:";
+    if (line.compare(0, prefix.size(), prefix) == 0 && !stopping && !activePort) {
+        const std::string value = line.substr(prefix.size());
+        if (!value.empty() && value.size() <= 5 && value.find_first_not_of("0123456789") == std::string::npos) {
+            const int actual = std::atoi(value.c_str());
+            if (actual > 0 && actual <= 65535) {
+                activePort = actual;
+                url = httpUrl(L"127.0.0.1", actual);
+                showWifi();
+                EnableWindow(openButton, TRUE);
+                log(L"Server started: " + url);
+                return;
+            }
+        }
+    }
+    if (!line.empty()) log(decode(line));
+}
+void drainOutput() {
+    if (!outputRead) return;
+    // Limit each timer tick to keep the UI responsive under heavy logging.
+    char buffer[4096];
+    for (int i = 0; i < 32; ++i) {
+        DWORD available = 0, got = 0;
+        if (!PeekNamedPipe(outputRead, nullptr, 0, nullptr, &available, nullptr) || !available) break;
+        const DWORD wanted = available < sizeof(buffer) ? available : sizeof(buffer);
+        if (!ReadFile(outputRead, buffer, wanted, &got, nullptr) || !got) break;
+        pending.append(buffer, got);
+        size_t newline;
+        while ((newline = pending.find('\n')) != std::string::npos) {
+            processLine(pending.substr(0, newline));
+            pending.erase(0, newline + 1);
+        }
+        if (pending.size() > 65536) { processLine(pending); pending.clear(); }
+    }
+}
+void pollChild() {
+    if (!child) return;
+    drainOutput();
+    if (WaitForSingleObject(child, 0) == WAIT_OBJECT_0) {
+        drainOutput();
+        if (!pending.empty()) { processLine(pending); pending.clear(); }
+        DWORD exitCode = 0;
+        GetExitCodeProcess(child, &exitCode);
+        closeHandle(child); closeHandle(inputWrite); closeHandle(outputRead);
+        log(L"Java process exited (code " + std::to_wstring(exitCode) + L").");
+        stopping = false;
+        setIdle();
+        if (closing) { removePayload(); DestroyWindow(window); }
+        return;
+    }
+    if (GetTickCount64() >= deadline) {
+        if (stopping) {
+            log(L"Graceful stop timed out; terminating the Java process.");
+            TerminateProcess(child, 1);
+            deadline = GetTickCount64() + 30000;
+        } else if (!activePort) {
+            log(L"Server startup timed out.");
+            stop();
+        }
+    }
+}
+
+void startEmbedded() {
+    if (child || closing) return;
+    wchar_t input[16]{};
+    GetWindowTextW(portBox, input, 16);
+    int requestedPort = 0;
+    for (const wchar_t* digit = input; *digit; ++digit) {
+        if (*digit < L'0' || *digit > L'9') { requestedPort = 0; break; }
+        requestedPort = requestedPort * 10 + (*digit - L'0');
+        if (requestedPort > 65535) break;
+    }
+    if (requestedPort < 1 || requestedPort > 65535) {
+        log(L"Enter a port between 1 and 65535.");
+        return;
+    }
+    if (payloadRoot.empty()) {
+        log(L"Extracting bundled Java runtime and EduPixel files.");
+        if (!unpack()) {
+            log(L"Could not extract the embedded package: " + winError(GetLastError()));
+            removePayload();
+            return;
+        }
+    }
+    const std::wstring java = payloadRoot + L"\\runtime\\bin\\java.exe";
+    const std::wstring jar = payloadRoot + L"\\edupixel.jar";
+    const std::wstring assets = payloadRoot + L"\\public";
+    const std::wstring data = exePath.substr(0, exePath.find_last_of(L"\\/") + 1) + L"EduPixel-data";
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    HANDLE readIn = nullptr, writeOut = nullptr;
+    if (!CreatePipe(&readIn, &inputWrite, &sa, 0) ||
+        !SetHandleInformation(inputWrite, HANDLE_FLAG_INHERIT, 0) ||
+        !CreatePipe(&outputRead, &writeOut, &sa, 0) ||
+        !SetHandleInformation(outputRead, HANDLE_FLAG_INHERIT, 0)) {
+        const DWORD error = GetLastError();
+        closeHandle(readIn); closeHandle(writeOut);
+        closeHandle(inputWrite); closeHandle(outputRead);
+        log(L"Cannot create Java pipes: " + winError(error));
+        return;
+    }
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = readIn;
+    si.hStdOutput = si.hStdError = writeOut;
+    PROCESS_INFORMATION pi{};
+    std::wstring command = quote(java) + L" -Dfile.encoding=UTF-8 -Djava.net.preferIPv4Stack=true -jar " +
+        quote(jar) + L" " + quote(data) + L" " + quote(assets) + L" " + std::to_wstring(requestedPort);
+    std::vector<wchar_t> args(command.begin(), command.end());
+    args.push_back(0);
+    // Use only the bundled executable and avoid inheriting machine-wide JVM options.
+    SetEnvironmentVariableW(L"JAVA_TOOL_OPTIONS", nullptr);
+    SetEnvironmentVariableW(L"_JAVA_OPTIONS", nullptr);
+    SetEnvironmentVariableW(L"JDK_JAVA_OPTIONS", nullptr);
+    log(L"Data folder: " + data);
+    log(L"Starting bundled Liberica Java on port " + std::to_wstring(requestedPort) + L".");
+    BOOL ok = CreateProcessW(java.c_str(), args.data(), nullptr, nullptr, TRUE,
+                             CREATE_NO_WINDOW, nullptr, payloadRoot.c_str(), &si, &pi);
+    const DWORD error = GetLastError();
+    closeHandle(readIn); closeHandle(writeOut);
+    if (!ok) {
+        closeHandle(inputWrite); closeHandle(outputRead);
+        log(L"Cannot launch Java: " + winError(error));
+        return;
+    }
+    CloseHandle(pi.hThread);
+    child = pi.hProcess;
+    stopping = false;
+    deadline = GetTickCount64() + 90000;
+    pending.clear();
+    EnableWindow(portBox, FALSE);
+    EnableWindow(GetDlgItem(window, StartServer), FALSE);
+    EnableWindow(stopButton, TRUE);
+}
+
+LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wparam, LPARAM lparam) {
+    switch (message) {
+    case WM_SIZE:
+        if (logBox) MoveWindow(logBox, 12, 112, LOWORD(lparam) > 24 ? LOWORD(lparam) - 24 : 1,
+                               HIWORD(lparam) > 124 ? HIWORD(lparam) - 124 : 1, TRUE);
+        if (addressBox) MoveWindow(addressBox, 12, 51, LOWORD(lparam) > 24 ? LOWORD(lparam) - 24 : 1, 25, TRUE);
+        return 0;
+    case WM_COMMAND:
+        switch (LOWORD(wparam)) {
+        case StartServer: startEmbedded(); return 0;
+        case Stop: stop(); return 0;
+        case Open:
+            if (!url.empty()) {
+                auto result = reinterpret_cast<INT_PTR>(ShellExecuteW(handle, L"open", url.c_str(),
+                                                                     nullptr, nullptr, SW_SHOWNORMAL));
+                if (result <= 32) log(L"Browser launch failed (" + std::to_wstring(result) + L").");
+                else log(L"Opened " + url);
+            }
+            return 0;
+        }
+        break;
+    case WM_TIMER:
+        pollChild();
+        if (activePort && !stopping && GetTickCount64() >= nextWifi) {
+            showWifi();
+            nextWifi = GetTickCount64() + 3000;
+        }
+        return 0;
+    case WM_CLOSE:
+        closing = true;
+        if (child) { stop(); return 0; }
+        removePayload();
+        DestroyWindow(handle);
+        return 0;
+    case WM_DESTROY:
+        KillTimer(handle, 1);
+        if (addressFont) DeleteObject(addressFont);
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(handle, message, wparam, lparam);
+}
+}
+
+int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
+    // Remove the working directory from the process's legacy DLL search path.
+    SetDllDirectoryW(L"");
+    std::vector<wchar_t> ownPath(32768);
+    DWORD length = GetModuleFileNameW(nullptr, ownPath.data(), static_cast<DWORD>(ownPath.size()));
+    if (!length || length >= ownPath.size()) return 1;
+    exePath.assign(ownPath.data(), length);
+    WNDCLASSW type{};
+    type.lpfnWndProc = procedure;
+    type.hInstance = instance;
+    type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    type.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+    type.lpszClassName = L"EduPixelPortableJavaLauncher";
+    if (!RegisterClassW(&type)) return 1;
+    window = CreateWindowW(type.lpszClassName, L"EduPixel",
+                           WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+                           660, 420, nullptr, nullptr, instance, nullptr);
+    if (!window) return 1;
+    auto control = [&](DWORD ex, const wchar_t* kind, const wchar_t* title, DWORD style,
+                       int x, int y, int width, int height, int id) {
+        HWND item = CreateWindowExW(ex, kind, title, WS_CHILD | WS_VISIBLE | style, x,
+                                   y, width, height, window,
+                                   reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance, nullptr);
+        SendMessageW(item, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
+        return item;
+    };
+    control(0, L"STATIC", L"Port", SS_LEFT, 12, 18, 32, 22, 0);
+    portBox = control(WS_EX_CLIENTEDGE, L"EDIT", L"80", WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL,
+                      52, 12, 64, 26, 104);
+    if (portBox) SendMessageW(portBox, EM_SETLIMITTEXT, 5, 0);
+    control(0, L"BUTTON", L"Start", WS_TABSTOP, 126, 12, 80, 28, StartServer);
+    stopButton = control(0, L"BUTTON", L"Stop", WS_TABSTOP | WS_DISABLED, 214, 12, 80, 28, Stop);
+    openButton = control(0, L"BUTTON", L"Open in browser", WS_TABSTOP | WS_DISABLED,
+                         302, 12, 130, 28, Open);
+    addressBox = control(0, L"EDIT", L"Wi-Fi address will appear after startup.",
+                         ES_READONLY | ES_AUTOHSCROLL, 12, 51, 610, 25, 0);
+    LOGFONTW font{};
+    if (GetObjectW(GetStockObject(DEFAULT_GUI_FONT), sizeof(font), &font)) {
+        font.lfWeight = FW_BOLD;
+        addressFont = CreateFontIndirectW(&font);
+        if (addressFont) SendMessageW(addressBox, WM_SETFONT, reinterpret_cast<WPARAM>(addressFont), TRUE);
+    }
+    control(0, L"STATIC", L"For other devices on Wi-Fi, enable listening on all interfaces in EduPixel.",
+            SS_LEFT, 12, 82, 610, 22, 0);
+    logBox = control(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_MULTILINE | ES_READONLY |
+                     ES_AUTOVSCROLL | WS_VSCROLL, 12, 112, 610, 250, 105);
+    if (!logBox) return 1;
+    SendMessageW(logBox, EM_SETLIMITTEXT, 1024 * 1024, 0);
+    ShowWindow(window, show);
+    RECT area;
+    GetClientRect(window, &area);
+    SendMessageW(window, WM_SIZE, 0, MAKELPARAM(area.right, area.bottom));
+    SetTimer(window, 1, 250, nullptr);
+    log(L"Choose a port and press Start.");
+    SetFocus(portBox);
+
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return 0;
+}

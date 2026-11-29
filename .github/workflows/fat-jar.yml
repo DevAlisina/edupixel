@@ -1,0 +1,39 @@
+name: Executable JVM fat JAR
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v6
+        with:
+          distribution: liberica
+          java-version: '21'
+          architecture: x64
+      - name: Restore verified dependencies
+        run: bash scripts/restore-dependencies.sh
+      - name: Build executable JAR and separate public assets
+        run: |
+          set -euo pipefail
+          mkdir -p build/jvm/classes dist/jvm
+          javac --release 21 -encoding UTF-8 -cp 'lib/*' -d build/jvm/classes src/*.java packaging/jvm/PortableMain.java
+          python3 packaging/jvm/build_jar.py build/jvm/classes lib dist/jvm/edupixel.jar
+          zip -qr dist/jvm/edupixel-public.zip public
+          git rev-parse HEAD > dist/jvm/SOURCE_COMMIT
+          cd dist/jvm
+          sha256sum edupixel.jar edupixel-public.zip > SHA256SUMS
+      - name: Test the packaged application
+        run: python3 packaging/jvm/smoke.py dist/jvm/edupixel.jar dist/jvm/edupixel-public.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edupixel-jvm
+          path: dist/jvm/
+          if-no-files-found: error
+          overwrite: true

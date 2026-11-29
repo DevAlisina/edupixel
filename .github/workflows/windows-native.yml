@@ -1,17 +1,7 @@
 name: Windows x64 Native Library (experimental)
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/windows-native.yml'
-      - 'scripts/restore-dependencies.sh'
-      - 'tests/windows_native.py'
-      - 'src/**'
-      - 'native/**'
-      - 'lib/**'
-      - 'public/**'
-  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -50,4 +40,14 @@ jobs:
         with:
           name: edupixel-windows-x64-experimental
           path: dist/
+          overwrite: true
           if-no-files-found: error
+      - name: Package native library and its required files
+        shell: pwsh
+        run: python -c "import shutil; shutil.make_archive('edupixel-windows-x64', 'zip', 'dist')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edupixel-windows-x64-release
+          path: edupixel-windows-x64.zip
+          if-no-files-found: error
+          overwrite: true

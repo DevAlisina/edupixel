@@ -1,0 +1,118 @@
+"""Exercise either architecture of the final portable EXE, including restart and SQLite."""
+import ctypes
+from ctypes import wintypes
+import json
+from pathlib import Path
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.request import urlopen
+import shutil
+
+user = ctypes.WinDLL("user32", use_last_error=True)
+user.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+user.FindWindowW.restype = wintypes.HWND
+user.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
+user.GetDlgItem.restype = wintypes.HWND
+user.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, ctypes.c_void_p]
+user.SendMessageW.restype = ctypes.c_ssize_t
+user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user.PostMessageW.restype = wintypes.BOOL
+user.IsWindowVisible.argtypes = [wintypes.HWND]
+user.IsWindowVisible.restype = wintypes.BOOL
+user.IsWindowEnabled.argtypes = [wintypes.HWND]
+user.IsWindowEnabled.restype = wintypes.BOOL
+user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+user.GetWindowThreadProcessId.restype = wintypes.DWORD
+
+def wait_for(check, seconds, explanation, process):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f"Launcher exited unexpectedly: {process.returncode}")
+        result = check()
+        if result:
+            return result
+        time.sleep(0.2)
+    raise RuntimeError(explanation)
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="EduPixel smoke ") as directory:
+        root = Path(directory)
+        exe = root / "EduPixel.exe"
+        shutil.copy2(sys.argv[1], exe)
+        p = subprocess.Popen([str(exe)], cwd=root)
+        hwnd = None
+        try:
+            def find_window():
+                handle = user.FindWindowW("EduPixelPortableJavaLauncher", "EduPixel")
+                if handle:
+                    pid = wintypes.DWORD()
+                    user.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+                    if (pid.value == p.pid and user.IsWindowVisible(handle)
+                            and all(user.GetDlgItem(handle, control) for control in (101, 102, 103, 104, 105))):
+                        return handle
+                return None
+            hwnd = wait_for(find_window, 30, "Launcher window or controls missing", p)
+            port_box = user.GetDlgItem(hwnd, 104)
+            start = user.GetDlgItem(hwnd, 101)
+            stop = user.GetDlgItem(hwnd, 102)
+            if not all((port_box, start, stop)):
+                raise RuntimeError("Missing launcher controls")
+            def run_server():
+                with socket.socket() as sock:
+                    sock.bind(("127.0.0.1", 0))
+                    port = sock.getsockname()[1]
+                if not user.SendMessageW(port_box, 0x000C, 0, ctypes.cast(ctypes.c_wchar_p(str(port)), ctypes.c_void_p)):
+                    raise RuntimeError("Could not set port")
+                if not user.PostMessageW(hwnd, 0x0111, 101, start): # WM_COMMAND
+                    raise RuntimeError("Could not start server")
+                def health():
+                    try:
+                        with urlopen(f"http://127.0.0.1:{port}/api/health", timeout=1) as r:
+                            return json.loads(r.read()) == {"status": "ok", "db": "sqlite"}
+                    except (OSError, ValueError):
+                        return False
+                wait_for(health, 100, "Embedded Java server did not become healthy", p)
+                wait_for(lambda: user.IsWindowEnabled(user.GetDlgItem(hwnd, 103)), 10, "Ready message absent", p)
+                with urlopen(f"http://127.0.0.1:{port}/login.html", timeout=5) as r:
+                    assert r.status == 200 and len(r.read()) > 100
+                if not user.PostMessageW(hwnd, 0x0111, 102, stop):
+                    raise RuntimeError("Could not stop server")
+                wait_for(lambda: user.IsWindowEnabled(start), 40, "Server did not stop", p)
+                if health():
+                    raise RuntimeError("Server still running after Stop")
+                db = root / "EduPixel-data" / "school.db"
+                if not db.is_file():
+                    raise RuntimeError("Persistent database not created")
+                with sqlite3.connect(db) as conn:
+                    assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+                print(f"Verified start, health, UI, stop and database on port {port}")
+            run_server()
+            run_server()
+            user.PostMessageW(hwnd, 0x0010, 0, 0) # WM_CLOSE
+            if p.wait(15) != 0:
+                raise RuntimeError("Launcher closed with failure")
+        except Exception:
+            if hwnd:
+                log = user.GetDlgItem(hwnd, 105)
+                if log:
+                    buf = ctypes.create_unicode_buffer(65536)
+                    user.SendMessageW(log, 0x000D, len(buf), ctypes.cast(buf, ctypes.c_void_p))
+                    print("Launcher log:\n" + buf.value)
+            raise
+        finally:
+            if p.poll() is None:
+                if hwnd:
+                    user.PostMessageW(hwnd, 0x0010, 0, 0)
+                try:
+                    p.wait(40)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.wait()
+
+if __name__ == "__main__":
+    main()

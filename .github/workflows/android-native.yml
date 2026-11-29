@@ -1,9 +1,7 @@
 name: Android Native Library (experimental)
 on:
-  push:
-    branches: [main]
+  workflow_call:
   pull_request:
-  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -162,19 +160,5 @@ jobs:
         with:
           name: edupixel-android-arm64
           path: edupixel-android-arm64.tar.gz
+          overwrite: true
           if-no-files-found: error
-  release:
-    needs: android
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: edupixel-android-arm64
-      - name: Publish prerelease
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release create "android-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" edupixel-android-arm64.tar.gz --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Experimental Android build ${GITHUB_RUN_NUMBER}" --notes "Experimental Android ARM64/Bionic build (API 32); device runtime compatibility is not verified."
