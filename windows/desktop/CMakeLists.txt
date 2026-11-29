@@ -4,6 +4,9 @@ project(EduPixelDesktop LANGUAGES C CXX)
 if(NOT WIN32 OR NOT MSVC OR NOT DEFINED CEF_ROOT)
   message(FATAL_ERROR "Windows MSVC and CEF_ROOT are required")
 endif()
+# Normalize Windows-native paths before passing them through CEF's historical
+# CMake macros, which reparse their arguments and otherwise interpret \a, etc.
+file(TO_CMAKE_PATH "${CEF_ROOT}" CEF_ROOT)
 set(USE_SANDBOX ON CACHE BOOL "CEF sandbox" FORCE)
 set(USE_ATL OFF CACHE BOOL "ATL is not needed" FORCE)
 list(APPEND CMAKE_MODULE_PATH "${CEF_ROOT}/cmake")
