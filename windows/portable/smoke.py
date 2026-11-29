@@ -47,6 +47,7 @@ def main():
         shutil.copy2(sys.argv[1], exe)
         p = subprocess.Popen([str(exe)], cwd=root)
         hwnd = None
+        desktop = '--desktop' in sys.argv[2:]
         try:
             def find_window():
                 handle = user.FindWindowW("EduPixelPortableJavaLauncher", "EduPixel")
@@ -81,9 +82,32 @@ def main():
                 wait_for(lambda: user.IsWindowEnabled(user.GetDlgItem(hwnd, 103)), 10, "Ready message absent", p)
                 with urlopen(f"http://127.0.0.1:{port}/login.html", timeout=5) as r:
                     assert r.status == 200 and len(r.read()) > 100
+                if desktop:
+                    def open_ui():
+                        button = user.GetDlgItem(hwnd, 103)
+                        wait_for(lambda: user.IsWindowEnabled(button), 30, "Open button disabled", p)
+                        if not user.PostMessageW(hwnd, 0x0111, 103, button):
+                            raise RuntimeError("Could not open CEF")
+                        def ready():
+                            handle = user.FindWindowW(None, "EduPixel Desktop - Ready")
+                            if handle and user.IsWindowVisible(handle):
+                                pid = wintypes.DWORD()
+                                user.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+                                if pid.value != p.pid:
+                                    return handle
+                        return wait_for(ready, 90, "CEF window did not load the app", p)
+                    browser = open_ui()
+                    user.PostMessageW(browser, 0x0010, 0, 0)
+                    wait_for(lambda: not user.FindWindowW(None, "EduPixel Desktop - Ready"),
+                             30, "CEF window did not close", p)
+                    assert health(), "Closing desktop must not stop server"
+                    browser = open_ui()
+                    print("Verified embedded CEF load, independent close and reopen")
                 if not user.PostMessageW(hwnd, 0x0111, 102, stop):
                     raise RuntimeError("Could not stop server")
                 wait_for(lambda: user.IsWindowEnabled(start), 40, "Server did not stop", p)
+                if desktop and user.FindWindowW(None, "EduPixel Desktop - Ready"):
+                    raise RuntimeError("CEF still running after server stop")
                 if health():
                     raise RuntimeError("Server still running after Stop")
                 db = root / "EduPixel-data" / "school.db"
@@ -106,6 +130,9 @@ def main():
                     buf = ctypes.create_unicode_buffer(65536)
                     user.SendMessageW(log, 0x000D, len(buf), ctypes.cast(buf, ctypes.c_void_p))
                     print("Launcher log:\n" + buf.value)
+            cef_log = root / "EduPixel-data" / "cef-debug.log"
+            if cef_log.is_file():
+                print("CEF log:\n" + cef_log.read_text(encoding="utf-8", errors="replace")[-30000:])
             raise
         finally:
             if p.poll() is None:

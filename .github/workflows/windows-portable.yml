@@ -6,6 +6,9 @@ on:
       architecture:
         required: true
         type: string
+      desktop:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,9 +16,10 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       ARCH: ${{ inputs.architecture }}
+      DESKTOP: ${{ inputs.desktop }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v4
@@ -33,6 +37,19 @@ jobs:
           unzip -q edupixel-public.zip -d ../payload
           cp SOURCE_COMMIT ..
           cmp edupixel.jar ../payload/edupixel.jar
+      - uses: actions/download-artifact@v4
+        if: inputs.desktop
+        with:
+          name: edupixel-cef-host-${{ inputs.architecture }}
+          path: build/portable/cef
+      - name: Verify and stage matching standalone CEF host
+        if: inputs.desktop
+        run: |
+          set -euo pipefail
+          test "$(cat build/portable/cef/SOURCE_COMMIT)" = "$GITHUB_SHA"
+          key=$(python3 -c 'import json; print(json.load(open("build/portable/cef/BUILD_PROVENANCE.json"))["build_key"])')
+          python3 scripts/build-cache.py verify build/portable/cef/desktop build/portable/cef/BUILD_PROVENANCE.json "$key"
+          cp -a build/portable/cef/desktop build/portable/payload/
       - name: Select compiler and output for this architecture
         run: |
           set -euo pipefail
@@ -41,6 +58,7 @@ jobs:
             x64) triplet=x86_64-w64-mingw32; package=g++-mingw-w64-x86-64-posix; output=EduPixel-Portable-Win64.exe ;;
             *) echo "Unsupported architecture: $ARCH"; exit 1 ;;
           esac
+          if [[ "$DESKTOP" == "true" ]]; then output=${output/Portable/Desktop}; fi
           echo "TRIPLET=$triplet" >> "$GITHUB_ENV"
           echo "COMPILER_PACKAGE=$package" >> "$GITHUB_ENV"
           echo "OUTPUT_EXE=$output" >> "$GITHUB_ENV"
@@ -54,7 +72,7 @@ jobs:
       - name: Fetch or reuse verified Windows Liberica JRE
         run: python3 windows/portable/fetch-runtime.py "$ARCH" build/portable/payload/runtime --archive-cache build/portable/runtime-cache/jre.zip
       - name: Save pinned Liberica archive
-        if: steps.runtime-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        if: steps.runtime-cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/windows-cef') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         uses: actions/cache/save@v4
         with:
           path: |
@@ -77,7 +95,7 @@ jobs:
           path: |
             build/portable/stub
             build/portable/stub-provenance.json
-          key: windows-stub-v1-${{ inputs.architecture }}-${{ steps.compiler-key.outputs.fingerprint }}-${{ hashFiles('windows/portable/launcher.cpp', 'scripts/build-cache.py', '.github/workflows/windows-portable.yml') }}
+          key: windows-stub-v2-${{ inputs.architecture }}-${{ inputs.desktop }}-${{ steps.compiler-key.outputs.fingerprint }}-${{ hashFiles('windows/portable/launcher.cpp', 'scripts/build-cache.py', '.github/workflows/windows-portable.yml') }}
       - name: Install Windows cross-compiler
         if: steps.launcher-cache.outputs.cache-hit != 'true'
         run: sudo apt-get install -y "$COMPILER_PACKAGE"
@@ -88,7 +106,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/portable/stub
-          "${TRIPLET}-g++-posix" -std=c++17 -O2 -Wall -Wextra -static -static-libgcc -static-libstdc++ \
+          flags=()
+          if [[ "$DESKTOP" == "true" ]]; then flags+=(-DEDUPIXEL_DESKTOP); fi
+          "${TRIPLET}-g++-posix" "${flags[@]}" -std=c++17 -O2 -Wall -Wextra -static -static-libgcc -static-libstdc++ \
             -mwindows -Wl,--major-subsystem-version,6,--minor-subsystem-version,1 \
             windows/portable/launcher.cpp -o build/portable/stub/launcher.exe \
             -liphlpapi -lws2_32 -lshell32 -lgdi32
@@ -104,7 +124,7 @@ jobs:
           cd build/portable
           sha256sum "$OUTPUT_EXE" stub-provenance.json > SHA256SUMS
       - name: Save native launcher stub
-        if: steps.launcher-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        if: steps.launcher-cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/windows-cef') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         uses: actions/cache/save@v4
         with:
           path: |
@@ -113,7 +133,7 @@ jobs:
           key: ${{ steps.launcher-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         with:
-          name: edupixel-windows-${{ inputs.architecture }}-portable
+          name: edupixel-windows-${{ inputs.architecture }}-${{ inputs.desktop && 'desktop' || 'portable' }}
           path: |
             build/portable/${{ env.OUTPUT_EXE }}
             build/portable/SHA256SUMS
@@ -125,14 +145,20 @@ jobs:
   smoke:
     needs: build
     runs-on: windows-2022
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v4
         with:
-          name: edupixel-windows-${{ inputs.architecture }}-portable
+          name: edupixel-windows-${{ inputs.architecture }}-${{ inputs.desktop && 'desktop' || 'portable' }}
       - name: Test final embedded launcher and server lifecycle
         shell: pwsh
         run: |
           $exe = if ('${{ inputs.architecture }}' -eq 'x86') { 'EduPixel-Portable-Win32.exe' } else { 'EduPixel-Portable-Win64.exe' }
-          python windows/portable/smoke.py $exe
+          if ('${{ inputs.desktop }}' -eq 'true') {
+            $exe = $exe.Replace('Portable', 'Desktop')
+            python windows/portable/smoke.py $exe --desktop
+          } else {
+            python windows/portable/smoke.py $exe
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

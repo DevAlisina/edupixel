@@ -1,0 +1,151 @@
+// Standalone CEF host; no dependency on the Java server or launcher ABI.
+#include <windows.h>
+#include <string>
+#include <vector>
+#include <utility>
+#include "include/cef_app.h"
+#include "include/cef_client.h"
+#include "include/cef_command_line.h"
+#include "include/cef_parser.h"
+#include "include/cef_resource_request_handler.h"
+#include "include/cef_sandbox_win.h"
+
+#ifndef CEF_USE_SANDBOX
+#error This legacy browser host requires the CEF sandbox.
+#endif
+
+namespace {
+constexpr wchar_t kTitle[] = L"EduPixel Desktop";
+constexpr wchar_t kReadyTitle[] = L"EduPixel Desktop - Ready";
+
+// Exact canonical origin, not a prefix match. Reject embedded credentials.
+std::string originOf(const CefString& url) {
+    CefURLParts parts;
+    if (!CefParseURL(url, parts)) return {};
+    const auto scheme = CefString(&parts.scheme).ToString();
+    if ((scheme != "http" && scheme != "https") || !parts.host.length ||
+        parts.username.length || parts.password.length) return {};
+    return CefString(&parts.origin).ToString();
+}
+
+class BrowserClient final : public CefClient, public CefLifeSpanHandler,
+                            public CefLoadHandler, public CefRequestHandler,
+                            public CefResourceRequestHandler {
+public:
+    explicit BrowserClient(std::string origin) : origin_(std::move(origin)) {}
+    CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+    CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+    CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+
+    void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
+        browsers_.push_back(browser->GetIdentifier());
+    }
+    void OnBeforeClose(CefRefPtr<CefBrowser> browser) override {
+        for (auto it = browsers_.begin(); it != browsers_.end(); ++it) {
+            if (*it == browser->GetIdentifier()) { browsers_.erase(it); break; }
+        }
+        if (browsers_.empty()) CefQuitMessageLoop();
+    }
+    bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
+        const CefString& target_url, const CefString&, WindowOpenDisposition,
+        bool, const CefPopupFeatures&, CefWindowInfo&, CefRefPtr<CefClient>& client,
+        CefBrowserSettings&, CefRefPtr<CefDictionaryValue>&, bool*) override {
+        // Same-origin report and transcript windows are part of EduPixel.
+        if (!allowed(target_url)) return true;
+        client = this;
+        return false;
+    }
+    bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
+                        CefRefPtr<CefRequest> request, bool, bool) override {
+        return !allowed(request->GetURL());
+    }
+    CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
+        CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest>,
+        bool, bool, const CefString&, bool&) override { return this; }
+    ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
+        CefRefPtr<CefRequest> request, CefRefPtr<CefCallback>) override {
+        const auto url = request->GetURL();
+        const auto value = url.ToString();
+        // Local generated images/documents are allowed; network requests
+        // must stay at the configured server origin.
+        if (allowed(url) || value.rfind("data:", 0) == 0 ||
+            (value.rfind("blob:", 0) == 0 && originOf(CefString(value.substr(5))) == origin_)) return RV_CONTINUE;
+        return RV_CANCEL;
+    }
+    void OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
+                   int status) override {
+        if (frame->IsMain() && allowed(frame->GetURL()) && status >= 200 && status < 400)
+            SetWindowTextW(browser->GetHost()->GetWindowHandle(), kReadyTitle);
+    }
+
+private:
+    bool allowed(const CefString& url) const { return originOf(url) == origin_; }
+    const std::string origin_;
+    std::vector<int> browsers_; // UI thread only; origin is immutable on IO thread.
+    IMPLEMENT_REFCOUNTING(BrowserClient);
+};
+
+class BrowserApp final : public CefApp, public CefBrowserProcessHandler {
+public:
+    explicit BrowserApp(CefString url) : url_(std::move(url)) {}
+    CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
+    void OnBeforeCommandLineProcessing(const CefString& process_type,
+                                       CefRefPtr<CefCommandLine> command) override {
+        if (process_type.empty()) {
+            command->AppendSwitch("disable-background-networking");
+            command->AppendSwitch("disable-component-update");
+        }
+    }
+    void OnContextInitialized() override {
+        const auto origin = originOf(url_);
+        if (origin.empty()) {
+            MessageBoxW(nullptr, L"An explicit HTTP or HTTPS EduPixel URL is required.",
+                        kTitle, MB_OK | MB_ICONERROR);
+            failed = true;
+            CefQuitMessageLoop();
+            return;
+        }
+        CefWindowInfo window;
+        window.SetAsPopup(nullptr, kTitle);
+        window.bounds = CefRect(80, 80, 1100, 760);
+        CefBrowserSettings settings;
+        if (!CefBrowserHost::CreateBrowser(window, new BrowserClient(origin),
+                                           url_, settings, nullptr, nullptr)) {
+            failed = true;
+            CefQuitMessageLoop();
+        }
+    }
+    bool failed = false;
+private:
+    const CefString url_;
+    IMPLEMENT_REFCOUNTING(BrowserApp);
+};
+}
+
+int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR command, int show) {
+#if defined(ARCH_CPU_32_BITS)
+    const int fiber = CefRunWinMainWithPreferredStackSize(wWinMain, instance, command, show);
+    if (fiber >= 0) return fiber;
+#endif
+    SetDllDirectoryW(L"");
+    CefEnableHighDPISupport();
+    CefScopedSandboxInfo sandbox;
+    CefMainArgs args(instance);
+    const int child = CefExecuteProcess(args, nullptr, sandbox.sandbox_info());
+    if (child >= 0) return child;
+
+    auto cli = CefCommandLine::CreateCommandLine();
+    cli->InitFromString(GetCommandLineW());
+    CefRefPtr<BrowserApp> app = new BrowserApp(cli->GetSwitchValue("edupixel-url"));
+    CefSettings settings;
+    settings.command_line_args_disabled = true; // no arbitrary Chromium flags
+    settings.no_sandbox = false;
+    // No persistent CEF profile, no remote debugging port.
+    CefString(&settings.log_file) = cli->GetSwitchValue("edupixel-log");
+    settings.log_severity = LOGSEVERITY_WARNING;
+    if (!CefInitialize(args, settings, app, sandbox.sandbox_info())) return 1;
+    CefRunMessageLoop();
+    const int result = app->failed ? 2 : 0;
+    CefShutdown();
+    return result;
+}

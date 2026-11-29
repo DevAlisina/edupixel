@@ -25,6 +25,11 @@ bool stopping = false, closing = false;
 ULONGLONG deadline = 0, nextWifi = 0;
 std::string pending;
 std::wstring url;
+#ifdef EDUPIXEL_DESKTOP
+HANDLE desktop = nullptr;
+DWORD desktopPid = 0;
+ULONGLONG desktopDeadline = 0;
+#endif
 
 void log(const std::wstring& line) {
     SYSTEMTIME now;
@@ -64,16 +69,36 @@ std::wstring decode(const std::string& value) {
     if (n) MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), &result[0], n);
     return result;
 }
+#ifdef EDUPIXEL_DESKTOP
+BOOL CALLBACK closeDesktopWindow(HWND hwnd, LPARAM pid) {
+    DWORD owner = 0;
+    GetWindowThreadProcessId(hwnd, &owner);
+    if (owner == static_cast<DWORD>(pid)) PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    return TRUE;
+}
+void stopDesktop() {
+    if (!desktop) return;
+    if (!desktopDeadline) desktopDeadline = GetTickCount64() + 20000;
+    EnumWindows(closeDesktopWindow, static_cast<LPARAM>(desktopPid));
+}
+#endif
 void setIdle() {
     url.clear();
     activePort = 0;
     SetWindowTextW(addressBox, L"Wi-Fi address will appear after startup.");
     EnableWindow(portBox, TRUE);
+#ifdef EDUPIXEL_DESKTOP
+    EnableWindow(GetDlgItem(window, StartServer), desktop == nullptr);
+#else
     EnableWindow(GetDlgItem(window, StartServer), TRUE);
+#endif
     EnableWindow(stopButton, FALSE);
     EnableWindow(openButton, FALSE);
 }
 void stop() {
+#ifdef EDUPIXEL_DESKTOP
+    stopDesktop();
+#endif
     if (!child || stopping) return;
     stopping = true;
     closeHandle(inputWrite); // EOF tells the Java bridge to stop cleanly.
@@ -227,6 +252,54 @@ std::wstring quote(const std::wstring& arg) {
     return result + L"\"";
 }
 
+#ifdef EDUPIXEL_DESKTOP
+void openDesktop() {
+    if (url.empty() || stopping || closing || desktop) return;
+    const auto directory = payloadRoot + L"\\desktop";
+    const auto executable = directory + L"\\EduPixelDesktop.exe";
+    const auto logPath = exePath.substr(0, exePath.find_last_of(L"\\/") + 1) +
+                         L"EduPixel-data\\cef-debug.log";
+    const auto command = quote(executable) + L" --edupixel-url=" + quote(url) +
+                         L" --edupixel-log=" + quote(logPath);
+    std::vector<wchar_t> arguments(command.begin(), command.end());
+    arguments.push_back(0);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(executable.c_str(), arguments.data(), nullptr, nullptr, FALSE,
+                       0, nullptr, directory.c_str(), &si, &pi)) {
+        log(L"CEF launch failed: " + winError(GetLastError()));
+        return;
+    }
+    CloseHandle(pi.hThread);
+    desktop = pi.hProcess;
+    desktopPid = pi.dwProcessId;
+    desktopDeadline = 0;
+    EnableWindow(openButton, FALSE);
+    log(L"Started embedded Chromium UI.");
+}
+void pollDesktop() {
+    if (!desktop) return;
+    if (WaitForSingleObject(desktop, 0) == WAIT_OBJECT_0) {
+        DWORD code = 0;
+        GetExitCodeProcess(desktop, &code);
+        closeHandle(desktop);
+        desktopPid = 0;
+        desktopDeadline = 0;
+        log(L"Desktop process exited (code " + std::to_wstring(code) + L").");
+        if (child && activePort && !stopping && !closing) EnableWindow(openButton, TRUE);
+        if (!child && !closing) setIdle();
+    } else if (desktopDeadline) {
+        if (GetTickCount64() >= desktopDeadline) {
+            log(L"CEF graceful shutdown timed out.");
+            TerminateProcess(desktop, 1);
+        } else {
+            EnumWindows(closeDesktopWindow, static_cast<LPARAM>(desktopPid));
+        }
+    }
+}
+#endif
+
 void processLine(std::string line) {
     if (!line.empty() && line.back() == '\r') line.pop_back();
     const std::string prefix = "EDUPIXEL_READY:";
@@ -276,7 +349,11 @@ void pollChild() {
         log(L"Java process exited (code " + std::to_wstring(exitCode) + L").");
         stopping = false;
         setIdle();
+#ifdef EDUPIXEL_DESKTOP
+        stopDesktop();
+#else
         if (closing) { removePayload(); DestroyWindow(window); }
+#endif
         return;
     }
     if (GetTickCount64() >= deadline) {
@@ -293,6 +370,9 @@ void pollChild() {
 
 void startEmbedded() {
     if (child || closing) return;
+#ifdef EDUPIXEL_DESKTOP
+    if (desktop) return;
+#endif
     wchar_t input[16]{};
     GetWindowTextW(portBox, input, 16);
     int requestedPort = 0;
@@ -376,17 +456,29 @@ LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wparam, LPARAM lpar
         case StartServer: startEmbedded(); return 0;
         case Stop: stop(); return 0;
         case Open:
+#ifdef EDUPIXEL_DESKTOP
+            openDesktop();
+#else
             if (!url.empty()) {
                 auto result = reinterpret_cast<INT_PTR>(ShellExecuteW(handle, L"open", url.c_str(),
                                                                      nullptr, nullptr, SW_SHOWNORMAL));
                 if (result <= 32) log(L"Browser launch failed (" + std::to_wstring(result) + L").");
                 else log(L"Opened " + url);
             }
+#endif
             return 0;
         }
         break;
     case WM_TIMER:
         pollChild();
+#ifdef EDUPIXEL_DESKTOP
+        pollDesktop();
+        if (closing && !child && !desktop) {
+            removePayload();
+            DestroyWindow(handle);
+            return 0;
+        }
+#endif
         if (activePort && !stopping && GetTickCount64() >= nextWifi) {
             showWifi();
             nextWifi = GetTickCount64() + 3000;
@@ -394,7 +486,11 @@ LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wparam, LPARAM lpar
         return 0;
     case WM_CLOSE:
         closing = true;
+#ifdef EDUPIXEL_DESKTOP
+        if (child || desktop) { stop(); return 0; }
+#else
         if (child) { stop(); return 0; }
+#endif
         removePayload();
         DestroyWindow(handle);
         return 0;
@@ -440,7 +536,11 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     if (portBox) SendMessageW(portBox, EM_SETLIMITTEXT, 5, 0);
     control(0, L"BUTTON", L"Start", WS_TABSTOP, 126, 12, 80, 28, StartServer);
     stopButton = control(0, L"BUTTON", L"Stop", WS_TABSTOP | WS_DISABLED, 214, 12, 80, 28, Stop);
+#ifdef EDUPIXEL_DESKTOP
+    openButton = control(0, L"BUTTON", L"Open interface", WS_TABSTOP | WS_DISABLED,
+#else
     openButton = control(0, L"BUTTON", L"Open in browser", WS_TABSTOP | WS_DISABLED,
+#endif
                          302, 12, 130, 28, Open);
     addressBox = control(0, L"EDIT", L"Wi-Fi address will appear after startup.",
                          ES_READONLY | ES_AUTOHSCROLL, 12, 51, 610, 25, 0);
