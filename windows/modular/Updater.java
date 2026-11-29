@@ -2,6 +2,8 @@ import java.io.*;
 import java.net.URI;
 import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.file.*;
 import java.security.*;
 import java.security.spec.X509EncodedKeySpec;
@@ -137,7 +139,9 @@ public final class Updater {
         return new Manifest(lines[1], Long.parseLong(lines[2]), List.copyOf(modules), bytes, sig);
     }
     Manifest current() throws Exception {
-        String id = Files.readString(root.resolve("current.txt"), StandardCharsets.US_ASCII);
+        return installedManifest(Files.readString(root.resolve("current.txt"), StandardCharsets.US_ASCII));
+    }
+    Manifest installedManifest(String id) throws Exception {
         if (!id.matches("[0-9a-f]{64}")) throw new IOException("Invalid current version");
         Path dir = root.resolve("versions").resolve(id);
         byte[] bytes = Files.readAllBytes(dir.resolve("manifest.txt"));
@@ -285,11 +289,13 @@ public final class Updater {
             Files.createDirectories(to.getParent());
             if (module.name.equals("runtime") || module.name.equals("updater")) {
                 Files.copy(from, to);
+                forceFile(to);
             } else {
                 try {
                     Files.createLink(to, from);
                 } catch (IOException | UnsupportedOperationException e) {
                     Files.copy(from, to);
+                    forceFile(to);
                 }
             }
             if (!valid(to, entry.size, entry.hash)) throw new IOException("Reused file changed: " + entry.path);
@@ -381,10 +387,28 @@ public final class Updater {
                     transfer(zip, out, entry.size);
                 }
                 if (!valid(file, entry.size, entry.hash)) throw new IOException("File hash mismatch: " + entry.path);
+                forceFile(file);
             }
         }
         if (!expected.isEmpty()) throw new IOException("Missing archive files: " + module.name);
     }
+    static void forceFile(Path file) throws IOException {
+        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.WRITE)) {
+            channel.force(true);
+        }
+    }
+
+    static void writePointer(Path root, String name, String id) throws IOException {
+        Path temp = Files.createTempFile(root, "current-", ".tmp");
+        try {
+            Files.writeString(temp, id, StandardCharsets.US_ASCII);
+            forceFile(temp);
+            Files.move(temp, root.resolve(name), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+
     static void deleteTree(Path path) throws IOException {
         if (!Files.exists(path)) return;
         try (var paths = Files.walk(path)) {
@@ -432,6 +456,7 @@ public final class Updater {
     void apply(Source source, Plan plan, Observer observer) throws Exception {
         Manifest old = plan.old, next = plan.next;
         if (!digest(current().bytes).equals(digest(old.bytes))) throw new IOException("Installed version changed");
+        cleanupInterrupted();
         if (Files.getFileStore(root).getUsableSpace() < plan.disk)
             throw new IOException("Not enough free disk space. Required: " + sizeText(plan.disk));
         checkCancelled(observer);
@@ -440,9 +465,7 @@ public final class Updater {
         Path versions = root.resolve("versions");
         Path release = versions.resolve(id);
         Path stage = Files.createTempDirectory(versions, "staging-");
-        Path pointer = null;
         try {
-            pointer = Files.createTempFile(root, "current-", ".tmp");
             Path active = versions.resolve(oldId);
             long completed = 0;
             for (Module module : next.modules) {
@@ -462,16 +485,19 @@ public final class Updater {
                 if (!Files.isRegularFile(stage.resolve(required))) throw new IOException("Missing " + required);
             Files.write(stage.resolve("manifest.txt"), next.bytes, StandardOpenOption.CREATE_NEW);
             Files.write(stage.resolve("manifest.sig"), next.signature, StandardOpenOption.CREATE_NEW);
+            forceFile(stage.resolve("manifest.txt"));
+            forceFile(stage.resolve("manifest.sig"));
+            observer.update(new Progress("Backing up school data", plan.download, plan.download));
+            Recovery.backup(root, stage, oldId, id);
             checkCancelled(observer);
             observer.update(new Progress("Activating update", plan.download, plan.download));
             if (Files.exists(release)) deleteTree(release);
             Files.move(stage, release, StandardCopyOption.ATOMIC_MOVE);
-            Files.writeString(pointer, id, StandardCharsets.US_ASCII);
-            Files.move(pointer, root.resolve("current.txt"), StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING);
+            writePointer(root, "current.txt", id);
             status("Activated " + id);
             try {
                 prune(oldId, id);
+                Recovery.pruneBackups(root);
             } catch (IOException e) {
                 LOG.log(Level.WARNING, "Cleanup deferred", e);
             }
@@ -482,14 +508,53 @@ public final class Updater {
                 failure.addSuppressed(cleanup);
             }
             throw failure;
-        } finally {
-            try {
-                if (pointer != null) Files.deleteIfExists(pointer);
-            } catch (IOException cleanup) {
-                LOG.log(Level.WARNING, "Pointer cleanup deferred", cleanup);
-            }
         }
     }
+
+    void cleanupInterrupted() throws IOException {
+        try (var files = Files.list(root)) {
+            for (Path path : files.toList()) {
+                String name = path.getFileName().toString();
+                if (name.matches("download-[0-9]+\\.part|current-[0-9]+\\.tmp"))
+                    Files.deleteIfExists(path);
+            }
+        }
+        try (var files = Files.list(root.resolve("versions"))) {
+            for (Path path : files.toList())
+                if (path.getFileName().toString().matches("staging-[0-9]+")) deleteTree(path);
+        }
+        Recovery.cleanupInterrupted(root);
+    }
+
+    void recoverPrevious() throws Exception {
+        Manifest active = current();
+        Manifest previous = null;
+        try (var files = Files.list(root.resolve("versions"))) {
+            for (Path directory : files.toList()) {
+                String id = directory.getFileName().toString();
+                if (!id.matches("[0-9a-f]{64}") || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS))
+                    continue;
+                Manifest candidate;
+                try {
+                    candidate = installedManifest(id);
+                } catch (Exception e) {
+                    LOG.log(Level.WARNING, "Ignoring invalid recovery manifest: " + id, e);
+                    continue;
+                }
+                if (candidate.arch.equals(active.arch) && candidate.sequence < active.sequence
+                        && (previous == null || candidate.sequence > previous.sequence))
+                    previous = candidate;
+            }
+        }
+        if (previous == null) throw new IOException("No older recovery version is available");
+        String id = digest(previous.bytes);
+        Path directory = root.resolve("versions").resolve(id);
+        for (Module module : previous.modules)
+            if (!reusable(directory, module)) throw new IOException("Recovery version is damaged: " + module.name);
+        writePointer(root, "current.txt", id);
+        status("Recovered application version " + version(previous) + "; school data was not modified");
+    }
+
     void prune(String oldId, String id) throws IOException {
         try (var files = Files.list(root.resolve("versions"))) {
             for (Path path : files.toList()) {
@@ -612,7 +677,8 @@ public final class Updater {
                                     .append("\n");
                         summary.append("\n").append(source.network() ? "Download: " : "Read from package: ")
                                 .append(sizeText(plan.download))
-                                .append("\nRequired free disk space (upper estimate): ").append(sizeText(plan.disk));
+                                .append("\nRequired free disk space (upper estimate): ").append(sizeText(plan.disk))
+                                .append("\nSchool data is backed up before activation (additional disk space required).");
                         approved.set(JOptionPane.showConfirmDialog(dialog, summary.toString(),
                                 "Install update", JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION);
                     });
@@ -657,6 +723,16 @@ public final class Updater {
         }.execute();
     }
 
+    FileChannel openSession() throws IOException {
+        return FileChannel.open(root.resolve("session.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+    }
+
+    static FileLock acquireSession(FileChannel channel) throws IOException {
+        FileLock lock = channel.tryLock();
+        if (lock == null) throw new IOException("Close EduPixel before recovering or applying an update");
+        return lock;
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length == 0) throw new IllegalArgumentException("Usage: updater.jar ROOT [--apply FILE | --check-only]");
         Updater updater = new Updater(Path.of(args[0]));
@@ -666,10 +742,15 @@ public final class Updater {
         } else if (args.length == 2 && args[1].equals("--check-only")) {
             try { System.exit(updater.checkOnly()); }
             catch (Exception e) { LOG.log(Level.WARNING, "Background update check failed", e); System.exit(1); }
+        } else if (args.length == 3 && args[1].equals("--recover-previous") && args[2].equals("--confirm-data-compatible")) {
+            try (FileChannel channel = updater.openSession(); FileLock lock = acquireSession(channel)) {
+                updater.recoverPrevious();
+            }
         } else if (args.length == 3 && args[1].equals("--restart-after")) {
             updater.restartAfter(Long.parseLong(args[2]));
         } else if (args.length == 3 && args[1].equals("--apply")) {
-            try (Source source = updater.offline(Path.of(args[2]))) { updater.apply(source); }
+            try (FileChannel channel = updater.openSession(); FileLock lock = acquireSession(channel);
+                 Source source = updater.offline(Path.of(args[2]))) { updater.apply(source); }
             catch (Exception e) { LOG.log(Level.SEVERE, "Update failed", e); throw e; }
         } else throw new IllegalArgumentException("Usage: updater.jar ROOT [--apply FILE | --check-only]");
     }

@@ -209,7 +209,7 @@ jobs:
           python3 -c 'import sys,pathlib; sys.path.insert(0,"windows/portable"); from package import verify_pe; [verify_pe(p,sys.argv[1]) for p in pathlib.Path("build/modular/native").glob("*.exe")]' "$ARCH"
           cp build/modular/native/EduPixelLauncher.exe build/modular/payload/
           mkdir -p build/modular/classes
-          javac --release 21 -d build/modular/classes windows/modular/Updater.java
+          javac --release 21 -d build/modular/classes windows/modular/Updater.java windows/modular/Recovery.java
           mkdir -p build/modular/tests
           javac --release 21 -cp build/modular/classes -d build/modular/tests windows/modular/UpdaterTest.java
           java -cp build/modular/classes:build/modular/tests UpdaterTest

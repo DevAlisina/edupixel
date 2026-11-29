@@ -1,5 +1,6 @@
 import java.io.*;
 import java.nio.file.*;
+import java.security.KeyPairGenerator;
 import java.util.*;
 
 public final class UpdaterTest {
@@ -45,9 +46,38 @@ public final class UpdaterTest {
         }
     }
 
+    static void testActivationCleanup() throws Exception {
+        Path root = Files.createTempDirectory("edupixel-recovery-");
+        try {
+            Files.write(root.resolve("trust.der"), KeyPairGenerator.getInstance("Ed25519")
+                    .generateKeyPair().getPublic().getEncoded());
+            Path versions = Files.createDirectory(root.resolve("versions"));
+            Path stage = Files.createDirectory(versions.resolve("staging-123"));
+            Files.writeString(stage.resolve("partial"), "incomplete");
+            Files.writeString(root.resolve("download-123.part"), "incomplete");
+            Files.writeString(root.resolve("current-123.tmp"), "incomplete");
+            Path backupStage = Files.createDirectories(Recovery.backups(root).resolve("staging-123"));
+            Path data = Recovery.dataRoot(root).resolve("school.db");
+            Files.writeString(data, "persistent");
+            String id = "a".repeat(64);
+            Updater.writePointer(root, "current.txt", id);
+            new Updater(root).cleanupInterrupted();
+            require(Files.readString(root.resolve("current.txt")).equals(id), "Active version changed");
+            require(Files.readString(data).equals("persistent"), "Data changed");
+            require(!Files.exists(stage) && !Files.exists(backupStage)
+                    && !Files.exists(root.resolve("download-123.part"))
+                    && !Files.exists(root.resolve("current-123.tmp")), "Interrupted artifacts remain");
+            Updater.writePointer(root, "current.txt", "b".repeat(64));
+            require(Files.readString(root.resolve("current.txt")).equals("b".repeat(64)), "Activation failed");
+        } finally {
+            Updater.deleteTree(root);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         testTransfer(true);
         testTransfer(false);
-        System.out.println("Verified interrupted transfer, range resume, full-response fallback and cancellation.");
+        testActivationCleanup();
+        System.out.println("Verified interrupted transfer, range resume, cancellation, atomic pointer replacement and interrupted artifact cleanup.");
     }
 }

@@ -75,7 +75,7 @@ duplicate physical copies of unchanged inactive modules on NTFS. Java and
 the updater have independent files in each retained release. Release files must
 remain immutable: application data, logs and browser profiles must stay outside
 the version directories. The updater never modifies a linked file in place.
-It does not automatically roll back application databases.
+It does not automatically roll back application databases. See Recovery below.
 
 Format 1 experimental installations require a fresh installation of format 2;
 their original updater cannot parse the new inventory. Preserve the data folder.
@@ -131,7 +131,7 @@ releases while clients may still be downloading from them. The channel release
 must permit asset replacement, while versioned releases can be immutable.
 
 This is the beta channel only. Stable channel policy, production key rotation,
-bootstrap migration and database-aware rollback are not yet implemented.
+bootstrap migration and automatic database rollback are not implemented.
 
 ## Update interaction
 
@@ -150,3 +150,48 @@ missing required modules are rejected before staging. On successful update,
 the updater offers to reopen EduPixel with a helper that waits for the bootstrap
 to exit and release the session lock. Manual reopening remains a fallback.
 No automatic rollback of application data is attempted.
+
+## Recovery
+
+Before activation, the updater creates a verified local snapshot of an existing
+school database using SQLite `VACUUM INTO` and `PRAGMA integrity_check`, and
+copies the student photos. A backup failure aborts activation. Backups are
+stored under the school data directory in `update-backups/backup-*/`, with
+`school.db`, `data/student-photos/` when present, and `versions.txt` identifying
+the source and target manifests. The two latest completed automatic backups
+are retained after successful updates; keep independent backups on separate
+storage as well. These files contain sensitive school data. They are never
+uploaded or included in distribution artifacts.
+
+The normal updater runs under the bootstrap's exclusive session lock. With
+EduPixel closed, activation flushes new files and the temporary version
+pointer before atomically replacing `current.txt`. Failed activation leaves
+the old pointer intact. A subsequent update removes abandoned staging
+directories, partial downloads and temporary pointers. This reduces exposure
+to interrupted updates but is not a guarantee against hardware failure or
+loss of filesystem metadata during a power outage.
+
+If startup fails after an update, close EduPixel and its server. Preserve the
+current data directory, including any SQLite WAL files and photos, separately
+before attempting recovery. If the previous release is compatible with the
+current database schema, an administrator can run the following from a
+PowerShell prompt in the installation directory:
+
+```powershell
+$id = (Get-Content .\current.txt -Raw).Trim()
+& ".\versions\$id\runtime\bin\java.exe" -jar ".\versions\$id\updater.jar" (Get-Location).Path --recover-previous --confirm-data-compatible
+```
+
+The command acquires the session lock and verifies the retained release's
+signed manifest, architecture and file inventory before changing the version
+pointer. It does not restore, overwrite or migrate data. If schemas are not
+compatible, an administrator must first preserve current data and arrange
+a reviewed restoration from the relevant backup; never overwrite newer
+school records automatically. If current metadata or the updater itself is
+unusable, preserve the data directory and reinstall from a trusted installer,
+then restore data only if necessary. The bootstrap is still unchanged.
+
+An update applied by an older updater cannot retroactively create these
+backups. Make a separate data backup before first upgrading from a version
+without recovery support. The new protection takes effect on subsequent
+updates.

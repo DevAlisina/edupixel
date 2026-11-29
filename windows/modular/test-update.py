@@ -1,9 +1,10 @@
 """Validate signed incremental updates and fail-closed activation."""
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import os
 from pathlib import Path
 import subprocess
+import sqlite3
 import zipfile
 
 
@@ -47,6 +48,20 @@ def main():
     data.mkdir(exist_ok=True)
     sentinel = data / "update-test.txt"
     sentinel.write_text("persistent data")
+    db = data / "school.db"
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("CREATE TABLE recovery_test (value TEXT NOT NULL)")
+        conn.execute("INSERT INTO recovery_test VALUES ('preserved')")
+        conn.commit()
+    photos = data / "data/student-photos"
+    photos.mkdir(parents=True)
+    (photos / "1.jpg").write_bytes(b"photo fixture")
+    def verify_data(path):
+        with closing(sqlite3.connect(path / "school.db")) as conn:
+            assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            assert conn.execute("SELECT value FROM recovery_test").fetchone()[0] == "preserved"
+        assert (path / "data/student-photos/1.jpg").read_bytes() == b"photo fixture"
     command = [str(args.java.resolve()), "-jar", str(current / "updater.jar"),
                str(root), "--apply"]
 
@@ -83,10 +98,40 @@ def main():
         assert pointer.read_text() == before
     finally:
         backend.write_bytes(original)
+    original_db = db.read_bytes()
+    try:
+        db.write_bytes(b"invalid SQLite database")
+        run(args.update, False)
+        assert pointer.read_text() == before
+    finally:
+        db.write_bytes(original_db)
+    verify_data(data)
+    # Simulate abandoned files left by a terminated updater.
+    (root / "download-123.part").write_bytes(b"partial")
+    (root / "current-123.tmp").write_text("incomplete")
+    abandoned = root / "versions/staging-123"
+    abandoned.mkdir()
+    (abandoned / "partial").write_bytes(b"partial")
+    backup_staging = data / "update-backups/staging-123"
+    backup_staging.mkdir(parents=True)
+    (backup_staging / "school.db").write_bytes(b"partial")
+    if os.name == "nt":
+        with deny_delete(pointer):
+            run(args.update, False)
+        assert pointer.read_text() == before
+        verify_data(data)
     output = run(args.update, True)
     assert output.count("Downloaded ") == 1 and output.count("Reused ") == 6
     after = pointer.read_text()
     assert after != before and current.is_dir()
+    assert not (root / "current-123.tmp").exists()
+    assert not backup_staging.exists()
+    backups = sorted((data / "update-backups").glob("backup-*"))
+    assert 1 <= len(backups) <= 2
+    for backup in backups:
+        verify_data(backup)
+        assert (backup / "versions.txt").read_text() == f"from={before}\nto={after}\n"
+    verify_data(data)
     assert (root / "versions" / after / "public" / "update-test.txt").read_text() == "next"
     activated = root / "versions" / after
     assert not (root / "modules").exists()
@@ -100,7 +145,24 @@ def main():
         assert (current / name).read_bytes() == (activated / name).read_bytes()
     run(args.update, False)
     assert pointer.read_text() == after
-    print("Verified signature, corruption rejection, incremental acquisition, atomic activation, hard-link reuse, locked updater/runtime isolation, installed corruption and replay rejection")
+    # Recovery requires an explicit compatibility confirmation and verifies the retained release.
+    recovery = command[:-1] + ["--recover-previous", "--confirm-data-compatible"]
+    previous_frontend = current / "public/login.html"
+    previous_bytes = previous_frontend.read_bytes()
+    try:
+        previous_frontend.write_bytes(b"corrupt retained file")
+        result = subprocess.run(recovery, capture_output=True, text=True)
+        assert result.returncode != 0 and pointer.read_text() == after
+    finally:
+        previous_frontend.write_bytes(previous_bytes)
+    result = subprocess.run(recovery, capture_output=True, text=True)
+    print(result.stdout, result.stderr)
+    assert result.returncode == 0 and pointer.read_text() == before
+    verify_data(data)
+    run(args.update, True)
+    assert pointer.read_text() == after
+    verify_data(data)
+    print("Verified signature, corruption and replay rejection, interrupted activation and cleanup, verified school data backup, explicit recovery, and reapplication")
 
 
 if __name__ == "__main__":
