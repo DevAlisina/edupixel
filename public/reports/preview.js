@@ -152,7 +152,7 @@ function fillSchoolSignatures(page, data) {
 }
 
 function fillLedgerRemarks(target, student, annual) {
-  const remarks = [student?.term1_remarks, annual ? student?.term2_remarks : null];
+  const remarks = [annual ? student?.term2_remarks : student?.term1_remarks];
   const lines = remarks.filter(value => value).map(value => {
     const line = document.createElement('div');
     line.className = 'remark-line';
