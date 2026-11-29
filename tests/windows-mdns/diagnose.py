@@ -1,4 +1,4 @@
-"""Run the real fat JAR on Windows and verify TAP IPv4 mDNS responses."""
+"""Run the fat JAR or native DLL on Windows and verify TAP IPv4 mDNS responses."""
 import hashlib
 import http.cookiejar
 import json
@@ -8,6 +8,7 @@ import queue
 import secrets
 import socket
 import struct
+import sys
 import subprocess
 import tempfile
 import threading
@@ -19,6 +20,7 @@ import zipfile
 TAP_IP = "192.0.2.10"
 LOG = Path("diagnostics").resolve()
 ART = Path("build/test-jvm").resolve()
+NATIVE_ART = Path("build/test-native").resolve()
 
 
 def dns_name(data, pos):
@@ -169,19 +171,36 @@ def capture_control(result, payload):
     print("NIC-only control:", json.dumps(result["control_nics_capture"]), flush=True)
 
 
-def main(result):
-    if (ART / "SOURCE_COMMIT").read_text().strip() != os.environ["GITHUB_SHA"]:
+def main(result, native=False):
+    artifact = NATIVE_ART if native else ART
+    if (artifact / "SOURCE_COMMIT").read_text().strip() != os.environ["GITHUB_SHA"]:
         raise RuntimeError("Unexpected artifact commit")
-    for line in (ART / "SHA256SUMS").read_text().splitlines():
-        digest, name = line.split(maxsplit=1)
-        with (ART / name.lstrip("*")).open("rb") as source:
+    if native:
+        provenance = json.loads((artifact / "BUILD_PROVENANCE.json").read_text(encoding="utf-8"))
+        checksums = provenance["sha256"]
+        if "edupixel.dll" not in checksums:
+            raise RuntimeError("Native DLL missing from build provenance")
+        result["native_build_provenance"] = provenance
+        entries = checksums.items()
+    else:
+        entries = ((name.lstrip("*"), digest) for digest, name in
+                   (line.split(maxsplit=1) for line in (ART / "SHA256SUMS").read_text().splitlines()))
+    for name, digest in entries:
+        with (artifact / name).open("rb") as source:
             if hashlib.file_digest(source, "sha256").hexdigest() != digest:
-                raise RuntimeError("Artifact checksum mismatch")
-    subprocess.run(["java", "-version"], check=True)
-    with tempfile.TemporaryDirectory(prefix="edupixel-mdns-") as tmp:
+                raise RuntimeError("Artifact checksum mismatch: " + name)
+    if not native:
+        subprocess.run(["java", "-version"], check=True)
+    with tempfile.TemporaryDirectory(prefix="edupixel-mdns-", ignore_cleanup_errors=True) as tmp:
         root = Path(tmp)
-        with zipfile.ZipFile(ART / "edupixel-public.zip") as z:
-            z.extractall(root)
+        if native:
+            command = [sys.executable, "-u", str(Path(__file__).with_name("native_host.py").resolve()),
+                       str(artifact), str(root / "data")]
+        else:
+            with zipfile.ZipFile(ART / "edupixel-public.zip") as z:
+                z.extractall(root)
+            command = ["java", "-jar", str(ART / "edupixel.jar"),
+                       str(root / "data"), str(root / "public"), "0"]
         # Filter to multicast traffic from/to the test TAP IPv4, with no VPN connection.
         pktmon("filter", "remove")
         pktmon("filter", "add", "EduPixelMDNS", "-i", TAP_IP, "224.0.0.251", "-t", "UDP", "-p", "5353")
@@ -203,9 +222,9 @@ def main(result):
             env = os.environ.copy()
             env.pop("EDUPIXEL_BIND", None)
             ready = queue.Queue()
-            with (LOG / "java.log").open("w", encoding="utf-8") as log:
+            with (LOG / ("native.log" if native else "java.log")).open("w", encoding="utf-8") as log:
                 process = subprocess.Popen(
-                    ["java", "-jar", str(ART / "edupixel.jar"), str(root / "data"), str(root / "public"), "0"],
+                    command,
                     cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                 )
@@ -222,7 +241,7 @@ def main(result):
                 try:
                     port = ready.get(timeout=90)
                     if port is None:
-                        raise RuntimeError("Java exited before readiness")
+                        raise RuntimeError("EduPixel exited before readiness; see application log")
                     result["port"] = port
                     base = f"http://127.0.0.1:{port}"
                     opener = build_opener(ProxyHandler({}), HTTPCookieProcessor(http.cookiejar.CookieJar()))
@@ -284,9 +303,10 @@ def main(result):
 
 
 if __name__ == "__main__":
-    result = {"status": "failed", "source_commit": os.environ.get("GITHUB_SHA"), "tap_ip": TAP_IP}
+    native = "--native" in sys.argv[1:]
+    result = {"mode": "native-x64" if native else "jvm", "status": "failed", "source_commit": os.environ.get("GITHUB_SHA"), "tap_ip": TAP_IP}
     try:
-        main(result)
+        main(result, native)
         result["status"] = "passed"
     except Exception:
         result["error"] = traceback.format_exc()
