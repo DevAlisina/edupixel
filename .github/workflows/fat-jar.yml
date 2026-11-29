@@ -40,7 +40,10 @@ jobs:
           set -euo pipefail
           mkdir -p build/jvm/classes build/jvm/output
           javac --release 21 -encoding UTF-8 -cp 'lib/*' -d build/jvm/classes src/*.java packaging/jvm/PortableMain.java
-          python3 packaging/jvm/build_jar.py build/jvm/classes lib build/jvm/output/edupixel.jar
+          TZ=UTC python3 packaging/jvm/build_jar.py build/jvm/classes lib build/jvm/output/edupixel.jar
+          TZ=Pacific/Honolulu python3 packaging/jvm/build_jar.py build/jvm/classes lib build/jvm/reproducibility.jar
+          cmp build/jvm/output/edupixel.jar build/jvm/reproducibility.jar
+          rm build/jvm/reproducibility.jar
           python3 scripts/build-cache.py record build/jvm/output build/jvm/provenance.json "$BUILD_KEY"
       - name: Verify and assemble current JVM payload
         env:
@@ -58,7 +61,7 @@ jobs:
       - name: Test the packaged application
         run: python3 packaging/jvm/smoke.py dist/jvm/edupixel.jar dist/jvm/edupixel-public.zip
       - name: Save compiled fat JAR
-        if: steps.jar-cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/windows-cef') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        if: steps.jar-cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/windows-cef' || github.ref == 'refs/heads/test/windows-modular') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         uses: actions/cache/save@v4
         with:
           path: |
