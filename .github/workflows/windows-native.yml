@@ -38,7 +38,7 @@ jobs:
           path: |
             build/native-output
             build/native-provenance.json
-          key: windows-native-v1-${{ steps.native-key.outputs.fingerprint }}-${{ hashFiles('src/**', 'lib/**', 'scripts/restore-dependencies.sh', 'scripts/build-cache.py', 'native/**', '.github/workflows/windows-native.yml') }}
+          key: windows-native-v1-${{ steps.native-key.outputs.fingerprint }}-${{ hashFiles('src/**', 'lib/**', 'scripts/restore-dependencies.sh', 'scripts/build-cache.py', 'native/**', 'windows/native/**', '.github/workflows/windows-native.yml') }}
       - name: Compile shared library
         if: steps.native-cache.outputs.cache-hit != 'true'
         env:
@@ -49,11 +49,11 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           native-image --version
           New-Item -ItemType Directory -Force build/classes, build/native-output | Out-Null
-          $sources = @(Get-ChildItem -Path src, native -Filter '*.java' -File | ForEach-Object FullName)
+          $sources = @(Get-ChildItem -Path src, native, windows/native -Filter '*.java' -File | ForEach-Object FullName)
           javac --source 25 --target 25 --add-modules org.graalvm.nativeimage,org.graalvm.word -encoding UTF-8 -cp 'lib/*' -d build/classes @sources
           $jars = @(Get-ChildItem lib -Filter '*.jar' -File | Sort-Object Name | ForEach-Object FullName)
           $classpath = (@((Resolve-Path build/classes).Path) + $jars) -join ';'
-          native-image --shared --no-fallback '-Djava.net.preferIPv4Stack=true' '-march=compatibility' '-H:+ReportExceptionStackTraces' -cp $classpath -o build/native-output/edupixel
+          native-image --shared --no-fallback '--features=WindowsNetworkFeature' '-march=compatibility' '-H:+ReportExceptionStackTraces' -cp $classpath -o build/native-output/edupixel
           python scripts/build-cache.py record build/native-output build/native-provenance.json $env:BUILD_KEY
       - name: Verify and assemble current Windows payload
         shell: pwsh
@@ -68,7 +68,7 @@ jobs:
           Copy-Item build/native-provenance.json dist/BUILD_PROVENANCE.json
           Set-Content -Path dist/SOURCE_COMMIT -Value $env:GITHUB_SHA -Encoding ascii
           Copy-Item public dist/public -Recurse
-      - name: Smoke-test the DLL exported ABI and local HTTP server
+      - name: Smoke-test the DLL ABI, HTTP server and mDNS publication
         shell: pwsh
         run: python tests/windows_native.py dist
       - name: Save Windows native output

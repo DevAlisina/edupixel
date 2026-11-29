@@ -28,10 +28,6 @@ public final class NativeEntryPoints {
             String dataDirectory = CTypeConversion.toJavaString(data);
             String assetsDirectory = CTypeConversion.toJavaString(assets);
             if (!Main.isRunning()) {
-                if (System.getProperty("os.name").startsWith("Windows")) {
-                    // Match the IPv4-only mDNS publisher before Main opens any sockets.
-                    System.setProperty("java.net.preferIPv4Stack", "true");
-                }
                 // Android apps cannot rely on the build JVM's default /tmp.
                 Path nativeCache = Path.of(dataDirectory).toAbsolutePath().normalize().resolve(".sqlite-native");
                 Files.createDirectories(nativeCache);
