@@ -15,7 +15,7 @@ public final class Updater {
     private static final List<String> MODULES = List.of(
             "launcher", "backend", "frontend", "desktop-host", "chromium", "runtime", "updater");
     private static final String FEED =
-            "https://github.com/DevAlisina/edupixel-test/releases/download/desktop-experimental/";
+            "https://github.com/DevAlisina/edupixel/releases/download/desktop-experimental/";
     private static final int MAX_MANIFEST = 4 * 1024 * 1024;
     private static final long MAX_MODULE = 2L * 1024 * 1024 * 1024;
     private static final Logger LOG = Logger.getLogger("EduPixel.Updater");
