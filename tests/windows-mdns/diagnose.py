@@ -1,0 +1,230 @@
+"""Run the real fat JAR on Windows and verify TAP IPv4 mDNS responses."""
+import hashlib
+import http.cookiejar
+import json
+import os
+from pathlib import Path
+import queue
+import secrets
+import socket
+import struct
+import subprocess
+import tempfile
+import threading
+import time
+import traceback
+from urllib.request import build_opener, HTTPCookieProcessor, ProxyHandler, Request
+import zipfile
+
+TAP_IP = "192.0.2.10"
+LOG = Path("diagnostics").resolve()
+ART = Path("build/test-jvm").resolve()
+
+
+def dns_name(data, pos):
+    labels = []
+    end = None
+    visited = set()
+    while True:
+        if pos in visited or pos >= len(data):
+            raise ValueError("Invalid DNS name")
+        visited.add(pos)
+        size = data[pos]
+        pos += 1
+        if size == 0:
+            return ".".join(labels).lower(), end if end is not None else pos
+        if size & 0xc0 == 0xc0:
+            if end is None:
+                end = pos + 1
+            pos = ((size & 0x3f) << 8) | data[pos]
+        elif size <= 63:
+            labels.append(data[pos:pos+size].decode("ascii", errors="replace"))
+            pos += size
+        else:
+            raise ValueError("Invalid DNS label")
+
+
+def dns_records(data):
+    _, flags, qd, an, ns, ar = struct.unpack_from("!6H", data)
+    if not flags & 0x8000:
+        return []
+    pos = 12
+    for _ in range(qd):
+        _, pos = dns_name(data, pos)
+        pos += 4
+    result = []
+    for _ in range(an + ns + ar):
+        name, pos = dns_name(data, pos)
+        typ, cls, ttl, size = struct.unpack_from("!HHIH", data, pos)
+        pos += 10
+        if pos + size > len(data):
+            raise ValueError("Truncated record")
+        if ttl and cls & 0x7fff == 1:
+            if typ == 1 and size == 4:
+                result.append({"type": "A", "name": name, "ip": socket.inet_ntoa(data[pos:pos+4])})
+            elif typ == 33 and size >= 7:
+                _, _, port = struct.unpack_from("!HHH", data, pos)
+                target, _ = dns_name(data, pos + 6)
+                result.append({"type": "SRV", "name": name, "target": target, "port": port})
+        pos += size
+    return result
+
+
+def read_capture(path):
+    """Decode Ethernet/IPv4/UDP from little-endian Pktmon pcapng."""
+    interfaces = []
+    records = []
+    packets = 0
+    with path.open("rb") as f:
+        while header := f.read(8):
+            typ, length = struct.unpack("<II", header)
+            if length < 12 or length > 16 * 1024 * 1024:
+                raise ValueError("Invalid pcapng block")
+            body = f.read(length - 12)
+            if len(body) != length - 12 or f.read(4) != struct.pack("<I", length):
+                raise ValueError("Truncated pcapng block")
+            if typ == 0x0a0d0d0a:
+                if body[:4] != b"\x4d\x3c\x2b\x1a":
+                    raise ValueError("Unexpected pcapng byte order")
+                interfaces.clear()
+            elif typ == 1:
+                interfaces.append(struct.unpack_from("<H", body)[0])
+            elif typ == 6:
+                idx, _, _, caplen, _ = struct.unpack_from("<5I", body)
+                if interfaces[idx] != 1:
+                    continue
+                frame = body[20:20+caplen]
+                if len(frame) < 42 or frame[12:14] != b"\x08\x00":
+                    continue
+                ip = frame[14:]
+                if ip[0] >> 4 != 4 or ip[9] != 17 or ip[12:16] != socket.inet_aton(TAP_IP) or ip[16:20] != socket.inet_aton("224.0.0.251"):
+                    continue
+                off = (ip[0] & 15) * 4
+                if len(ip) < off + 8:
+                    continue
+                src, dest, size, _ = struct.unpack_from("!4H", ip, off)
+                if src != 5353 or dest != 5353 or size < 20:
+                    continue
+                packets += 1
+                try:
+                    records.extend(dns_records(ip[off+8:off+size]))
+                except (ValueError, IndexError, struct.error):
+                    continue
+    return packets, records
+
+
+def pktmon(*args):
+    subprocess.run(["pktmon", *args], check=True)
+
+
+def main(result):
+    if (ART / "SOURCE_COMMIT").read_text().strip() != os.environ["GITHUB_SHA"]:
+        raise RuntimeError("Unexpected artifact commit")
+    for line in (ART / "SHA256SUMS").read_text().splitlines():
+        digest, name = line.split(maxsplit=1)
+        with (ART / name.lstrip("*")).open("rb") as source:
+            if hashlib.file_digest(source, "sha256").hexdigest() != digest:
+                raise RuntimeError("Artifact checksum mismatch")
+    subprocess.run(["java", "-version"], check=True)
+    with tempfile.TemporaryDirectory(prefix="edupixel-mdns-") as tmp:
+        root = Path(tmp)
+        with zipfile.ZipFile(ART / "edupixel-public.zip") as z:
+            z.extractall(root)
+        # Filter to multicast traffic from/to the test TAP IPv4, with no VPN connection.
+        pktmon("filter", "remove")
+        pktmon("filter", "add", "EduPixelMDNS", "-i", TAP_IP, "224.0.0.251", "-t", "UDP", "-p", "5353")
+        pktmon("start", "--capture", "--comp", "nics", "--pkt-size", "0", "--file-name", str(LOG / "mdns.etl"), "--file-size", "16")
+        process = None
+        reader = None
+        try:
+            env = os.environ.copy()
+            env.pop("EDUPIXEL_BIND", None)
+            ready = queue.Queue()
+            with (LOG / "java.log").open("w", encoding="utf-8") as log:
+                process = subprocess.Popen(
+                    ["java", "-jar", str(ART / "edupixel.jar"), str(root / "data"), str(root / "public"), "0"],
+                    cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                )
+                def read():
+                    for line in process.stdout:
+                        log.write(line)
+                        log.flush()
+                        print(line.rstrip(), flush=True)
+                        if line.startswith("EDUPIXEL_READY:"):
+                            ready.put(int(line.split(":")[1]))
+                    ready.put(None)
+                reader = threading.Thread(target=read, daemon=True)
+                reader.start()
+                try:
+                    port = ready.get(timeout=90)
+                    if port is None:
+                        raise RuntimeError("Java exited before readiness")
+                    result["port"] = port
+                    base = f"http://127.0.0.1:{port}"
+                    opener = build_opener(ProxyHandler({}), HTTPCookieProcessor(http.cookiejar.CookieJar()))
+                    def api(path, data=None):
+                        req = Request(base + path, data=None if data is None else json.dumps(data).encode(),
+                                      headers={"Content-Type": "application/json"})
+                        with opener.open(req, timeout=10) as resp:
+                            return json.load(resp)
+                    api("/api/auth/login", {"username": "admin", "password": "admin"})
+                    api("/api/auth/password", {"password": secrets.token_urlsafe(24)})
+                    for _ in range(15):
+                        settings = api("/api/technical-settings")
+                        result["settings"] = settings
+                        ep = [e for e in settings["mdns_runtime"]["endpoints"] if e["address"] == TAP_IP]
+                        if any(e["state"] == "announced" for e in ep):
+                            break
+                        time.sleep(2)
+                    print("mDNS runtime:", json.dumps(settings, ensure_ascii=False))
+                    time.sleep(3)
+                finally:
+                    # Stop capture before shutdown so goodbye packets cannot count as publication.
+                    try:
+                        pktmon("stop")
+                    finally:
+                        if process.poll() is None:
+                            process.stdin.close()
+                            try:
+                                process.wait(timeout=30)
+                            except subprocess.TimeoutExpired:
+                                process.kill()
+                                process.wait()
+                        reader.join(timeout=5)
+        finally:
+            if process is None:
+                pktmon("stop")
+            elif process.poll() is None:
+                process.kill()
+                process.wait()
+            if (LOG / "mdns.etl").exists():
+                pktmon("etl2pcap", str(LOG / "mdns.etl"), "--out", str(LOG / "mdns.pcapng"))
+                count, records = read_capture(LOG / "mdns.pcapng")
+                result["tap_multicast_packets"] = count
+                result["dns_records"] = records
+    settings = result["settings"]
+    if not settings["all_interfaces"] or settings["mdns_name"] != "edupixel":
+        raise RuntimeError("Unexpected default settings")
+    if not any(e["address"] == TAP_IP and e["state"] == "announced" and e["hostname"].lower() == "edupixel.local"
+               for e in settings["mdns_runtime"]["endpoints"]):
+        raise RuntimeError("JmDNS did not announce edupixel.local on TAP")
+    records = result["dns_records"]
+    if not any(r["type"] == "A" and r["name"] == "edupixel.local" and r["ip"] == TAP_IP for r in records):
+        raise RuntimeError("No matching multicast A response captured on TAP")
+    if not any(r["type"] == "SRV" and r["name"] == "edupixel._http._tcp.local" and r["target"] == "edupixel.local"
+               and r["port"] == result["port"] for r in records):
+        raise RuntimeError("No matching multicast HTTP SRV response captured on TAP")
+
+
+if __name__ == "__main__":
+    result = {"status": "failed", "source_commit": os.environ.get("GITHUB_SHA"), "tap_ip": TAP_IP}
+    try:
+        main(result)
+        result["status"] = "passed"
+    except Exception:
+        result["error"] = traceback.format_exc()
+        raise
+    finally:
+        (LOG / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(json.dumps(result, indent=2, ensure_ascii=False))

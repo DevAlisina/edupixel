@@ -28,7 +28,9 @@ record TechnicalSettings(boolean allInterfaces, String mdnsName) {
     static TechnicalSettings load() throws SQLException {
         var row = Database.queryOne("SELECT all_interfaces, mdns_name FROM technical_settings WHERE id=1");
         if (row == null) {
-            return new TechnicalSettings("0.0.0.0".equals(System.getenv("EDUPIXEL_BIND")), "");
+            String bind = System.getenv("EDUPIXEL_BIND");
+            boolean all = bind == null || "0.0.0.0".equals(bind);
+            return new TechnicalSettings(all, all ? "edupixel" : "");
         }
         return new TechnicalSettings(((Number) row.get("all_interfaces")).intValue() == 1, (String) row.get("mdns_name"));
     }
@@ -108,6 +110,7 @@ record TechnicalSettings(boolean allInterfaces, String mdnsName) {
     }
 
     MdnsPublication publishMdns(int port) {
+        System.out.println("mDNS: startup bind=" + bindAddress() + " name=" + mdnsName + " port=" + port);
         if (!allInterfaces || mdnsName.isEmpty()) return new MdnsPublication(false, port, List.of(), List.of());
         var endpoints = new ArrayList<MdnsEndpoint>();
         var diagnostics = new ArrayList<String>();
@@ -115,6 +118,8 @@ record TechnicalSettings(boolean allInterfaces, String mdnsName) {
             var networks = NetworkInterface.getNetworkInterfaces();
             if (networks != null) for (var network : Collections.list(networks)) {
                 try {
+                    System.out.println("mDNS: interface=" + network.getName() + " display=" + network.getDisplayName()
+                        + " up=" + network.isUp() + " loopback=" + network.isLoopback() + " multicast=" + network.supportsMulticast());
                     if (!network.isUp() || network.isLoopback()) continue;
                     if (!network.supportsMulticast()) {
                         diagnostics.add(network.getName() + ": multicast not supported");
@@ -124,10 +129,13 @@ record TechnicalSettings(boolean allInterfaces, String mdnsName) {
                         if (!(address instanceof Inet4Address) || address.isLoopbackAddress()) continue;
                         String ip = address.getHostAddress();
                         try {
+                            System.out.println("mDNS: opening publisher interface=" + network.getName() + " address=" + ip);
                             var publisher = JmDNS.create(address, mdnsName);
+                            System.out.println("mDNS: publisher created address=" + ip + " host=" + publisher.getHostName());
                             endpoints.add(new MdnsEndpoint(publisher, network.getName(), ip));
                             try {
                                 publisher.registerService(ServiceInfo.create("_http._tcp.local.", mdnsName, port, "path=/"));
+                                System.out.println("mDNS: service registered address=" + ip + " port=" + port);
                             } catch (IOException | RuntimeException | LinkageError e) {
                                 diagnostics.add(diagnostic(network.getName() + " " + ip + ": HTTP service registration", e));
                             }

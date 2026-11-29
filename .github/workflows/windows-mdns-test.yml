@@ -1,0 +1,58 @@
+name: Windows 11 TAP mDNS diagnostic
+on:
+  push:
+    branches: [test/windows11-mdns]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fat-jar:
+    uses: ./.github/workflows/fat-jar.yml
+  mdns:
+    needs: fat-jar
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+      - name: Prepare diagnostic directory
+        run: |
+          New-Item -ItemType Directory -Force diagnostics | Out-Null
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,OSArchitecture | Format-List | Out-File diagnostics/os.txt
+          Get-Content diagnostics/os.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: edupixel-jvm
+          path: build/test-jvm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          architecture: aarch64
+      - name: Install signed OpenVPN TAP and configure isolated interface
+        id: tap
+        run: ./tests/windows-mdns/setup-tap.ps1
+      - name: Run fat JAR and observe mDNS
+        id: probe
+        run: |
+          python tests/windows-mdns/diagnose.py
+      - name: Collect final network diagnostics
+        if: always()
+        run: |
+          Get-NetAdapter | Format-Table -AutoSize | Out-File diagnostics/adapters-final.txt
+          Get-NetIPAddress -AddressFamily IPv4 | Format-Table -AutoSize | Out-File diagnostics/ipv4-final.txt
+          if (!(Test-Path diagnostics/result.json)) {
+            @{status='not-tested'; tap_setup='${{ steps.tap.outcome }}'; jar_probe='${{ steps.probe.outcome }}'; reason='See runner/setup logs; packet test did not complete'} | ConvertTo-Json | Set-Content diagnostics/result.json
+          }
+          Get-Content diagnostics/result.json | Out-File -Append $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows11-arm64-mdns-diagnostics
+          path: diagnostics/
+          if-no-files-found: error
+          retention-days: 14
