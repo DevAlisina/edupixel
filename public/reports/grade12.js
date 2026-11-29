@@ -23,14 +23,14 @@ async function renderGrade12(data) {
       const ledger = page.querySelector('.ledger-wrap');
       if (group.length !== 1) ledger.after(ledger.cloneNode(true));
       page.querySelectorAll('.ledger-wrap').forEach((section, index) => {
-        fillGrade12Ledger(section, group[index], slots, offset * 2 + index + 1, data.classroom);
+        fillGrade12Ledger(section, group[index], slots, offset * 2 + index + 1, data.classroom, data.term === 'TERM_2');
       });
       pages.append(page);
     }
   }
 }
 
-function fillGrade12Ledger(section, student, slots, index, classroom) {
+function fillGrade12Ledger(section, student, slots, index, classroom, annualNotes) {
   const table = section.querySelector('table');
   const heads = table.querySelectorAll('.row-h-top .v-text-sm');
   for (let i = 0; i < 20; i++) heads[i].textContent = slots[i]?.[1] ?? '';
@@ -80,6 +80,7 @@ function fillGrade12Ledger(section, student, slots, index, classroom) {
   fillUpperCell(rows[0].cells[13], tenth?.academic_year_name);
   fillUpperCell(rows[1].cells[0], eleventh?.academic_year_name);
   fillUpperCell(rows[2].cells[0], student && classroom.academic_year_name);
+  fillLedgerRemarks(table.querySelector('.row-note td'), student, annualNotes);
 }
 
 async function loadUpperTemplate(file) {
@@ -229,6 +230,7 @@ async function renderGrade10And11(data) {
             });
           }
         }
+        fillLedgerRemarks(rows[3].cells[0], student, annual);
         body.append(...rows);
       }
       pages.append(page);

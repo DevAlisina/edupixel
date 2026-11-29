@@ -810,6 +810,8 @@
               .filter(([key]) => ['REGISTERED', 'TRANSFERRED_OUT'].includes(key) || key === row.term2_status)
               .map(([value, label]) => ({ value, label }))
           },
+          { name: 'term1_remarks', label: 'ملاحظات چهارونیم‌ماهه', type: 'text', maxLength: 120 },
+          { name: 'term2_remarks', label: 'ملاحظات سالانه', type: 'text', maxLength: 120 },
         ]
       },
       { key: 'grades', title: 'نمرات' },
@@ -2193,6 +2195,7 @@
               ${f.step ? `step="${f.step}"` : ''}
               ${f.min !== undefined ? `min="${f.min}"` : ''}
               ${f.max !== undefined ? `max="${f.max}"` : ''}
+              ${f.maxLength !== undefined ? `maxlength="${f.maxLength}"` : ''}
               ${isReq ? 'required' : ''}
             />
           </div>

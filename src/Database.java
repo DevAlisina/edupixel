@@ -135,6 +135,8 @@ public final class Database {
                     term2_absent  INTEGER NOT NULL DEFAULT 0 CHECK (term2_absent >= 0),
                     term2_sick    INTEGER NOT NULL DEFAULT 0 CHECK (term2_sick >= 0),
                     term2_leave   INTEGER NOT NULL DEFAULT 0 CHECK (term2_leave >= 0),
+                    term1_remarks TEXT NOT NULL DEFAULT '',
+                    term2_remarks TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
                     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
                     FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE,
@@ -295,6 +297,8 @@ public final class Database {
             for (String term : List.of("term1", "term2")) {
                 String column = term + "_result_signature";
                 addColumnIfNotExists(conn, "enrollments", column + " TEXT", column);
+                String remarks = term + "_remarks";
+                addColumnIfNotExists(conn, "enrollments", remarks + " TEXT NOT NULL DEFAULT ''", remarks);
             }
 
             for (String flag : List.of("term1_attendance_exception","term2_attendance_exception","annual_exception")) {

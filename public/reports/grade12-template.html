@@ -220,19 +220,21 @@
       border-top: none;
     }
 
-    .ledger-table tbody tr.row-cert td {
+    .ledger-table tbody tr.row-note td {
       border-bottom: none;
     }
 
     .ledger-table thead tr.row-h-top th:first-child,
     .ledger-table tbody tr.row-exam:first-child td:first-child,
-    .ledger-table tbody tr.row-cert td:first-child {
+    .ledger-table tbody tr.row-cert td:first-child,
+    .ledger-table tbody tr.row-note td:first-child {
       border-right: none;
     }
 
     .ledger-table thead tr.row-h-top th:last-child,
     .ledger-table tbody tr.row-exam:first-child td:last-child,
-    .ledger-table tbody tr.row-cert td:last-child {
+    .ledger-table tbody tr.row-cert td:last-child,
+    .ledger-table tbody tr.row-note td:last-child {
       border-left: none;
     }
 
@@ -314,7 +316,8 @@
       font-weight: 600;
     }
 
-    .row-cert td {
+    .row-cert td,
+    .row-note td {
       height: 4.6mm;
       font-size: 5.9pt;
       font-weight: 600;
@@ -672,6 +675,9 @@
             <td colspan="14">تاریخ اخذ شهادتنامه</td>
             <td colspan="22">تاریخ اخذ شهادتنامه مثنی</td>
             <td colspan="12">تاریخ اخذ سند فراغت</td>
+          </tr>
+          <tr class="row-note">
+            <td colspan="48"></td>
           </tr>
         </tbody>
       </table>

@@ -1078,12 +1078,13 @@ public class Main {
                                 student_id, class_id, term1_status, term2_status,
                                 term1_present, term1_absent, term1_sick, term1_leave,
                                 term2_present, term2_absent, term2_sick, term2_leave,
-                                term1_attendance_mask, term2_attendance_mask
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                term1_attendance_mask, term2_attendance_mask, term1_remarks, term2_remarks
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """, studentId, classId, t1.name(), t2 == null ? null : t2.name(),
                              t1Pres, t1Abs, t1Sick, t1Leave,
                              t2Pres, t2Abs, t2Sick, t2Leave, attendanceMask(body, "term1"),
-                             t1 == Enums.Term1Status.REGISTERED ? 0 : attendanceMask(body, "term2"));
+                             t1 == Enums.Term1Status.REGISTERED ? 0 : attendanceMask(body, "term2"),
+                             enrollmentRemark(body, "term1_remarks", ""), enrollmentRemark(body, "term2_remarks", ""));
                     });
 
                     sendJson(ex, 201, Database.queryOne("SELECT * FROM enrollments WHERE id = ?", id));
@@ -1193,10 +1194,13 @@ public class Main {
                                 term2_sick = COALESCE(?, term2_sick), term2_leave = COALESCE(?, term2_leave),
                                 term1_attendance_mask = (term1_attendance_mask & ~?) | ?,
                                 term2_attendance_mask = (term2_attendance_mask & ~?) | ?,
+                                term1_remarks = ?, term2_remarks = ?,
                                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                             WHERE id = ?
                         """, studentId, classId, t1.name(), t2,
-                             t1Pres, t1Abs, t1Sick, t1Leave, t2Pres, t2Abs, t2Sick, t2Leave, firstTouched, firstMask, secondTouched, secondMask, id);
+                             t1Pres, t1Abs, t1Sick, t1Leave, t2Pres, t2Abs, t2Sick, t2Leave, firstTouched, firstMask, secondTouched, secondMask,
+                             enrollmentRemark(attendance, "term1_remarks", asStr(existing.get("term1_remarks"))),
+                             enrollmentRemark(attendance, "term2_remarks", asStr(existing.get("term2_remarks"))), id);
                         return Database.queryList(conn, "SELECT * FROM enrollments WHERE id = ?", id).getFirst();
                     });
                     if (saved == null) notFound(ex);
@@ -1263,6 +1267,17 @@ public class Main {
             if (includeNull ? body.containsKey(key) : body.get(key) != null) mask |= 1 << i;
         }
         return mask;
+    }
+
+    private static String enrollmentRemark(Map<String, Object> body, String key, String fallback) {
+        if (!body.containsKey(key)) return fallback;
+        Object raw = body.get(key);
+        if (raw == null) return "";
+        if (raw instanceof String value && value.length() <= 120
+                && value.codePoints().noneMatch(c -> Character.isISOControl(c) || c == 0x2028 || c == 0x2029)) {
+            return value.strip();
+        }
+        throw new IllegalArgumentException("ملاحظات باید متن تک‌خطی و حداکثر ۱۲۰ نویسه باشد.");
     }
 
     private static void saveAttendance(HttpExchange ex, long id) throws Exception {

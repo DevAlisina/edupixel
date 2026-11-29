@@ -1,5 +1,6 @@
 """Test the exact distributable JAR, including SQLite and the public assets."""
 import json
+from http.cookiejar import CookieJar
 from pathlib import Path
 import queue
 import sqlite3
@@ -7,8 +8,65 @@ import subprocess
 import sys
 import tempfile
 import threading
-from urllib.request import urlopen
+from urllib.error import HTTPError
+from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
 import zipfile
+
+
+def test_enrollment_remarks(base):
+    client = build_opener(HTTPCookieProcessor(CookieJar()))
+
+    def request(path, method="GET", payload=None, status=200):
+        body = None if payload is None else json.dumps(payload).encode("utf-8")
+        req = Request(base + "/api/" + path, data=body, method=method,
+                      headers={"Content-Type": "application/json"})
+        try:
+            with client.open(req, timeout=10) as response:
+                assert response.status == status, response.status
+                return json.load(response)
+        except HTTPError as error:
+            assert error.code == status, (error.code, error.read())
+            return None
+
+    request("auth/login", "POST", {"username": "admin", "password": "admin"})
+    request("auth/password", "POST", {"password": "Smoke-test-remarks-123"})
+    year = request("academic-years", "POST", {
+        "name": "Test year", "start_date": "2026-03-21", "end_date": "2026-12-20",
+    }, 201)
+    classroom = request("classes", "POST", {
+        "name": "Test class", "grade_level": "12", "section_group": "A",
+        "academic_year_id": year["id"],
+    }, 201)
+    student = request("students", "POST", {
+        "first_name": "Test", "father_name": "Parent", "asas_number": "99999",
+    }, 201)
+    enrollment = request("enrollments", "POST", {
+        "student_id": student["id"], "class_id": classroom["id"],
+    }, 201)
+    assert (enrollment["term1_remarks"], enrollment["term2_remarks"]) == ("", "")
+    path = f'enrollments/{enrollment["id"]}'
+    first, second = "ملاحظه نخست", "ملاحظه دوم"
+    updated = request(path, "PATCH", {"term1_remarks": first, "term2_remarks": second})
+    assert (updated["term1_remarks"], updated["term2_remarks"]) == (first, second)
+    request(path, "PATCH", {"term1_remarks": "x" * 121}, 400)
+    request(path, "PATCH", {"term2_remarks": 123}, 400)
+    request(path, "PATCH", {"term2_remarks": "line\nline"}, 400)
+    report = request(f'classes/{classroom["id"]}/reports?term=TERM_2&layout=three-years')
+    row = report["enrollments"][0]
+    assert (row["term1_remarks"], row["term2_remarks"]) == (first, second)
+    request(path, "PATCH", {"term2_remarks": None})
+    row = request(path)
+    assert (row["term1_remarks"], row["term2_remarks"]) == (first, "")
+    request(path + "/status", "PATCH", {"term1_remarks": "ignored"})
+    assert request(path)["term1_remarks"] == first
+    student2 = request("students", "POST", {
+        "first_name": "Another", "father_name": "Parent", "asas_number": "99998",
+    }, 201)
+    created = request("enrollments", "POST", {
+        "student_id": student2["id"], "class_id": classroom["id"], "term2_remarks": second,
+    }, 201)
+    assert (created["term1_remarks"], created["term2_remarks"]) == ("", second)
+    print("Optional enrollment remarks, separation, validation, clearing and report payload verified.")
 
 
 def main():
@@ -44,6 +102,7 @@ def main():
                 assert json.load(response) == {"status": "ok", "db": "sqlite"}
             with urlopen(base + "/login.html", timeout=10) as response:
                 assert response.status == 200 and len(response.read()) > 100
+            test_enrollment_remarks(base)
             process.stdin.close()
             if process.wait(timeout=40) != 0:
                 raise RuntimeError("Server shutdown failed")

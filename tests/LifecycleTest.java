@@ -13,9 +13,24 @@ public class LifecycleTest {
                     var response = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+path)).build(), HttpResponse.BodyHandlers.ofString());
                     if (response.statusCode()!=200) throw new AssertionError(response.statusCode());
                 }
+                if (i == 1) {
+                    var enrollment = Database.queryOne("SELECT * FROM enrollments WHERE id = 1");
+                    if (enrollment == null || !"".equals(enrollment.get("term1_remarks"))
+                            || !"".equals(enrollment.get("term2_remarks"))) {
+                        throw new AssertionError("Existing enrollment remarks were not migrated");
+                    }
+                }
                 try { Main.start(root.toString(), "public", 0); throw new AssertionError(); } catch (IllegalStateException expected) {}
                 Main.stop(); Main.stop();
                 if (Main.isRunning() || Main.getPort()!=0 || !Files.exists(root.resolve("school.db"))) throw new AssertionError();
+                if (i == 0) {
+                    Database.execute("INSERT INTO academic_years (id, name, start_date, end_date) VALUES (1, 'Test', '2026-03-21', '2026-12-20')");
+                    Database.execute("INSERT INTO classes (id, name, grade_level, section_group, academic_year_id) VALUES (1, 'Test', '12', 'A', 1)");
+                    Database.execute("INSERT INTO students (id, first_name, father_name, asas_number) VALUES (1, 'Test', 'Parent', '99999')");
+                    Database.execute("INSERT INTO enrollments (id, student_id, class_id) VALUES (1, 1, 1)");
+                    Database.execute("ALTER TABLE enrollments DROP COLUMN term1_remarks");
+                    Database.execute("ALTER TABLE enrollments DROP COLUMN term2_remarks");
+                }
             }
             var disabledMdns = new TechnicalSettings(false, "edupixel").publishMdns(12345).response();
             if (!"disabled".equals(disabledMdns.get("state")) || !Integer.valueOf(12345).equals(disabledMdns.get("port"))) throw new AssertionError(disabledMdns);

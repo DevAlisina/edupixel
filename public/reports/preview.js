@@ -151,6 +151,17 @@ function fillSchoolSignatures(page, data) {
   fill(page, 'province-name', data.settings.province);
 }
 
+function fillLedgerRemarks(target, student, annual) {
+  const remarks = [student?.term1_remarks, annual ? student?.term2_remarks : null];
+  const lines = remarks.filter(value => value).map(value => {
+    const line = document.createElement('div');
+    line.className = 'remark-line';
+    line.textContent = value;
+    return line;
+  });
+  target.replaceChildren(...lines);
+}
+
 function fillLowerLedger(page, data, students, offset, subjects, annual) {
   const body = page.querySelector('[data-ledger]');
   const headings = page.querySelectorAll('.row-h-top th');
@@ -200,6 +211,7 @@ function fillLowerLedger(page, data, students, offset, subjects, annual) {
     const note = body.insertRow();
     note.className = 'row-note';
     cell(note, '', { colspan: 36 });
+    fillLedgerRemarks(note.cells[0], student, annual);
   }
 }
 
