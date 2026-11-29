@@ -59,10 +59,11 @@ android {
       signingConfig = signingConfigs.getByName("debugConfig")
     }
   }
-  // Generated from the Android Native artifact; never store a second copy in Git.
+  // The CI staging script creates these inputs before Gradle starts.
+  // AGP 9 rejects Provider instances in the SourceSet DSL; use concrete paths.
   sourceSets.getByName("main") {
-    assets.srcDir(layout.buildDirectory.dir("generated/edupixel/assets"))
-    jniLibs.srcDir(layout.buildDirectory.dir("generated/edupixel/jniLibs"))
+    assets.directories.add(layout.buildDirectory.dir("generated/edupixel/assets").get().asFile.absolutePath)
+    jniLibs.directories.add(layout.buildDirectory.dir("generated/edupixel/jniLibs").get().asFile.absolutePath)
   }
   // Preserve the exact validated native artifact rather than stripping it again.
   packaging.jniLibs.keepDebugSymbols.add("**/libedupixel.so")
