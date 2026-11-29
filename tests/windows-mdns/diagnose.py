@@ -70,11 +70,14 @@ def dns_records(data):
     return result
 
 
-def read_capture(path):
+def read_capture(path, control=None):
     """Decode Ethernet/IPv4/UDP from little-endian Pktmon pcapng."""
     interfaces = []
     records = []
     packets = 0
+    control_packets = 0
+    captured_frames = 0
+    link_types = set()
     with path.open("rb") as f:
         while header := f.read(8):
             typ, length = struct.unpack("<II", header)
@@ -91,30 +94,79 @@ def read_capture(path):
                 interfaces.append(struct.unpack_from("<H", body)[0])
             elif typ == 6:
                 idx, _, _, caplen, _ = struct.unpack_from("<5I", body)
-                if interfaces[idx] != 1:
-                    continue
+                captured_frames += 1
+                linktype = interfaces[idx]
+                link_types.add(linktype)
                 frame = body[20:20+caplen]
-                if len(frame) < 42 or frame[12:14] != b"\x08\x00":
+                # Pktmon may expose Ethernet or raw IP at different stack layers.
+                if linktype == 1:
+                    if len(frame) < 42 or frame[12:14] != b"\x08\x00":
+                        continue
+                    ip = frame[14:]
+                elif linktype in (101, 228):
+                    ip = frame
+                else:
                     continue
-                ip = frame[14:]
+                if len(ip) < 28:
+                    continue
                 if ip[0] >> 4 != 4 or ip[9] != 17 or ip[12:16] != socket.inet_aton(TAP_IP) or ip[16:20] != socket.inet_aton("224.0.0.251"):
                     continue
                 off = (ip[0] & 15) * 4
                 if len(ip) < off + 8:
                     continue
                 src, dest, size, _ = struct.unpack_from("!4H", ip, off)
-                if src != 5353 or dest != 5353 or size < 20:
+                if dest != 5353 or size < 20 or len(ip) < off + size:
+                    continue
+                payload = ip[off+8:off+size]
+                if control is not None and payload == control:
+                    control_packets += 1
+                    continue
+                if src != 5353:
                     continue
                 packets += 1
                 try:
-                    records.extend(dns_records(ip[off+8:off+size]))
+                    records.extend(dns_records(payload))
                 except (ValueError, IndexError, struct.error):
                     continue
-    return packets, records
+    return {"tap_multicast_packets": packets, "dns_records": records,
+            "control_packets": control_packets, "captured_frames": captured_frames,
+            "link_types": sorted(link_types)}
 
 
 def pktmon(*args):
     subprocess.run(["pktmon", *args], check=True)
+
+
+def send_control(payload):
+    """Independent Winsock sender; explicitly select the test adapter, no JmDNS."""
+    group = "224.0.0.251"
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as sender:
+        sender.bind((TAP_IP, 0))
+        sender.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(TAP_IP))
+        sender.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+        sender.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
+        result = {"source_port": sender.getsockname()[1], "sent": 0}
+        for _ in range(3):
+            result["sent"] += int(sender.sendto(payload, (group, 5353)) == len(payload))
+            time.sleep(0.25)
+        return result
+
+
+def capture_control(result, payload):
+    """Repeat the original NIC-only capture, then compare with the wider capture."""
+    pktmon("start", "--capture", "--comp", "nics", "--pkt-size", "0",
+           "--file-name", str(LOG / "control-nics.etl"), "--file-size", "16")
+    try:
+        try:
+            result["control_nics_send"] = send_control(payload)
+        except OSError as error:
+            result["control_nics_send"] = {"error": str(error)}
+        time.sleep(2)
+    finally:
+        pktmon("stop")
+    pktmon("etl2pcap", str(LOG / "control-nics.etl"), "--out", str(LOG / "control-nics.pcapng"))
+    result["control_nics_capture"] = read_capture(LOG / "control-nics.pcapng", payload)
+    print("NIC-only control:", json.dumps(result["control_nics_capture"]), flush=True)
 
 
 def main(result):
@@ -133,10 +185,21 @@ def main(result):
         # Filter to multicast traffic from/to the test TAP IPv4, with no VPN connection.
         pktmon("filter", "remove")
         pktmon("filter", "add", "EduPixelMDNS", "-i", TAP_IP, "224.0.0.251", "-t", "UDP", "-p", "5353")
-        pktmon("start", "--capture", "--comp", "nics", "--pkt-size", "0", "--file-name", str(LOG / "mdns.etl"), "--file-size", "16")
+        # Unique, valid DNS query; never confuse it with an EduPixel announcement.
+        label = ("edupixel-control-" + secrets.token_hex(6)).encode("ascii")
+        payload = struct.pack("!6H", 0, 0, 1, 0, 0, 0) + bytes([len(label)]) + label + b"\x05local\x00" + struct.pack("!HH", 1, 1)
+        result["control_name"] = label.decode() + ".local"
+        capture_control(result, payload)
+        with (LOG / "pktmon-components.txt").open("w", encoding="utf-8") as log:
+            subprocess.run(["pktmon", "list", "--all"], stdout=log, stderr=subprocess.STDOUT, check=True)
+        pktmon("start", "--capture", "--comp", "all", "--pkt-size", "0", "--file-name", str(LOG / "mdns.etl"), "--file-size", "16")
         process = None
         reader = None
         try:
+            try:
+                result["control_all_send"] = send_control(payload)
+            except OSError as error:
+                result["control_all_send"] = {"error": str(error)}
             env = os.environ.copy()
             env.pop("EDUPIXEL_BIND", None)
             ready = queue.Queue()
@@ -182,6 +245,8 @@ def main(result):
                 finally:
                     # Stop capture before shutdown so goodbye packets cannot count as publication.
                     try:
+                        with (LOG / "pktmon-counters.txt").open("w", encoding="utf-8") as counters:
+                            subprocess.run(["pktmon", "counters"], stdout=counters, stderr=subprocess.STDOUT, check=False)
                         pktmon("stop")
                     finally:
                         if process.poll() is None:
@@ -200,9 +265,7 @@ def main(result):
                 process.wait()
             if (LOG / "mdns.etl").exists():
                 pktmon("etl2pcap", str(LOG / "mdns.etl"), "--out", str(LOG / "mdns.pcapng"))
-                count, records = read_capture(LOG / "mdns.pcapng")
-                result["tap_multicast_packets"] = count
-                result["dns_records"] = records
+                result.update(read_capture(LOG / "mdns.pcapng", payload))
     settings = result["settings"]
     if not settings["all_interfaces"] or settings["mdns_name"] != "edupixel":
         raise RuntimeError("Unexpected default settings")
@@ -211,7 +274,10 @@ def main(result):
         raise RuntimeError("JmDNS did not announce edupixel.local on TAP")
     records = result["dns_records"]
     if not any(r["type"] == "A" and r["name"] == "edupixel.local" and r["ip"] == TAP_IP for r in records):
-        raise RuntimeError("No matching multicast A response captured on TAP")
+        if result["control_packets"] == 0 and result["control_nics_capture"]["control_packets"] == 0:
+            result["status"] = "inconclusive"
+            raise RuntimeError("No matching A response; independent multicast control was not captured either")
+        raise RuntimeError("Independent capture control worked, but no matching multicast A response captured on TAP")
     if not any(r["type"] == "SRV" and r["name"] == "edupixel._http._tcp.local" and r["target"] == "edupixel.local"
                and r["port"] == result["port"] for r in records):
         raise RuntimeError("No matching multicast HTTP SRV response captured on TAP")
