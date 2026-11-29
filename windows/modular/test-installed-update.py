@@ -73,6 +73,21 @@ def main():
     assert not (root / "EduPixel-data").exists(), "Installed data written inside program directory"
     print("Verified installed upgrade, external data, snapshot and unchanged database hash")
 
+    uninstaller = root / "unins000.exe"
+    session = root / "session.lock"
+    session.touch(exist_ok=True)
+    for path, sharing in ((session, 0), (session, 7), (lock, 7)):
+        with helper.deny_delete(path, sharing=sharing):
+            blocked = subprocess.run(
+                [str(uninstaller), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
+                capture_output=True, timeout=30)
+            assert blocked.returncode != 0, f"Uninstall ignored {path.name} (sharing={sharing})"
+            assert uninstaller.is_file() and (root / "EduPixel.exe").is_file()
+            assert pointer.read_text() == after and digest(db) == before_hash
+            assert (root / "versions" / after / "public/update-test.txt").read_text() == "next"
+            assert path.is_file(), f"Uninstall removed the held lock {path.name}"
+    print("Verified uninstall refuses native and share-delete lock contention")
+
 
 if __name__ == "__main__":
     main()

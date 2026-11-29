@@ -33,6 +33,9 @@ directory at `%LOCALAPPDATA%\Programs\EduPixel`. Installed data resides in
 `%LOCALAPPDATA%\EduPixel\logs`. The launcher moves the legacy experimental
 data directory once, only if the destination does not exist. If both exist,
 it refuses to overwrite either database. Uninstall retains data and logs.
+The uninstaller holds exclusive installation and data handles throughout
+removal and refuses to start if either is in use. This protection requires
+a new installer; the update protocol does not replace the uninstaller.
 Portable installations keep data and logs next to the bootstrap. Uninstall the
 previous experimental installation before installing at the new default path.
 The old bootstrap is immutable under the update protocol; a trusted installer
@@ -171,8 +174,13 @@ From the second published beta onward, the publisher also creates a small
 signed offline patch from the preceding channel manifest. The full offline
 bundle remains available to installations that skipped a beta or have damaged
 files. Versioned assets are never overwritten. If publication fails after the
-versioned release is created, inspect the existing release and channel before
-retrying; a new workflow run can publish a higher version. Retain versioned
+versioned release is created, retry the publication job with the same tested
+artifacts. The publisher verifies the existing tag commit and complete asset
+inventory (including server-reported SHA-256 and length) before advancing the
+channel. Metadata and incremental patch archives are deterministic. If the
+channel asset is missing, publication recovers its baseline from signed
+versioned metadata; an older run cannot recover over a newer published beta.
+Mismatched releases fail closed and require investigation. Retain versioned
 releases while clients may still be downloading from them. The channel release
 must permit asset replacement, while versioned releases can be immutable.
 

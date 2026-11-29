@@ -50,10 +50,42 @@ Filename: "{app}\EduPixel.exe"; Description: "Launch EduPixel"; Flags: nowait po
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\versions"
 Type: files; Name: "{app}\download-*.part"
-Type: files; Name: "{app}\session.lock"
 Type: files; Name: "{app}\current.txt"
 
 [Code]
+const
+  GenericReadWrite = $C0000000;
+  DeleteAccess = $00010000;
+  OpenAlways = 4;
+  NormalFile = $80;
+  DeleteOnClose = $04000000;
+
+var
+  SessionHandle, DataHandle: NativeInt;
+  SessionLocked, DataLocked: Boolean;
+
+function OpenExclusiveFile(FileName: String; Access, ShareMode: DWORD;
+  SecurityAttributes: NativeInt; Creation, Flags: DWORD;
+  TemplateFile: NativeInt): NativeInt;
+  external 'CreateFileW@kernel32.dll stdcall uninstallonly';
+
+function CloseLockHandle(Value: NativeInt): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall uninstallonly';
+
+procedure ReleaseUninstallLocks;
+begin
+  if DataLocked then
+  begin
+    CloseLockHandle(DataHandle);
+    DataLocked := False;
+  end;
+  if SessionLocked then
+  begin
+    CloseLockHandle(SessionHandle);
+    SessionLocked := False;
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   if FileExists(ExpandConstant('{localappdata}\Programs\EduPixel Experimental\current.txt')) then
@@ -66,10 +98,33 @@ end;
 
 function InitializeUninstall(): Boolean;
 var
-  LockPath: String;
+  DataDirectory: String;
 begin
-  LockPath := ExpandConstant('{app}\session.lock');
-  Result := not FileExists(LockPath) or DeleteFile(LockPath);
+  SessionHandle := OpenExclusiveFile(ExpandConstant('{app}\session.lock'),
+    GenericReadWrite or DeleteAccess, 0, 0, OpenAlways, NormalFile or DeleteOnClose, 0);
+  SessionLocked := SessionHandle <> -1;
+  Result := SessionLocked;
+  if Result then
+  begin
+    DataDirectory := ExpandConstant('{localappdata}\EduPixel');
+    if DirExists(DataDirectory) then
+    begin
+      DataHandle := OpenExclusiveFile(DataDirectory + '\data.lock',
+        GenericReadWrite, 0, 0, OpenAlways, NormalFile, 0);
+      DataLocked := DataHandle <> -1;
+      Result := DataLocked;
+    end;
+  end;
   if not Result then
-    MsgBox('Close EduPixel and its updater before uninstalling.', mbError, MB_OK);
+  begin
+    ReleaseUninstallLocks;
+    SuppressibleMsgBox('Close EduPixel and its updater before uninstalling, or check folder permissions.',
+      mbError, MB_OK, IDOK);
+  end;
+end;
+
+procedure DeinitializeUninstall;
+begin
+  ReleaseUninstallLocks;
+  RemoveDir(ExpandConstant('{app}'));
 end;

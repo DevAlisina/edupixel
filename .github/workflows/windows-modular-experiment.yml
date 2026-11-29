@@ -210,6 +210,9 @@ jobs:
           jar --create --file build/modular/payload/updater.jar --main-class Updater --date=1980-01-01T00:00:02Z -C build/modular/classes .
       - name: Test module archive reuse
         run: python3 windows/modular/test-package.py
+      - name: Test release publication protocol
+        if: matrix.arch == 'x64'
+        run: python3 windows/modular/test-publish.py
       - name: Assemble signed distribution and incremental fixture
         env:
           UPDATE_KEY: ${{ github.ref == 'refs/heads/main' && secrets.EDUPIXEL_UPDATE_PRIVATE_KEY || '' }}
@@ -398,8 +401,6 @@ jobs:
         with:
           pattern: edupixel-offline-update-*
           path: build/publish
-      - name: Test release publication protocol
-        run: python windows/modular/test-publish.py
       - name: Publish verified beta release and advance update channel
         env:
           GH_TOKEN: ${{ github.token }}

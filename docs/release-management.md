@@ -23,6 +23,10 @@ against existing assets.
   sequence without resetting it.
 - Versioned signed manifests, module assets and installers are immutable.
   Only channel metadata advances, after testing both architectures.
+- Retry interrupted publication using the same tested artifacts. An existing
+  published release is reused only if its tag commit, asset inventory, lengths
+  and SHA-256 digests match. A missing channel asset is recovered from signed
+  versioned metadata without overwriting a newer published beta.
 - Keep the existing public trust key and signing secret. Do not expose the
   secret or change the key without a designed trust migration.
 - Non-main builds generate a disposable Ed25519 key per architecture and do

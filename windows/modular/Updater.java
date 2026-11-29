@@ -618,6 +618,15 @@ public final class Updater {
     }
 
     void gui() {
+        DataSession session;
+        try {
+            session = DataSession.acquire(DataSession.forInstallation(root));
+        } catch (IOException e) {
+            LOG.log(Level.WARNING, "School data session unavailable", e);
+            JOptionPane.showMessageDialog(null, e.getMessage(), "EduPixel Updates", JOptionPane.ERROR_MESSAGE);
+            System.exit(1);
+            return;
+        }
         try {
             UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
         } catch (Exception e) {
@@ -670,9 +679,15 @@ public final class Updater {
                     public void update(Progress value) { publish(value); }
                     public boolean cancelled() { return cancelled.get(); }
                 };
+                try (session) {
+                    return updateSelectedSource(observer, selectedFile, dialog, cancelled);
+                }
+            }
+
+            private String updateSelectedSource(Observer observer, Path selectedFile, JDialog dialog,
+                                                AtomicBoolean cancelled) throws Exception {
                 Manifest old = current();
-                try (DataSession session = DataSession.acquire(DataSession.forInstallation(root));
-                     Source source = selectedFile == null ? online(old.arch) : offline(selectedFile)) {
+                try (Source source = selectedFile == null ? online(old.arch) : offline(selectedFile)) {
                     Manifest next = target(source, old);
                     if (next.sequence == old.sequence) return "EduPixel is up to date (" + version(old) + ").";
                     if (next.sequence < old.sequence) return "No newer version is available.";
