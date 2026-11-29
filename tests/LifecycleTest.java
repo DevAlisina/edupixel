@@ -19,6 +19,7 @@ public class LifecycleTest {
                             || !"".equals(enrollment.get("term2_remarks"))) {
                         throw new AssertionError("Existing enrollment remarks were not migrated");
                     }
+                    testGradeBatch(port, client);
                 }
                 try { Main.start(root.toString(), "public", 0); throw new AssertionError(); } catch (IllegalStateException expected) {}
                 Main.stop(); Main.stop();
@@ -82,5 +83,87 @@ public class LifecycleTest {
             Main.stop();
             System.out.println("Lifecycle and network settings tests passed");
         } finally { Main.stop(); try(var paths=Files.walk(root)){ for(var p:paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(p); } }
+    }
+
+    private static void testGradeBatch(int port, HttpClient client) throws Exception {
+        Database.execute("INSERT INTO subjects (id, name) VALUES (1, 'First'), (2, 'Second'), (3, 'Other')");
+        Database.execute("INSERT INTO classes (id, name, grade_level, section_group, academic_year_id) VALUES (2, 'Other', '12', 'B', 1)");
+        Database.execute("INSERT INTO users (username, password_hash) VALUES ('grade-test', ?)", Auth.hash("test-password"));
+        Database.execute("INSERT INTO teachers (id, full_name, user_id) SELECT 1, 'Test Teacher', id FROM users WHERE username = 'grade-test'");
+        Database.execute("INSERT INTO class_subjects (id, class_id, subject_id, teacher_id) VALUES (1, 1, 1, 1), (2, 1, 2, NULL), (3, 2, 3, NULL)");
+
+        String admin = login(port, client, "admin", "admin");
+        var password = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/auth/password"))
+            .header("Cookie", admin).header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString("{\"password\":\"test-admin-password\"}")).build(), HttpResponse.BodyHandlers.ofString());
+        if (password.statusCode() != 200) throw new AssertionError(password.body());
+        admin = password.headers().firstValue("Set-Cookie").orElseThrow().split(";")[0];
+        String teacher = login(port, client, "grade-test", "test-password");
+
+        gradeBatch(port, client, admin, "TERM_1", "{\"1\":25,\"2\":0}", 200);
+        expectScore(1, "TERM_1", 25.0);
+        expectScore(2, "TERM_1", 0.0);
+        gradeBatch(port, client, teacher, "TERM_1", "{\"1\":null}", 200);
+        expectScore(1, "TERM_1", null);
+        expectScore(2, "TERM_1", 0.0);
+        var result = EnrollmentResult.calculate(1, Database.enrollmentResultRows(1));
+        var summary = (java.util.Map<?, ?>) result.get("term_1");
+        if (!Integer.valueOf(1).equals(summary.get("graded_subject_count"))
+                || ((Number) summary.get("total_score")).doubleValue() != 0.0) throw new AssertionError(summary);
+
+        gradeBatch(port, client, teacher, "TERM_1", "{\"1\":null}", 200);
+        gradeBatch(port, client, teacher, "TERM_1", "{\"2\":null}", 403);
+        gradeBatch(port, client, admin, "TERM_1", "{\"3\":null}", 400);
+        gradeBatch(port, client, admin, "TERM_1", "{\"1\":\"\"}", 400);
+        gradeBatch(port, client, admin, "TERM_1", "{\"1\":25}", 200);
+        gradeBatch(port, client, teacher, "TERM_2", "{\"1\":50}", 200);
+        gradeBatch(port, client, admin, "TERM_1", "{\"2\":null,\"1\":null}", 409);
+        expectScore(1, "TERM_1", 25.0);
+        expectScore(2, "TERM_1", 0.0);
+        expectScore(1, "TERM_2", 50.0);
+
+        gradeBatch(port, client, teacher, "TERM_2", "{\"1\":null}", 200);
+        gradeBatch(port, client, admin, "TERM_1", "{\"1\":null,\"2\":19}", 200);
+        expectScore(1, "TERM_2", null);
+        expectScore(1, "TERM_1", null);
+        expectScore(2, "TERM_1", 19.0);
+        gradeBatch(port, client, admin, "TERM_1", "{\"2\":null}", 200);
+        result = EnrollmentResult.calculate(1, Database.enrollmentResultRows(1));
+        summary = (java.util.Map<?, ?>) result.get("term_1");
+        if (!Integer.valueOf(0).equals(summary.get("graded_subject_count")) || summary.get("total_score") != null) {
+            throw new AssertionError(summary);
+        }
+        gradeBatch(port, client, admin, "TERM_2", "{\"1\":90}", 200, true);
+        expectScore(1, "TERM_2", 90.0);
+        gradeBatch(port, client, teacher, "TERM_2", "{\"1\":null}", 200, true);
+        expectScore(1, "TERM_2", null);
+        System.out.println("Grade batch clearing tests passed");
+    }
+
+    private static String login(int port, HttpClient client, String username, String password) throws Exception {
+        var response = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/auth/login"))
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(MiniJson.stringify(java.util.Map.of("username", username, "password", password))))
+            .build(), HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() != 200) throw new AssertionError(response.body());
+        return response.headers().firstValue("Set-Cookie").orElseThrow().split(";")[0];
+    }
+
+    private static void gradeBatch(int port, HttpClient client, String cookie, String term, String scores, int expected) throws Exception {
+        gradeBatch(port, client, cookie, term, scores, expected, false);
+    }
+
+    private static void gradeBatch(int port, HttpClient client, String cookie, String term, String scores, int expected, boolean annualException) throws Exception {
+        String body = "{\"enrollment_id\":1,\"term\":\"" + term + "\",\"scores\":" + scores + ",\"annual_exception\":" + annualException + "}";
+        var response = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/grades/batch"))
+            .header("Cookie", cookie).header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() != expected) throw new AssertionError(body + ": " + response.statusCode() + " " + response.body());
+    }
+
+    private static void expectScore(long subject, String term, Double expected) throws Exception {
+        var row = Database.queryOne("SELECT score FROM grades WHERE enrollment_id = 1 AND class_subject_id = ? AND term = ?", subject, term);
+        Double actual = row == null ? null : ((Number) row.get("score")).doubleValue();
+        if (!java.util.Objects.equals(expected, actual)) throw new AssertionError("Expected " + expected + " but got " + actual);
     }
 }

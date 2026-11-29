@@ -527,12 +527,24 @@ public final class Database {
                     exception ? 1 : 0,enrollmentId,exception ? 1 : 0,enrollmentId,exception ? "TERM_1" : "TERM_2");
                 if (changed == 0) throw new IllegalArgumentException("تغییر مبنا با نمرات موجود سازگار نیست.");
             }
-            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            try (PreparedStatement upsert = conn.prepareStatement(sql);
+                 PreparedStatement delete = conn.prepareStatement("""
+                     DELETE FROM grades WHERE class_subject_id = ? AND enrollment_id = ? AND class_id = ? AND term = ?
+                     """)) {
                 for (var entry : scores.entrySet()) {
-                    bind(ps, entry.getKey(), enrollmentId, classId, entry.getValue(), term.name());
-                    ps.addBatch();
+                    if (entry.getValue() == null) {
+                        if (queryList(conn, "SELECT id FROM class_subjects WHERE id = ? AND class_id = ?", entry.getKey(), classId).isEmpty()) {
+                            throw new IllegalArgumentException("درس متعلق به صنف این ثبت‌نام نیست");
+                        }
+                        bind(delete, entry.getKey(), enrollmentId, classId, term.name());
+                        delete.addBatch();
+                    } else {
+                        bind(upsert, entry.getKey(), enrollmentId, classId, entry.getValue(), term.name());
+                        upsert.addBatch();
+                    }
                 }
-                ps.executeBatch();
+                delete.executeBatch();
+                upsert.executeBatch();
             }
             return queryList(conn, "SELECT * FROM enrollments WHERE id = ?", enrollmentId).getFirst();
         });

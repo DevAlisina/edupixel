@@ -1464,17 +1464,14 @@
         event.preventDefault();
         const active = panels.find(panel => !panel.disabled);
         const scores = Object.fromEntries([...active.querySelectorAll('.grade-input:not(:disabled)')]
-          .filter(input => input.value !== '' && (input.defaultValue === '' || input.valueAsNumber !== Number(input.defaultValue)))
-          .map(input => [input.dataset.subject, input.valueAsNumber]));
+          .filter(input => input.value === '' ? input.defaultValue !== ''
+            : input.defaultValue === '' || input.valueAsNumber !== Number(input.defaultValue))
+          .map(input => [input.dataset.subject, input.value === '' ? null : input.valueAsNumber]));
         if (!Object.keys(scores).length) {
           status.textContent = 'نمره‌ای وارد یا تغییر داده نشده است.';
           return;
         }
         const term = termSelect.value;
-        if ([...active.querySelectorAll('.grade-input:not(:disabled)')].some(input => input.defaultValue !== '' && input.value === '')) {
-          status.textContent = 'برای نمرهٔ ثبت‌شده مقدار معتبر وارد کنید.';
-          return;
-        }
         form.dataset.saving = 'true';
         save.disabled = next.disabled = termSelect.disabled = active.disabled = true;
         status.textContent = 'در حال ذخیره…';
