@@ -176,10 +176,14 @@ public final class Updater {
         for (FileEntry entry : module.files) {
             Path from = active.resolve(entry.path), to = stage.resolve(entry.path);
             Files.createDirectories(to.getParent());
-            try {
-                Files.createLink(to, from);
-            } catch (IOException | UnsupportedOperationException e) {
+            if (module.name.equals("runtime") || module.name.equals("updater")) {
                 Files.copy(from, to);
+            } else {
+                try {
+                    Files.createLink(to, from);
+                } catch (IOException | UnsupportedOperationException e) {
+                    Files.copy(from, to);
+                }
             }
             if (!valid(to, entry.size, entry.hash)) throw new IOException("Reused file changed: " + entry.path);
         }
@@ -241,8 +245,9 @@ public final class Updater {
         Path versions = root.resolve("versions");
         Path release = versions.resolve(id);
         Path stage = Files.createTempDirectory(versions, "staging-");
-        Path pointer = Files.createTempFile(root, "current-", ".tmp");
+        Path pointer = null;
         try {
+            pointer = Files.createTempFile(root, "current-", ".tmp");
             Path active = versions.resolve(oldId);
             for (Module module : next.modules) {
                 if (reusable(active, module)) reuse(active, stage, module);
@@ -265,9 +270,19 @@ public final class Updater {
             } catch (IOException e) {
                 System.err.println("Cleanup deferred: " + e);
             }
+        } catch (Exception failure) {
+            try {
+                deleteTree(stage);
+            } catch (IOException cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+            throw failure;
         } finally {
-            deleteTree(stage);
-            Files.deleteIfExists(pointer);
+            try {
+                if (pointer != null) Files.deleteIfExists(pointer);
+            } catch (IOException cleanup) {
+                System.err.println("Pointer cleanup deferred: " + cleanup);
+            }
         }
     }
     void prune(String oldId, String id) throws IOException {

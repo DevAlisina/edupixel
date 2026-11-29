@@ -1,9 +1,36 @@
 """Validate signed incremental updates and fail-closed activation."""
 import argparse
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import subprocess
 import zipfile
+
+
+@contextmanager
+def deny_delete(path):
+    if os.name != "nt":
+        yield
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                       wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    create.restype = wintypes.HANDLE
+    close = kernel.CloseHandle
+    close.argtypes = (wintypes.HANDLE,)
+    close.restype = wintypes.BOOL
+    handle = create(str(path), 0x80000000, 0x00000001 | 0x00000002,
+                    None, 3, 0x80, None)
+    if handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        yield
+    finally:
+        close(handle)
 
 
 def main():
@@ -24,10 +51,12 @@ def main():
                str(root), "--apply"]
 
     def run(file, success):
-        result = subprocess.run(command + [str(file.resolve())], capture_output=True, text=True)
+        with deny_delete(current / "updater.jar"), deny_delete(current / "runtime/bin/java.exe"):
+            result = subprocess.run(command + [str(file.resolve())], capture_output=True, text=True)
         print(result.stdout, result.stderr)
         assert (result.returncode == 0) == success
         assert sentinel.read_text() == "persistent data"
+        assert not list((root / "versions").glob("staging-*")), "Staging cleanup failed"
         return result.stdout
 
     with zipfile.ZipFile(args.update) as z:
@@ -62,12 +91,16 @@ def main():
     activated = root / "versions" / after
     assert not (root / "modules").exists()
     assert not list(root.glob("download-*.part"))
-    for name in ("desktop/libcef.dll", "runtime/bin/java.exe", "edupixel.jar"):
+    assert not list((root / "versions").glob("staging-*"))
+    for name in ("desktop/libcef.dll", "edupixel.jar"):
         assert os.path.samefile(current / name, activated / name), f"Expected hard link: {name}"
-    assert not os.path.samefile(current / "public/login.html", activated / "public/login.html")
+    for name in ("runtime/bin/java.exe", "updater.jar", "public/login.html"):
+        assert not os.path.samefile(current / name, activated / name), f"Expected independent file: {name}"
+    for name in ("runtime/bin/java.exe", "updater.jar"):
+        assert (current / name).read_bytes() == (activated / name).read_bytes()
     run(args.update, False)
     assert pointer.read_text() == after
-    print("Verified signature, corruption rejection, incremental acquisition, atomic activation, hard-link reuse, installed corruption and replay rejection")
+    print("Verified signature, corruption rejection, incremental acquisition, atomic activation, hard-link reuse, locked updater/runtime isolation, installed corruption and replay rejection")
 
 
 if __name__ == "__main__":

@@ -37,13 +37,19 @@ Module ZIPs are content-addressed distribution assets, not an installed cache.
 The updater validates the installed files against the signed target inventory
 before reusing a module. Unchanged, verified files are hard-linked into the
 new release on supported file systems, with a normal copy as a fallback.
+The running Java runtime and updater JAR are always copied locally, not
+hard-linked. On legacy Windows, an open file handle can prevent deletion or
+renaming through any hard link. Isolating these execution dependencies keeps
+staging and cleanup independent of the updater process. No extra network
+download or persistent archive cache is required.
 Only missing, modified or damaged modules are downloaded. Archives are
 verified before extraction and discarded afterward. The updater rejects
 unexpected paths, missing files and size/hash mismatches and atomically
 replaces `current.txt` only after staging succeeds.
 
 The active and immediately preceding release remain available without keeping
-duplicate physical copies of unchanged files on NTFS. Release files must
+duplicate physical copies of unchanged inactive modules on NTFS. Java and
+the updater have independent files in each retained release. Release files must
 remain immutable: application data, logs and browser profiles must stay outside
 the version directories. The updater never modifies a linked file in place.
 It does not automatically roll back application databases.
@@ -71,7 +77,8 @@ outputs and archives via caches, assembles packages, tests the actual server
 and CEF lifecycle, compiles the pinned verified Inno Setup distribution,
 tests silent installation and uninstallation, and exercises a signed
 one-module update with signature/hash corruption, installed-file corruption,
-hard-link verification and replay rejection. Installer, portable, full offline
+hard-link verification, locked execution-dependency isolation and replay
+rejection. Installer, portable, full offline
 update, module assets and small test patch are uploaded separately for each
 architecture. Intermediate build artifacts expire after three days.
 Artifacts are published only to GitHub Actions. Windows 7 SP1 runtime
