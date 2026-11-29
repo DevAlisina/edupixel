@@ -7,6 +7,9 @@
 #include <iphlpapi.h>
 #include <ws2tcpip.h>
 #include <shellapi.h>
+#ifdef EDUPIXEL_MODULAR
+#include <shlobj.h>
+#endif
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -18,6 +21,17 @@ constexpr int StartServer = 101, Stop = 102, Open = 103;
 HWND window, logBox, stopButton, openButton, portBox, addressBox;
 HFONT addressFont;
 std::wstring exePath, payloadRoot;
+#ifdef EDUPIXEL_MODULAR
+std::wstring installationRoot, dataRoot;
+#endif
+
+std::wstring dataDirectory() {
+#ifdef EDUPIXEL_MODULAR
+    return dataRoot;
+#else
+    return exePath.substr(0, exePath.find_last_of(L"\\/") + 1) + L"EduPixel-data";
+#endif
+}
 std::vector<std::wstring> extractedFiles, extractedDirectories;
 int activePort;
 HANDLE child = nullptr, inputWrite = nullptr, outputRead = nullptr;
@@ -132,6 +146,9 @@ bool safeName(const std::wstring& name) {
 }
 
 void removePayload() {
+#ifdef EDUPIXEL_MODULAR
+    return;
+#endif
     for (const auto& file : extractedFiles) DeleteFileW(file.c_str());
     for (auto it = extractedDirectories.rbegin(); it != extractedDirectories.rend(); ++it)
         RemoveDirectoryW(it->c_str());
@@ -257,8 +274,7 @@ void openDesktop() {
     if (url.empty() || stopping || closing || desktop) return;
     const auto directory = payloadRoot + L"\\desktop";
     const auto executable = directory + L"\\EduPixelDesktop.exe";
-    const auto logPath = exePath.substr(0, exePath.find_last_of(L"\\/") + 1) +
-                         L"EduPixel-data\\cef-debug.log";
+    const auto logPath = dataDirectory() + L"\\cef-debug.log";
     const auto command = quote(executable) + L" --edupixel-url=" + quote(url) +
                          L" --edupixel-log=" + quote(logPath);
     std::vector<wchar_t> arguments(command.begin(), command.end());
@@ -396,7 +412,7 @@ void startEmbedded() {
     const std::wstring java = payloadRoot + L"\\runtime\\bin\\java.exe";
     const std::wstring jar = payloadRoot + L"\\edupixel.jar";
     const std::wstring assets = payloadRoot + L"\\public";
-    const std::wstring data = exePath.substr(0, exePath.find_last_of(L"\\/") + 1) + L"EduPixel-data";
+    const std::wstring data = dataDirectory();
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     HANDLE readIn = nullptr, writeOut = nullptr;
     if (!CreatePipe(&readIn, &inputWrite, &sa, 0) ||
@@ -453,6 +469,21 @@ LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wparam, LPARAM lpar
         return 0;
     case WM_COMMAND:
         switch (LOWORD(wparam)) {
+#ifdef EDUPIXEL_MODULAR
+        case 106:
+            if (child || desktop) {
+                log(L"Stop the server before updating.");
+                return 0;
+            }
+            if (reinterpret_cast<INT_PTR>(ShellExecuteW(handle, L"open",
+                    (installationRoot + L"\\EduPixel.exe").c_str(), L"--update",
+                    installationRoot.c_str(), SW_SHOWNORMAL)) <= 32) {
+                log(L"Could not launch the updater.");
+                return 0;
+            }
+            PostMessageW(handle, WM_CLOSE, 0, 0);
+            return 0;
+#endif
         case StartServer: startEmbedded(); return 0;
         case Stop: stop(); return 0;
         case Open:
@@ -511,6 +542,17 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     DWORD length = GetModuleFileNameW(nullptr, ownPath.data(), static_cast<DWORD>(ownPath.size()));
     if (!length || length >= ownPath.size()) return 1;
     exePath.assign(ownPath.data(), length);
+#ifdef EDUPIXEL_MODULAR
+    payloadRoot = exePath.substr(0, exePath.find_last_of(L"\\/"));
+    const auto versions = payloadRoot.substr(0, payloadRoot.find_last_of(L"\\/"));
+    installationRoot = versions.substr(0, versions.find_last_of(L"\\/"));
+    dataRoot = installationRoot + L"\\EduPixel-data";
+    if (GetFileAttributesW((installationRoot + L"\\installed.mode").c_str()) != INVALID_FILE_ATTRIBUTES) {
+        wchar_t local[MAX_PATH]{};
+        if (FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, local))) return 1;
+        dataRoot = std::wstring(local) + L"\\EduPixel-experimental-data";
+    }
+#endif
     WNDCLASSW type{};
     type.lpfnWndProc = procedure;
     type.hInstance = instance;
@@ -542,6 +584,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     openButton = control(0, L"BUTTON", L"Open in browser", WS_TABSTOP | WS_DISABLED,
 #endif
                          302, 12, 130, 28, Open);
+#ifdef EDUPIXEL_MODULAR
+    control(0, L"BUTTON", L"Updates", WS_TABSTOP, 440, 12, 100, 28, 106);
+#endif
     addressBox = control(0, L"EDIT", L"Wi-Fi address will appear after startup.",
                          ES_READONLY | ES_AUTOHSCROLL, 12, 51, 610, 25, 0);
     LOGFONTW font{};

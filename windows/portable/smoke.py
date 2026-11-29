@@ -3,6 +3,7 @@ from contextlib import closing
 import ctypes
 from ctypes import wintypes
 import json
+import os
 from pathlib import Path
 import socket
 import sqlite3
@@ -42,9 +43,17 @@ def wait_for(check, seconds, explanation, process):
 
 def main():
     with tempfile.TemporaryDirectory(prefix="EduPixel smoke ") as directory:
-        root = Path(directory)
+        installed = "--installed" in sys.argv[2:]
+        root = Path(sys.argv[1]).resolve() if installed else Path(directory)
+        data_root = Path(os.environ["LOCALAPPDATA"]) / "EduPixel-experimental-data" if installed else root / "EduPixel-data"
         exe = root / "EduPixel.exe"
-        shutil.copy2(sys.argv[1], exe)
+        modular = '--modular' in sys.argv[2:]
+        if installed:
+            pass
+        elif modular:
+            shutil.copytree(sys.argv[1], root, dirs_exist_ok=True)
+        else:
+            shutil.copy2(sys.argv[1], exe)
         p = subprocess.Popen([str(exe)], cwd=root)
         hwnd = None
         desktop = '--desktop' in sys.argv[2:]
@@ -54,7 +63,7 @@ def main():
                 if handle:
                     pid = wintypes.DWORD()
                     user.GetWindowThreadProcessId(handle, ctypes.byref(pid))
-                    if (pid.value == p.pid and user.IsWindowVisible(handle)
+                    if ((modular or pid.value == p.pid) and user.IsWindowVisible(handle)
                             and all(user.GetDlgItem(handle, control) for control in (101, 102, 103, 104, 105))):
                         return handle
                 return None
@@ -110,7 +119,7 @@ def main():
                     raise RuntimeError("CEF still running after server stop")
                 if health():
                     raise RuntimeError("Server still running after Stop")
-                db = root / "EduPixel-data" / "school.db"
+                db = data_root / "school.db"
                 if not db.is_file():
                     raise RuntimeError("Persistent database not created")
                 # SQLite connection context managers do not close file handles.
@@ -130,7 +139,7 @@ def main():
                     buf = ctypes.create_unicode_buffer(65536)
                     user.SendMessageW(log, 0x000D, len(buf), ctypes.cast(buf, ctypes.c_void_p))
                     print("Launcher log:\n" + buf.value)
-            cef_log = root / "EduPixel-data" / "cef-debug.log"
+            cef_log = data_root / "cef-debug.log"
             if cef_log.is_file():
                 print("CEF log:\n" + cef_log.read_text(encoding="utf-8", errors="replace")[-30000:])
             raise

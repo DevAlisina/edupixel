@@ -1,0 +1,313 @@
+name: Windows modular distribution experiment
+
+on:
+  push:
+    branches: [test/windows-modular]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fat-jar:
+    if: github.ref == 'refs/heads/test/windows-modular'
+    uses: ./.github/workflows/fat-jar.yml
+
+  cef-host:
+    if: github.ref == 'refs/heads/test/windows-modular'
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86
+            platform: Win32
+          - arch: x64
+            platform: x64
+    env:
+      ARCH: ${{ matrix.arch }}
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Restore exact CEF archive
+        id: archive-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: build/cef/archive.tar.bz2
+          key: cef-archive-v1-${{ matrix.arch }}-${{ hashFiles('windows/desktop/dependencies/cef.lock.json') }}
+      - name: Download, verify and extract official CEF
+        shell: pwsh
+        run: |
+          python windows/desktop/fetch-cef.py $env:ARCH build/cef/archive.tar.bz2 build/cef/sdk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Save verified CEF archive
+        if: steps.archive-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/cef/archive.tar.bz2
+          key: ${{ steps.archive-cache.outputs.cache-primary-key }}
+      - name: Fingerprint actual archive and MSVC toolchain
+        id: fingerprint
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $tool = Get-ChildItem "$vs\VC\Tools\MSVC" -Directory | Where-Object Name -Like '14.29.*' | Sort-Object Name -Descending | Select-Object -First 1
+          if (!$tool) { throw 'The VS 2019 v142 toolset is required (MSVC 14.29)' }
+          $cl = Join-Path $tool.FullName "bin\Hostx64\$env:ARCH\cl.exe"
+          $sha = (Get-FileHash build/cef/archive.tar.bz2 -Algorithm SHA256).Hash.ToLowerInvariant()
+          $compiler = (Get-FileHash $cl -Algorithm SHA256).Hash
+          $identity = "$sha/$compiler/$($tool.Name)/$env:ImageOS/$env:ImageVersion/$(cmake --version)"
+          $fingerprint = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($identity))).ToLowerInvariant()
+          "value=$fingerprint" >> $env:GITHUB_OUTPUT
+          "TOOLSET_VERSION=$($tool.Name)" >> $env:GITHUB_ENV
+          Write-Host $identity
+      - name: Restore standalone CEF host
+        id: host-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/cef/output
+            build/cef/provenance.json
+          key: cef-host-v1-${{ matrix.arch }}-${{ steps.fingerprint.outputs.value }}-${{ hashFiles('windows/desktop/**', 'scripts/build-cache.py', '.github/workflows/windows-cef-experiment.yml') }}
+      - name: Build C++ host with CEF sandbox
+        if: steps.host-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          BUILD_KEY: ${{ steps.host-cache.outputs.cache-primary-key }}
+        run: |
+          $cef = (Get-ChildItem build/cef/sdk -Directory | Select-Object -First 1).FullName
+          cmake -S windows/desktop -B build/cef/cmake -G "Visual Studio 17 2022" -A $env:PLATFORM -T "v142,version=$env:TOOLSET_VERSION" "-DCEF_ROOT=$cef"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/cef/cmake --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force build/cef/output | Out-Null
+          Get-ChildItem build/cef/cmake/Release | Where-Object { $_.PSIsContainer -or $_.Extension -notin @('.pdb','.lib','.exp','.ilk') } | Copy-Item -Destination build/cef/output -Recurse
+          python scripts/build-cache.py record build/cef/output build/cef/provenance.json $env:BUILD_KEY
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify architecture and output inventory
+        shell: pwsh
+        env:
+          BUILD_KEY: ${{ steps.host-cache.outputs.cache-primary-key }}
+        run: |
+          python scripts/build-cache.py verify build/cef/output build/cef/provenance.json $env:BUILD_KEY
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import sys,pathlib; sys.path.insert(0,'windows/portable'); from package import verify_pe; root=pathlib.Path('build/cef/output'); assert (root/'EduPixelDesktop.exe').is_file() and (root/'libcef.dll').is_file(); [verify_pe(p,sys.argv[1]) for p in root.rglob('*') if p.is_file() and p.suffix.lower() in ('.exe','.dll')]" $env:ARCH
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force build/cef/artifact | Out-Null
+          Copy-Item build/cef/output build/cef/artifact/desktop -Recurse
+          Copy-Item build/cef/provenance.json build/cef/artifact/BUILD_PROVENANCE.json
+          Set-Content -Path build/cef/artifact/SOURCE_COMMIT -Value $env:GITHUB_SHA -Encoding ascii -NoNewline
+      - name: Save compiled host
+        if: steps.host-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/cef/output
+            build/cef/provenance.json
+          key: ${{ steps.host-cache.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edupixel-cef-host-${{ matrix.arch }}
+          path: build/cef/artifact/
+          if-no-files-found: error
+          overwrite: true
+
+
+  modular:
+    needs: [fat-jar, cef-host]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86
+            triplet: i686-w64-mingw32
+            compiler: g++-mingw-w64-i686-posix
+          - arch: x64
+            triplet: x86_64-w64-mingw32
+            compiler: g++-mingw-w64-x86-64-posix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ARCH: ${{ matrix.arch }}
+      TRIPLET: ${{ matrix.triplet }}
+      COMPILER_PACKAGE: ${{ matrix.compiler }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          name: edupixel-jvm
+          path: build/modular/jvm
+      - uses: actions/download-artifact@v4
+        with:
+          name: edupixel-cef-host-${{ matrix.arch }}
+          path: build/modular/cef
+      - name: Verify and stage current artifacts
+        run: |
+          set -euo pipefail
+          cd build/modular/jvm
+          test "$(cat SOURCE_COMMIT)" = "$GITHUB_SHA"
+          sha256sum --check SHA256SUMS
+          mkdir -p ../payload
+          cp edupixel.jar ../payload/
+          unzip -q edupixel-public.zip -d ../payload
+          cd ../../..
+          test "$(cat build/modular/cef/SOURCE_COMMIT)" = "$GITHUB_SHA"
+          key=$(python3 -c 'import json; print(json.load(open("build/modular/cef/BUILD_PROVENANCE.json"))["build_key"])')
+          python3 scripts/build-cache.py verify build/modular/cef/desktop build/modular/cef/BUILD_PROVENANCE.json "$key"
+          cp -a build/modular/cef/desktop build/modular/payload/
+      - name: Restore Liberica runtime
+        uses: actions/cache@v4
+        with:
+          path: build/modular/runtime-cache/jre.zip
+          key: liberica-jre-v1-${{ matrix.arch }}-${{ hashFiles('windows/portable/fetch-runtime.py') }}
+      - name: Verify and extract Liberica runtime
+        run: python3 windows/portable/fetch-runtime.py "$ARCH" build/modular/payload/runtime --archive-cache build/modular/runtime-cache/jre.zip
+      - name: Identify compiler
+        id: compiler
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          fingerprint=$( { apt-cache policy "$COMPILER_PACKAGE" "binutils-$TRIPLET" mingw-w64-common | awk '/^[^ ]/{print} /Candidate:/{print $2}'; echo "$ImageOS-$ImageVersion"; } | sha256sum | cut -d ' ' -f1)
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+      - name: Restore exact native launcher binaries
+        id: native
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/modular/native
+            build/modular/native-provenance.json
+          key: modular-native-v1-${{ matrix.arch }}-${{ steps.compiler.outputs.fingerprint }}-${{ hashFiles('windows/portable/launcher.cpp', 'windows/modular/bootstrap.cpp', 'scripts/build-cache.py', '.github/workflows/windows-modular-experiment.yml') }}
+      - name: Install cross-compiler
+        if: steps.native.outputs.cache-hit != 'true'
+        run: sudo apt-get install -y "$COMPILER_PACKAGE"
+      - name: Build native launchers
+        if: steps.native.outputs.cache-hit != 'true'
+        env:
+          BUILD_KEY: ${{ steps.native.outputs.cache-primary-key }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/modular/native
+          flags=(-std=c++17 -O2 -Wall -Wextra -static -static-libgcc -static-libstdc++ -mwindows -Wl,--major-subsystem-version,6,--minor-subsystem-version,1,--no-insert-timestamp)
+          "${TRIPLET}-g++-posix" "${flags[@]}" -DEDUPIXEL_DESKTOP -DEDUPIXEL_MODULAR windows/portable/launcher.cpp -o build/modular/native/EduPixelLauncher.exe -liphlpapi -lws2_32 -lshell32 -lgdi32
+          "${TRIPLET}-g++-posix" "${flags[@]}" windows/modular/bootstrap.cpp -o build/modular/native/EduPixel.exe -lshell32
+          python3 scripts/build-cache.py record build/modular/native build/modular/native-provenance.json "$BUILD_KEY"
+      - name: Build updater and verify native output
+        env:
+          BUILD_KEY: ${{ steps.native.outputs.cache-primary-key }}
+        run: |
+          set -euo pipefail
+          python3 scripts/build-cache.py verify build/modular/native build/modular/native-provenance.json "$BUILD_KEY"
+          python3 -c 'import sys,pathlib; sys.path.insert(0,"windows/portable"); from package import verify_pe; [verify_pe(p,sys.argv[1]) for p in pathlib.Path("build/modular/native").glob("*.exe")]' "$ARCH"
+          cp build/modular/native/EduPixelLauncher.exe build/modular/payload/
+          mkdir -p build/modular/classes
+          javac --release 21 -d build/modular/classes windows/modular/Updater.java
+          jar --create --file build/modular/payload/updater.jar --main-class Updater --date=1980-01-01T00:00:02Z -C build/modular/classes .
+      - name: Assemble signed distribution and incremental fixture
+        env:
+          UPDATE_KEY: ${{ secrets.EDUPIXEL_UPDATE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          if [[ -n "$UPDATE_KEY" ]]; then
+            printf '%s\n' "$UPDATE_KEY" > "$key"
+          else
+            echo "::warning::Using an ephemeral test signing key. Updates across runs require a persistent key."
+            openssl genpkey -algorithm ED25519 -out "$key"
+          fi
+          sequence=$((GITHUB_RUN_NUMBER * 2))
+          python3 windows/modular/package.py build/modular/payload build/modular/output "$ARCH" "$sequence" "$key" build/modular/native/EduPixel.exe
+          printf next > build/modular/payload/public/update-test.txt
+          python3 windows/modular/package.py build/modular/payload build/modular/fixture "$ARCH" "$((sequence + 1))" "$key" build/modular/native/EduPixel.exe --previous "build/modular/output/assets/manifest-$ARCH.txt"
+          mv "build/modular/fixture/EduPixel-Update-$ARCH.epupdate" build/modular/output/fixture.epupdate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edupixel-modular-build-${{ matrix.arch }}
+          path: build/modular/output/
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  smoke-and-installer:
+    needs: modular
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86, x64]
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: edupixel-modular-build-${{ matrix.arch }}
+          path: build/modular
+      - name: Smoke test portable distribution
+        run: python windows/portable/smoke.py build/modular/distribution --desktop --modular
+      - name: Install verified Inno Setup compiler
+        shell: pwsh
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $setup
+          $signature = Get-AuthenticodeSignature $setup
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'CN=Pyrsys B\.V\.') { throw 'Invalid Inno Setup publisher signature' }
+          $compiler = Join-Path $env:RUNNER_TEMP 'innosetup'
+          $p = Start-Process $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $compiler + '"')) -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Inno Setup installation failed: $($p.ExitCode)" }
+          "ISCC=$compiler\ISCC.exe" >> $env:GITHUB_ENV
+      - name: Build installer and portable package
+        shell: pwsh
+        run: |
+          $root = (Resolve-Path build/modular/distribution).Path
+          $out = New-Item -ItemType Directory -Force build/modular/release
+          python -c "import shutil; shutil.make_archive('build/modular/release/EduPixel-Modular-$env:ARCH','zip','build/modular/distribution')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType File "$root\installed.mode" | Out-Null
+          & $env:ISCC "/DSourceRoot=$root" "/DBuildArch=$env:ARCH" "/DBuildVersion=0.0.$env:GITHUB_RUN_NUMBER" "/O$($out.FullName)" windows/modular/setup.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item "$root\installed.mode"
+          Copy-Item "build/modular/EduPixel-Update-$env:ARCH.epupdate" $out
+      - name: Verify installer, shortcuts and uninstall data retention
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP "EduPixel-installed-$env:ARCH"
+          $setup = (Resolve-Path "build/modular/release/EduPixel-Setup-$env:ARCH.exe").Path
+          $p = Start-Process $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $target + '"')) -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installation failed: $($p.ExitCode)" }
+          if (!(Test-Path "$target\installed.mode") -or !(Test-Path "$target\EduPixel.exe")) { throw 'Installation incomplete' }
+          python windows/portable/smoke.py "$target" --modular --desktop --installed
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $data = Join-Path $env:LOCALAPPDATA 'EduPixel-experimental-data\school.db'
+          if (!(Test-Path $data)) { throw 'Installed data not found' }
+          $p = Start-Process "$target\unins000.exe" -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or !(Test-Path $data)) { throw 'Uninstall failed or removed user data' }
+      - name: Test signed incremental update and rerun launcher
+        shell: pwsh
+        run: |
+          $root = (Resolve-Path build/modular/distribution).Path
+          $current = Get-Content "$root\current.txt" -Raw
+          python windows/modular/test-update.py "$root" build/modular/fixture.epupdate "$root\versions\$current\runtime\bin\java.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python windows/portable/smoke.py "$root" --desktop --modular
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item build/modular/fixture.epupdate "build/modular/release/EduPixel-Test-Frontend-Patch-$env:ARCH.epupdate"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edupixel-modular-tested-${{ matrix.arch }}
+          path: |
+            build/modular/release/
+            build/modular/assets/
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
