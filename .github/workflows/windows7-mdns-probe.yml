@@ -16,11 +16,26 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
-      - name: Install Windows cross-compilers
+      - name: Resolve cross-compiler versions
+        id: toolchain
         run: |
+          set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y gcc-mingw-w64-i686 gcc-mingw-w64-x86-64
+          fingerprint=$( { printf '%s\n' "$ImageOS" "$ImageVersion"; apt-cache policy gcc-mingw-w64-i686 gcc-mingw-w64-x86-64 gcc-mingw-w64-i686-posix gcc-mingw-w64-x86-64-posix gcc-mingw-w64-i686-win32 gcc-mingw-w64-x86-64-win32 mingw-w64-i686-dev mingw-w64-x86-64-dev; } | sha256sum | cut -d' ' -f1)
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+      - name: Restore compiled Winsock probes
+        id: winsock-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            dist/winsock-x64.exe
+            dist/winsock-x86.exe
+          key: win7-winsock-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('tests/windows7-mdns/winsock_probe.c', '.github/workflows/windows7-mdns-probe.yml') }}
+      - name: Install Windows cross-compilers
+        if: steps.winsock-cache.outputs.cache-hit != 'true'
+        run: sudo apt-get install -y gcc-mingw-w64-i686 gcc-mingw-w64-x86-64
       - name: Build standalone Windows 7 probes
+        if: steps.winsock-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -31,6 +46,10 @@ jobs:
             "$triplet-objdump" -f "dist/winsock-$arch.exe"
             "$triplet-objdump" -p "dist/winsock-$arch.exe" | grep 'DLL Name'
           done
+      - name: Prepare Winsock artifact
+        run: |
+          test -s dist/winsock-x64.exe
+          test -s dist/winsock-x86.exe
           cp tests/windows7-mdns/run-probes.cmd tests/windows7-mdns/README.md dist/
       - uses: actions/upload-artifact@v4
         with:
@@ -48,7 +67,31 @@ jobs:
           distribution: liberica-nik
           java-version: '25'
           architecture: x64
+      - name: Fingerprint actual Java and native toolchain
+        id: toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $jdk = (& javac --version | Out-String).Trim()
+          $nik = (& native-image --version | Out-String).Trim()
+          $jdk
+          $nik
+          function Digest([string]$value) {
+            [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($value))).ToLowerInvariant()
+          }
+          $jdkHash = Digest "$jdk|$nik"
+          $nativeHash = Digest "$jdk|$nik|$env:ImageOS|$env:ImageVersion|$env:VCToolsVersion"
+          "jdk=$jdkHash" >> $env:GITHUB_OUTPUT
+          "native=$nativeHash" >> $env:GITHUB_OUTPUT
+      - name: Restore compiled diagnostic JAR
+        id: jar-cache
+        uses: actions/cache@v4
+        with:
+          path: dist/multicast-probe.jar
+          key: win7-probe-jar-${{ steps.toolchain.outputs.jdk }}-${{ hashFiles('tests/windows7-mdns/MulticastProbe.java', '.github/workflows/windows7-mdns-probe.yml') }}
       - name: Compile Java 21-compatible diagnostic JAR
+        if: steps.jar-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -61,13 +104,26 @@ jobs:
           name: windows7-java-probe-jar
           path: dist/multicast-probe.jar
           if-no-files-found: error
+      - name: Restore compiled Native Image
+        id: native-cache
+        uses: actions/cache@v4
+        with:
+          path: dist/native/
+          key: win7-probe-native-${{ steps.toolchain.outputs.native }}-${{ hashFiles('tests/windows7-mdns/MulticastProbe.java', '.github/workflows/windows7-mdns-probe.yml') }}
       - name: Compile native Java diagnostic
+        if: steps.native-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          native-image --version
+          New-Item -ItemType Directory -Force dist/native | Out-Null
           native-image --no-fallback '-Djava.net.preferIPv4Stack=true' '-march=compatibility' '-H:+ReportExceptionStackTraces' -jar dist/multicast-probe.jar -o dist/native/java-native-probe
+      - name: Verify output files
+        shell: pwsh
+        run: |
+          foreach ($path in @('dist/multicast-probe.jar', 'dist/native/java-native-probe.exe')) {
+            if (!(Test-Path $path -PathType Leaf) -or (Get-Item $path).Length -eq 0) { throw "Missing or empty: $path" }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: windows7-java-native-probe
@@ -87,10 +143,10 @@ jobs:
           name: windows7-java-native-probe
           path: dist
       - run: |
-          test -f dist/winsock-x64.exe
-          test -f dist/winsock-x86.exe
-          test -f dist/native/java-native-probe.exe
-          test -f dist/multicast-probe.jar
+          test -s dist/winsock-x64.exe
+          test -s dist/winsock-x86.exe
+          test -s dist/native/java-native-probe.exe
+          test -s dist/multicast-probe.jar
           printf '%s\n' "$GITHUB_SHA" > dist/SOURCE_COMMIT
           (cd dist && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
       - uses: actions/upload-artifact@v4
