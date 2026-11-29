@@ -19,18 +19,52 @@ jobs:
           architecture: x64
       - name: Restore verified dependencies
         run: bash scripts/restore-dependencies.sh
-      - name: Build executable JAR and separate public assets
+      - name: Identify Java build toolchain
+        id: jvm-key
+        run: |
+          fingerprint=$( { java -version 2>&1; javac -version 2>&1; echo "$ImageOS-$ImageVersion"; } | sha256sum | cut -d ' ' -f1)
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+      - name: Restore compiled fat JAR
+        id: jar-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/jvm/output
+            build/jvm/provenance.json
+          key: fat-jar-v1-${{ steps.jvm-key.outputs.fingerprint }}-${{ hashFiles('src/**', 'lib/**', 'scripts/restore-dependencies.sh', 'scripts/build-cache.py', 'packaging/jvm/PortableMain.java', 'packaging/jvm/build_jar.py', '.github/workflows/fat-jar.yml') }}
+      - name: Compile and build executable JAR
+        if: steps.jar-cache.outputs.cache-hit != 'true'
+        env:
+          BUILD_KEY: ${{ steps.jar-cache.outputs.cache-primary-key }}
         run: |
           set -euo pipefail
-          mkdir -p build/jvm/classes dist/jvm
+          mkdir -p build/jvm/classes build/jvm/output
           javac --release 21 -encoding UTF-8 -cp 'lib/*' -d build/jvm/classes src/*.java packaging/jvm/PortableMain.java
-          python3 packaging/jvm/build_jar.py build/jvm/classes lib dist/jvm/edupixel.jar
+          python3 packaging/jvm/build_jar.py build/jvm/classes lib build/jvm/output/edupixel.jar
+          python3 scripts/build-cache.py record build/jvm/output build/jvm/provenance.json "$BUILD_KEY"
+      - name: Verify and assemble current JVM payload
+        env:
+          BUILD_KEY: ${{ steps.jar-cache.outputs.cache-primary-key }}
+        run: |
+          set -euo pipefail
+          python3 scripts/build-cache.py verify build/jvm/output build/jvm/provenance.json "$BUILD_KEY"
+          mkdir -p dist/jvm
+          cp build/jvm/output/edupixel.jar dist/jvm/
+          cp build/jvm/provenance.json dist/jvm/BUILD_PROVENANCE.json
           zip -qr dist/jvm/edupixel-public.zip public
           git rev-parse HEAD > dist/jvm/SOURCE_COMMIT
           cd dist/jvm
-          sha256sum edupixel.jar edupixel-public.zip > SHA256SUMS
+          sha256sum edupixel.jar edupixel-public.zip BUILD_PROVENANCE.json > SHA256SUMS
       - name: Test the packaged application
         run: python3 packaging/jvm/smoke.py dist/jvm/edupixel.jar dist/jvm/edupixel-public.zip
+      - name: Save compiled fat JAR
+        if: steps.jar-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/jvm/output
+            build/jvm/provenance.json
+          key: ${{ steps.jar-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         with:
           name: edupixel-jvm

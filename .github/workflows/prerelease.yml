@@ -78,6 +78,28 @@ jobs:
           cp artifacts/edupixel-windows-x64-release/edupixel-windows-x64.zip release/
           cp artifacts/edupixel-android-arm64/edupixel-android-arm64.tar.gz release/
           cp artifacts/edupixel-android-app/EduPixel-Android-arm64-debug.apk release/
+          python3 - <<'PY'
+          import json, os, pathlib, tarfile, zipfile
+          root = pathlib.Path("artifacts")
+          commit = os.environ["GITHUB_SHA"]
+          with zipfile.ZipFile(root / "edupixel-windows-x64-release/edupixel-windows-x64.zip") as z:
+              assert z.read("SOURCE_COMMIT").decode().strip() == commit
+              windows = json.loads(z.read("BUILD_PROVENANCE.json"))
+          with tarfile.open(root / "edupixel-android-arm64/edupixel-android-arm64.tar.gz") as t:
+              assert t.extractfile("./SOURCE_COMMIT").read().decode().strip() == commit
+              android = json.load(t.extractfile("./BUILD_PROVENANCE.json"))
+          def read(path):
+              return json.loads((root / path).read_text(encoding="utf-8"))
+          provenance = {
+              "assembly_commit": commit,
+              "fat_jar": read("edupixel-jvm/BUILD_PROVENANCE.json"),
+              "android_native": android,
+              "windows_native": windows,
+              "windows_portable_x86_stub": read("edupixel-windows-x86-portable/stub-provenance.json"),
+              "windows_portable_x64_stub": read("edupixel-windows-x64-portable/stub-provenance.json"),
+          }
+          pathlib.Path("release/BUILD_PROVENANCE.json").write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
+          PY
           (cd release && sha256sum * > SHA256SUMS)
       - name: Publish one prerelease for all successful builds
         env:
@@ -94,6 +116,7 @@ jobs:
           - Standalone Windows x86 launcher with that exact JAR and embedded BellSoft Liberica JRE 21.0.13.1+5. Smoke-tested on Windows Server 2022; Windows 7 SP1 compatibility remains unverified on the actual OS.
           - Standalone Windows x64 launcher with that exact JAR and embedded BellSoft Liberica JRE 25.0.5.1+5. Smoke-tested on Windows Server 2022; Windows 7 SP1 compatibility remains unverified on the actual OS.
           - SHA256SUMS verifies the downloadable assets.
+          - BUILD_PROVENANCE.json records the compilation commit, build input key and checksums of each reused or freshly compiled output.
           NOTES
           gh release create "build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" release/* \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \

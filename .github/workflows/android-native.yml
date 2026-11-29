@@ -19,11 +19,41 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-      - name: Compile and test
+      - name: Identify JVM test toolchain
+        id: test-key
+        run: |
+          fingerprint=$( { java -version 2>&1; javac -version 2>&1; echo "$ImageOS-$ImageVersion"; } | sha256sum | cut -d ' ' -f1)
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+      - name: Restore JVM test classes
+        id: test-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/classes
+            build/test-provenance.json
+          key: jvm-test-v1-${{ steps.test-key.outputs.fingerprint }}-${{ hashFiles('src/**', 'lib/**', 'tests/LifecycleTest.java', 'scripts/restore-dependencies.sh', 'scripts/build-cache.py', '.github/workflows/android-native.yml') }}
+      - name: Compile JVM test classes
+        if: steps.test-cache.outputs.cache-hit != 'true'
+        env:
+          BUILD_KEY: ${{ steps.test-cache.outputs.cache-primary-key }}
         run: |
           mkdir -p build/classes
           javac --release 25 -cp 'lib/*' -d build/classes src/*.java tests/LifecycleTest.java
+          python3 scripts/build-cache.py record build/classes build/test-provenance.json "$BUILD_KEY"
+      - name: Verify and run JVM lifecycle tests
+        env:
+          BUILD_KEY: ${{ steps.test-cache.outputs.cache-primary-key }}
+        run: |
+          python3 scripts/build-cache.py verify build/classes build/test-provenance.json "$BUILD_KEY"
           java -cp 'build/classes:lib/*' LifecycleTest
+      - name: Save JVM test classes
+        if: steps.test-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/classes
+            build/test-provenance.json
+          key: ${{ steps.test-cache.outputs.cache-primary-key }}
   android:
     needs: jvm-test
     runs-on: ubuntu-24.04
@@ -126,8 +156,30 @@ jobs:
             ${{ runner.temp }}/android-toolchain/source-versions.txt
             ${{ runner.temp }}/android-toolchain/archive-sha256sums.txt
           key: ${{ steps.toolchain-cache.outputs.cache-primary-key }}
+      - name: Identify native build inputs
+        id: native-key
+        run: |
+          fingerprint=$( { cat "$RUNNER_TEMP/android-toolchain/archive-sha256sums.txt"; echo "$ImageOS-$ImageVersion"; } | sha256sum | cut -d ' ' -f1)
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+      - name: Restore Android native output
+        id: native-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            dist/arm64-v8a
+            build/native-provenance.json
+          key: android-native-v1-${{ steps.toolchain-key.outputs.fingerprint }}-${{ steps.native-key.outputs.fingerprint }}-${{ hashFiles('src/**', 'lib/**', 'scripts/restore-dependencies.sh', 'scripts/build-cache.py', 'native/**', 'scripts/build-android-native.sh', 'scripts/build-android-toolchain.sh', '.github/workflows/android-native.yml') }}
       - name: Cross-compile EduPixel with target C layout
-        run: bash scripts/build-android-native.sh
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        env:
+          BUILD_KEY: ${{ steps.native-cache.outputs.cache-primary-key }}
+        run: |
+          bash scripts/build-android-native.sh
+          python3 scripts/build-cache.py record dist/arm64-v8a build/native-provenance.json "$BUILD_KEY"
+      - name: Verify native build provenance
+        env:
+          BUILD_KEY: ${{ steps.native-cache.outputs.cache-primary-key }}
+        run: python3 scripts/build-cache.py verify dist/arm64-v8a build/native-provenance.json "$BUILD_KEY"
       - name: Collect source-build diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
@@ -151,6 +203,18 @@ jobs:
           for symbol in edupixel_start edupixel_stop edupixel_is_running edupixel_get_port edupixel_get_last_error edupixel_api_version; do
             nm -D --defined-only "$so" | grep -E "[[:space:]]${symbol}$"
           done
+      - name: Save Android native output
+        if: steps.native-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            dist/arm64-v8a
+            build/native-provenance.json
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
+      - name: Package current Android native payload
+        run: |
+          set -euo pipefail
+          cp build/native-provenance.json dist/BUILD_PROVENANCE.json
           cp -r public dist/public
           cp "$RUNNER_TEMP/android-toolchain/source-versions.txt" dist/
           git rev-parse HEAD > dist/SOURCE_COMMIT

@@ -44,23 +44,73 @@ jobs:
           echo "TRIPLET=$triplet" >> "$GITHUB_ENV"
           echo "COMPILER_PACKAGE=$package" >> "$GITHUB_ENV"
           echo "OUTPUT_EXE=$output" >> "$GITHUB_ENV"
-      - name: Fetch verified Windows Liberica JRE
-        run: python3 windows/portable/fetch-runtime.py "$ARCH" build/portable/payload/runtime
-      - name: Install Windows cross-compiler
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y "$COMPILER_PACKAGE"
-      - name: Compile native Windows launcher and attach payload
+      - name: Restore pinned Liberica archive
+        id: runtime-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/portable/runtime-cache/jre.zip
+          key: liberica-jre-v1-${{ inputs.architecture }}-${{ hashFiles('windows/portable/fetch-runtime.py') }}
+      - name: Fetch or reuse verified Windows Liberica JRE
+        run: python3 windows/portable/fetch-runtime.py "$ARCH" build/portable/payload/runtime --archive-cache build/portable/runtime-cache/jre.zip
+      - name: Save pinned Liberica archive
+        if: steps.runtime-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/portable/runtime-cache/jre.zip
+          key: ${{ steps.runtime-cache.outputs.cache-primary-key }}
+      - name: Identify cross-compiler package
+        id: compiler-key
         run: |
           set -euo pipefail
+          sudo apt-get update
+          candidate=$(apt-cache policy "$COMPILER_PACKAGE" | awk '/Candidate:/ {print $2}')
+          test -n "$candidate"
+          test "$candidate" != '(none)'
+          fingerprint=$( { apt-cache policy "$COMPILER_PACKAGE" "binutils-$TRIPLET" mingw-w64-common | awk '/^[^ ]/{print} /Candidate:/{print $2}'; echo "$ImageOS-$ImageVersion"; } | sha256sum | cut -d ' ' -f1)
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+      - name: Restore native launcher stub
+        id: launcher-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/portable/stub
+            build/portable/stub-provenance.json
+          key: windows-stub-v1-${{ inputs.architecture }}-${{ steps.compiler-key.outputs.fingerprint }}-${{ hashFiles('windows/portable/launcher.cpp', 'scripts/build-cache.py', '.github/workflows/windows-portable.yml') }}
+      - name: Install Windows cross-compiler
+        if: steps.launcher-cache.outputs.cache-hit != 'true'
+        run: sudo apt-get install -y "$COMPILER_PACKAGE"
+      - name: Compile native Windows launcher
+        if: steps.launcher-cache.outputs.cache-hit != 'true'
+        env:
+          BUILD_KEY: ${{ steps.launcher-cache.outputs.cache-primary-key }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/portable/stub
           "${TRIPLET}-g++-posix" -std=c++17 -O2 -Wall -Wextra -static -static-libgcc -static-libstdc++ \
             -mwindows -Wl,--major-subsystem-version,6,--minor-subsystem-version,1 \
-            windows/portable/launcher.cpp -o build/portable/launcher.exe \
+            windows/portable/launcher.cpp -o build/portable/stub/launcher.exe \
             -liphlpapi -lws2_32 -lshell32 -lgdi32
-          "${TRIPLET}-objdump" -p build/portable/launcher.exe | tee build/portable/pe-info.txt
-          python3 windows/portable/package.py "$ARCH" build/portable/launcher.exe build/portable/payload "build/portable/$OUTPUT_EXE"
+          "${TRIPLET}-objdump" -p build/portable/stub/launcher.exe | tee build/portable/pe-info.txt
+          python3 scripts/build-cache.py record build/portable/stub build/portable/stub-provenance.json "$BUILD_KEY"
+      - name: Verify launcher stub and embed current payload
+        env:
+          BUILD_KEY: ${{ steps.launcher-cache.outputs.cache-primary-key }}
+        run: |
+          set -euo pipefail
+          python3 scripts/build-cache.py verify build/portable/stub build/portable/stub-provenance.json "$BUILD_KEY"
+          python3 windows/portable/package.py "$ARCH" build/portable/stub/launcher.exe build/portable/payload "build/portable/$OUTPUT_EXE"
           cd build/portable
-          sha256sum "$OUTPUT_EXE" > SHA256SUMS
+          sha256sum "$OUTPUT_EXE" stub-provenance.json > SHA256SUMS
+      - name: Save native launcher stub
+        if: steps.launcher-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/portable/stub
+            build/portable/stub-provenance.json
+          key: ${{ steps.launcher-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         with:
           name: edupixel-windows-${{ inputs.architecture }}-portable
@@ -68,6 +118,7 @@ jobs:
             build/portable/${{ env.OUTPUT_EXE }}
             build/portable/SHA256SUMS
             build/portable/SOURCE_COMMIT
+            build/portable/stub-provenance.json
           if-no-files-found: error
           overwrite: true
 
