@@ -23,7 +23,10 @@ EduPixel-data/                    # portable only
 ```
 
 The bootstrap holds an exclusive session lock while the application or updater
-runs. The launcher runs in-place, without temporary payload extraction.
+runs. New bootstraps pass that lock handle to the launcher so it remains
+held even if the bootstrap exits unexpectedly. The launcher prevents further
+inheritance; the Java server and updater hold their own data lock. The launcher runs
+in-place, without temporary payload extraction.
 The per-user Inno Setup installation uses a per-user application
 directory at `%LOCALAPPDATA%\Programs\EduPixel`. Installed data resides in
 `%LOCALAPPDATA%\EduPixel\data`; diagnostic logs reside in
@@ -32,7 +35,17 @@ data directory once, only if the destination does not exist. If both exist,
 it refuses to overwrite either database. Uninstall retains data and logs.
 Portable installations keep data and logs next to the bootstrap. Uninstall the
 previous experimental installation before installing at the new default path.
-The old bootstrap is immutable under the update protocol.
+The old bootstrap is immutable under the update protocol; a trusted installer
+is required to obtain bootstrap-specific improvements.
+
+The bundled JVM server and updater also acquire an exclusive school data
+lock independently of the installation lock. Installed copies share
+`%LOCALAPPDATA%\EduPixel\data.lock`, including during legacy data
+migration; portable copies use `EduPixel-data/.edupixel-data.lock`.
+The lock file is persistent; the operating system releases the actual lock
+when its owner exits. Updated servers refuse to open data while another
+updated server or updater holds it. Older binaries do not participate, so
+close legacy installations before updating or opening the same data.
 
 ## Desktop resources and diagnostics
 
@@ -40,7 +53,10 @@ The shared multi-resolution ICO is embedded in the launcher, bootstrap, CEF
 host and Inno Setup. The vector source is retained in `windows/branding`;
 the Swing updater uses a PNG derived from the ICO. The main CEF window
 opens maximized using the Windows work area; report popups retain their
-normal sizing.
+normal sizing. The locally launched CEF host monitors the launcher process
+and requests window closure if that process exits unexpectedly, with a
+bounded termination fallback. A standalone host without a parent switch
+remains available for remote-client use.
 
 Launcher output (including server stdout/stderr) is appended to UTF-8 logs
 with a 2 MiB rotation threshold and three retained backups. The on-screen
@@ -185,7 +201,10 @@ No automatic rollback of application data is attempted.
 
 Before activation, the updater creates a verified local snapshot of an existing
 school database using SQLite `VACUUM INTO` and `PRAGMA integrity_check`, and
-copies the student photos. A backup failure aborts activation. Backups are
+copies the student photos. Before an update, free-space estimates include
+the staged installation, the database and WAL, SQLite working space, and
+student photos; space is checked again before creating the snapshot. A backup
+failure aborts activation. Backups are
 stored under the school data directory in `update-backups/backup-*/`, with
 `school.db`, `data/student-photos/` when present, and `versions.txt` identifying
 the source and target manifests. The two latest completed automatic backups

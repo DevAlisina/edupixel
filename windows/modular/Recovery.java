@@ -36,6 +36,29 @@ final class Recovery {
         }
     }
 
+    static long backupBytes(Path root) throws IOException {
+        Path data = dataRoot(root);
+        Path database = data.resolve("school.db");
+        if (!Files.exists(database, LinkOption.NOFOLLOW_LINKS)) return 0;
+        long bytes = Files.size(database);
+        Path wal = data.resolve("school.db-wal");
+        if (Files.exists(wal)) bytes = Math.addExact(bytes, Files.size(wal));
+        bytes = Math.multiplyExact(bytes, 2);
+        Path photos = data.resolve("data/student-photos");
+        if (Files.exists(photos)) {
+            try (var paths = Files.walk(photos)) {
+                for (Path path : paths.toList()) {
+                    if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+                        bytes = Math.addExact(bytes, Files.size(path));
+                    else if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS))
+                        throw new IOException("Unexpected student photo path");
+                }
+            }
+        }
+        // VACUUM INTO may require temporary SQLite working space in addition to the snapshot.
+        return Math.addExact(bytes, 16L * 1024 * 1024);
+    }
+
     static void backup(Path root, Path staged, String oldId, String nextId) throws Exception {
         Path data = dataRoot(root);
         Path database = data.resolve("school.db");
@@ -47,6 +70,10 @@ final class Recovery {
         }
         if (!Files.isRegularFile(database, LinkOption.NOFOLLOW_LINKS))
             throw new IOException("Invalid school database path");
+        long required = backupBytes(root);
+        if (Files.getFileStore(data).getUsableSpace() < required)
+            throw new IOException("Not enough free disk space for the school data backup. Required: "
+                    + Updater.sizeText(required));
         Path directory = backups(root);
         Files.createDirectories(directory);
         Path temporary = Files.createTempDirectory(directory, "staging-");

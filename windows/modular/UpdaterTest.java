@@ -74,10 +74,37 @@ public final class UpdaterTest {
         }
     }
 
+    static void testDataSessionAndBackupEstimate() throws Exception {
+        Path root = Files.createTempDirectory("edupixel-data-session-");
+        try {
+            Path data = Recovery.dataRoot(root);
+            Path lock = DataSession.forInstallation(root);
+            require(lock.equals(DataSession.forData(data)), "Server and updater lock paths differ");
+            require(Recovery.backupBytes(root) == 0, "Unexpected empty data backup estimate");
+            try (DataSession session = DataSession.acquire(lock)) {
+                try (DataSession competing = DataSession.acquire(lock)) {
+                    throw new AssertionError("Concurrent data session admitted");
+                } catch (IOException expected) {}
+                Files.write(data.resolve("school.db"), new byte[1024]);
+                Files.write(data.resolve("school.db-wal"), new byte[512]);
+                Path photos = Files.createDirectories(data.resolve("data/student-photos"));
+                Files.write(photos.resolve("student.jpg"), new byte[256]);
+                require(Recovery.backupBytes(root) == 16L * 1024 * 1024 + 2 * (1024 + 512) + 256,
+                        "Backup estimate omitted database, WAL, photos or working space");
+            }
+            try (DataSession session = DataSession.acquire(lock)) {
+                require(Files.exists(lock), "Lock file unexpectedly removed");
+            }
+        } finally {
+            Updater.deleteTree(root);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         testTransfer(true);
         testTransfer(false);
         testActivationCleanup();
-        System.out.println("Verified interrupted transfer, range resume, cancellation, atomic pointer replacement and interrupted artifact cleanup.");
+        testDataSessionAndBackupEstimate();
+        System.out.println("Verified interrupted transfer, range resume, cancellation, atomic pointer replacement, interrupted cleanup, exclusive data sessions and backup space estimates.");
     }
 }

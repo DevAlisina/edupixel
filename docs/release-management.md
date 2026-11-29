@@ -25,6 +25,17 @@ against existing assets.
   Only channel metadata advances, after testing both architectures.
 - Keep the existing public trust key and signing secret. Do not expose the
   secret or change the key without a designed trust migration.
+- Non-main builds generate a disposable Ed25519 key per architecture and do
+  not access the publication secret. Their installers and offline packages are
+  isolated test artifacts, not upgrades for existing published installations.
+- Configure the GitHub Actions environment `desktop-beta-signing` to allow
+  deployments from main only. Move the existing
+  `EDUPIXEL_UPDATE_PRIVATE_KEY` secret into that environment, then remove the
+  repository-level copy. The public key and existing beta trust remain
+  unchanged. Keep `desktop-build-test` free of publication credentials.
+  Until the environment restriction and secret migration are configured,
+  the branch condition prevents normal test builds from using the secret
+  but does not protect a repository-scoped secret from an edited workflow.
 - Release notes must distinguish tested Windows editions from supported targets.
 
 ## Stable channel (not yet enabled)

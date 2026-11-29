@@ -108,6 +108,12 @@ def main():
         with deny_delete(lockfile, sharing=0):
             run(args.update, False)
         assert pointer.read_text() == before
+        data_lock = data / ".edupixel-data.lock"
+        data_lock.touch()
+        with deny_delete(data_lock, sharing=0):
+            run(args.update, False)
+            assert pointer.read_text() == before
+            assert not (data / "update-backups").exists(), "Backup started while data was locked"
     assert db_hash() == original_hash
     verify_data(data)
     assert not (root / "modules").exists(), "Redundant module cache in distribution"

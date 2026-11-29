@@ -30,7 +30,12 @@ inline bool paths(const std::wstring& root, std::wstring& data, std::wstring& lo
     logs = base + L"\\logs";
     if (!directory(base)) return false;
     if (exists(legacy)) {
-        if (exists(data) || !MoveFileExW(legacy.c_str(), data.c_str(), 0)) return false;
+        HANDLE lock = CreateFileW((base + L"\\data.lock").c_str(), GENERIC_READ | GENERIC_WRITE,
+                                  0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (lock == INVALID_HANDLE_VALUE) return false;
+        const bool migrated = !exists(legacy) || (!exists(data) && MoveFileExW(legacy.c_str(), data.c_str(), 0));
+        CloseHandle(lock);
+        if (!migrated) return false;
     }
     return directory(data) && directory(logs);
 }

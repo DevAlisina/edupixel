@@ -18,6 +18,66 @@ namespace {
 constexpr wchar_t kTitle[] = L"EduPixel Desktop";
 constexpr wchar_t kReadyTitle[] = L"EduPixel Desktop - Ready";
 
+class ParentWatch {
+public:
+    ParentWatch() = default;
+    ParentWatch(const ParentWatch&) = delete;
+    ParentWatch& operator=(const ParentWatch&) = delete;
+
+    bool start(const std::string& pid) {
+        if (pid.empty()) return true;
+        DWORD id = 0;
+        for (char digit : pid) {
+            if (digit < '0' || digit > '9' ||
+                id > (MAXDWORD - static_cast<DWORD>(digit - '0')) / 10) return false;
+            id = id * 10 + static_cast<DWORD>(digit - '0');
+        }
+        if (!id || id == GetCurrentProcessId()) return false;
+        parent_ = OpenProcess(SYNCHRONIZE, FALSE, id);
+        if (!parent_ || WaitForSingleObject(parent_, 0) != WAIT_TIMEOUT) return false;
+        done_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!done_) return false;
+        worker_ = CreateThread(nullptr, 0, &watch, this, 0, nullptr);
+        return worker_ != nullptr;
+    }
+
+    ~ParentWatch() {
+        if (done_) SetEvent(done_);
+        if (worker_) {
+            WaitForSingleObject(worker_, INFINITE);
+            CloseHandle(worker_);
+        }
+        if (done_) CloseHandle(done_);
+        if (parent_) CloseHandle(parent_);
+    }
+
+private:
+    static BOOL CALLBACK closeWindow(HWND window, LPARAM) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(window, &pid);
+        if (pid == GetCurrentProcessId() && IsWindowVisible(window))
+            PostMessageW(window, WM_CLOSE, 0, 0);
+        return TRUE;
+    }
+
+    static DWORD WINAPI watch(LPVOID context) {
+        auto& self = *static_cast<ParentWatch*>(context);
+        HANDLE events[] = {self.done_, self.parent_};
+        if (WaitForMultipleObjects(2, events, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) return 0;
+        const ULONGLONG deadline = GetTickCount64() + 20000;
+        do {
+            EnumWindows(&closeWindow, 0);
+            if (WaitForSingleObject(self.done_, 250) == WAIT_OBJECT_0) return 0;
+        } while (GetTickCount64() < deadline);
+        TerminateProcess(GetCurrentProcess(), 1);
+        return 0;
+    }
+
+    HANDLE parent_ = nullptr;
+    HANDLE done_ = nullptr;
+    HANDLE worker_ = nullptr;
+};
+
 // Exact canonical origin, not a prefix match. Reject embedded credentials.
 std::string originOf(const CefString& url) {
     CefURLParts parts;
@@ -154,6 +214,8 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR command, in
 
     auto cli = CefCommandLine::CreateCommandLine();
     cli->InitFromString(GetCommandLineW());
+    ParentWatch parent;
+    if (!parent.start(cli->GetSwitchValue("edupixel-parent-pid").ToString())) return 1;
     CefRefPtr<BrowserApp> app = new BrowserApp(cli->GetSwitchValue("edupixel-url"));
     CefSettings settings;
     settings.command_line_args_disabled = true; // no arbitrary Chromium flags

@@ -2,6 +2,7 @@
 import argparse
 from contextlib import closing
 import hashlib
+from importlib.util import spec_from_file_location, module_from_spec
 from pathlib import Path
 import os
 import shutil
@@ -46,9 +47,19 @@ def main():
     shutil.copy2(args.trust, root / "trust.der")
     shutil.copy2(args.signature, current / "manifest.sig")
     java = current / "runtime/bin/java.exe"
-    result = subprocess.run([str(java), "-jar", str(current / "updater.jar"),
-                             str(root), "--apply", str(args.fixture.resolve())],
-                            capture_output=True, text=True, timeout=180)
+    command = [str(java), "-jar", str(current / "updater.jar"),
+               str(root), "--apply", str(args.fixture.resolve())]
+    spec = spec_from_file_location("update_test", Path(__file__).with_name("test-update.py"))
+    helper = module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    lock = data.parent / "data.lock"
+    lock.touch(exist_ok=True)
+    with helper.deny_delete(lock, sharing=0):
+        blocked = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        assert blocked.returncode != 0, "Installed update did not respect the shared data lock"
+        assert pointer.read_text() == before and digest(db) == before_hash
+        assert not (data / "update-backups").exists()
+    result = subprocess.run(command, capture_output=True, text=True, timeout=180)
     print(result.stdout, result.stderr)
     result.check_returncode()
     after = pointer.read_text()

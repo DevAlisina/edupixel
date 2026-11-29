@@ -35,12 +35,12 @@ jobs:
       PLATFORM: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Restore exact CEF archive
         id: archive-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: build/cef/archive.tar.bz2
           key: cef-archive-v1-${{ matrix.arch }}-${{ hashFiles('windows/desktop/dependencies/cef.lock.json') }}
@@ -51,7 +51,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Save verified CEF archive
         if: steps.archive-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: build/cef/archive.tar.bz2
           key: ${{ steps.archive-cache.outputs.cache-primary-key }}
@@ -73,7 +73,7 @@ jobs:
           Write-Host $identity
       - name: Restore standalone CEF host
         id: host-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: |
             build/cef/output
@@ -101,13 +101,13 @@ jobs:
           Set-Content -Path build/cef/artifact/SOURCE_COMMIT -Value $env:GITHUB_SHA -Encoding ascii -NoNewline
       - name: Save compiled host
         if: steps.host-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: |
             build/cef/output
             build/cef/provenance.json
           key: ${{ steps.host-cache.outputs.cache-primary-key }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: edupixel-cef-host-${{ matrix.arch }}
           path: build/cef/artifact/
@@ -117,6 +117,7 @@ jobs:
 
   modular:
     needs: [fat-jar, cef-host]
+    environment: ${{ github.ref == 'refs/heads/main' && 'desktop-beta-signing' || 'desktop-build-test' }}
     strategy:
       fail-fast: false
       matrix:
@@ -135,15 +136,15 @@ jobs:
       COMPILER_PACKAGE: ${{ matrix.compiler }}
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: edupixel-jvm
           path: build/modular/jvm
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: edupixel-cef-host-${{ matrix.arch }}
           path: build/modular/cef
@@ -162,7 +163,7 @@ jobs:
           python3 scripts/build-cache.py verify build/modular/cef/desktop build/modular/cef/BUILD_PROVENANCE.json "$key"
           cp -a build/modular/cef/desktop build/modular/payload/
       - name: Restore Liberica runtime
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: build/modular/runtime-cache/jre.zip
           key: liberica-jre-v1-${{ matrix.arch }}-${{ hashFiles('windows/portable/fetch-runtime.py') }}
@@ -177,7 +178,7 @@ jobs:
           echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
       - name: Restore exact native launcher binaries
         id: native
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             build/modular/native
@@ -201,7 +202,7 @@ jobs:
           python3 -c 'import sys,pathlib; sys.path.insert(0,"windows/portable"); from package import verify_pe; [verify_pe(p,sys.argv[1]) for p in pathlib.Path("build/modular/native").glob("*.exe")]' "$ARCH"
           cp build/modular/native/EduPixelLauncher.exe build/modular/payload/
           mkdir -p build/modular/classes
-          javac --release 21 -d build/modular/classes windows/modular/Updater.java windows/modular/Recovery.java
+          javac --release 21 -d build/modular/classes windows/modular/Updater.java windows/modular/Recovery.java packaging/jvm/DataSession.java
           mkdir -p build/modular/tests
           javac --release 21 -cp build/modular/classes -d build/modular/tests windows/modular/UpdaterTest.java
           java -cp build/modular/classes:build/modular/tests UpdaterTest
@@ -211,17 +212,20 @@ jobs:
         run: python3 windows/modular/test-package.py
       - name: Assemble signed distribution and incremental fixture
         env:
-          UPDATE_KEY: ${{ secrets.EDUPIXEL_UPDATE_PRIVATE_KEY }}
+          UPDATE_KEY: ${{ github.ref == 'refs/heads/main' && secrets.EDUPIXEL_UPDATE_PRIVATE_KEY || '' }}
         run: |
           set -euo pipefail
           umask 077
           key=$(mktemp)
           trap 'rm -f "$key"' EXIT
-          if [[ -n "$UPDATE_KEY" ]]; then
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            if [[ -z "$UPDATE_KEY" ]]; then
+              echo "::error::EDUPIXEL_UPDATE_PRIVATE_KEY is required for signed beta builds."
+              exit 1
+            fi
             printf '%s\n' "$UPDATE_KEY" > "$key"
           else
-            echo "::error::EDUPIXEL_UPDATE_PRIVATE_KEY is required for signed beta builds."
-            exit 1
+            openssl genpkey -algorithm ED25519 -out "$key"
           fi
           sequence=$((GITHUB_RUN_NUMBER * 2))
           python3 windows/modular/package.py build/modular/payload build/modular/output "$ARCH" "$sequence" "$key" build/modular/native/EduPixel.exe
@@ -232,7 +236,7 @@ jobs:
           printf next > build/modular/payload/public/update-test.txt
           python3 windows/modular/package.py build/modular/payload build/modular/fixture "$ARCH" "$((sequence + 1))" "$key" build/modular/native/EduPixel.exe --previous "build/modular/output/assets/manifest-$ARCH.txt"
           mv "build/modular/fixture/EduPixel-Update-$ARCH.epupdate" build/modular/output/fixture.epupdate
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: edupixel-modular-build-${{ matrix.arch }}
           path: build/modular/output/
@@ -253,15 +257,15 @@ jobs:
       ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: edupixel-modular-build-${{ matrix.arch }}
           path: build/modular
       - name: Smoke test portable distribution
-        run: python windows/portable/smoke.py build/modular/distribution --desktop --modular
+        run: python windows/portable/smoke.py build/modular/distribution --desktop --modular --crash-lifecycle
       - name: Install verified Inno Setup compiler
         shell: pwsh
         run: |
@@ -338,28 +342,28 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Assemble full offline update from verified module assets
         run: python windows/modular/offline-bundle.py build/modular/assets "$env:ARCH" "build/modular/release/EduPixel-Update-$env:ARCH.epupdate"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: edupixel-setup-tested-${{ matrix.arch }}
           path: build/modular/release/EduPixel-Setup-${{ matrix.arch }}.exe
           if-no-files-found: error
           compression-level: 0
           overwrite: true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: edupixel-portable-tested-${{ matrix.arch }}
           path: build/modular/release/EduPixel-Modular-${{ matrix.arch }}.zip
           if-no-files-found: error
           compression-level: 0
           overwrite: true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: edupixel-update-modules-${{ matrix.arch }}
           path: build/modular/assets/
           if-no-files-found: error
           compression-level: 0
           overwrite: true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: edupixel-offline-update-${{ matrix.arch }}
           path: build/modular/release/EduPixel-Update-${{ matrix.arch }}.epupdate
@@ -379,18 +383,18 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: edupixel-setup-tested-*
           path: build/publish
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: edupixel-update-modules-*
           path: build/publish
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: edupixel-offline-update-*
           path: build/publish

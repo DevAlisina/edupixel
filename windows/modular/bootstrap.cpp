@@ -32,10 +32,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     const bool updating = argv && argc == 2 && std::wstring(argv[1]) == L"--update";
     if (argv) LocalFree(argv);
+    SECURITY_ATTRIBUTES lockAttributes{sizeof(lockAttributes), nullptr, TRUE};
     Handle lock{INVALID_HANDLE_VALUE};
     for (int attempt = 0; attempt < (updating ? 100 : 1); ++attempt) {
         lock.value = CreateFileW((root + L"\\session.lock").c_str(), GENERIC_READ | GENERIC_WRITE,
-                                0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                                0, &lockAttributes, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (lock.value != INVALID_HANDLE_VALUE) break;
         if (updating) Sleep(150);
     }
@@ -55,6 +56,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     const auto program = version + (updating ? L"\\runtime\\bin\\javaw.exe" : L"\\EduPixelLauncher.exe");
     auto command = quoted(program);
     if (updating) command += L" -jar " + quoted(version + L"\\updater.jar") + L" " + quoted(root);
+    else command += L" --session-handle=" + std::to_wstring(reinterpret_cast<UINT_PTR>(lock.value));
     SetEnvironmentVariableW(L"JAVA_TOOL_OPTIONS", nullptr);
     SetEnvironmentVariableW(L"_JAVA_OPTIONS", nullptr);
     SetEnvironmentVariableW(L"JDK_JAVA_OPTIONS", nullptr);
@@ -63,7 +65,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(program.c_str(), arguments.data(), nullptr, nullptr, FALSE,
+    if (!CreateProcessW(program.c_str(), arguments.data(), nullptr, nullptr, updating ? FALSE : TRUE,
                         0, nullptr, version.c_str(), &si, &pi))
         return fail(L"Could not start the selected installation.");
     Handle process{pi.hProcess}, thread{pi.hThread};

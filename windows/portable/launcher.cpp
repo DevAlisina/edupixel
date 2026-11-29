@@ -345,7 +345,8 @@ void openDesktop() {
     const auto logPath = dataDirectory() + L"\\cef-debug.log";
 #endif
     const auto command = quote(executable) + L" --edupixel-url=" + quote(url) +
-                         L" --edupixel-log=" + quote(logPath);
+                         L" --edupixel-log=" + quote(logPath) +
+                         L" --edupixel-parent-pid=" + std::to_wstring(GetCurrentProcessId());
     std::vector<wchar_t> arguments(command.begin(), command.end());
     arguments.push_back(0);
     STARTUPINFOW si{};
@@ -621,6 +622,28 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     if (!length || length >= ownPath.size()) return 1;
     exePath.assign(ownPath.data(), length);
 #ifdef EDUPIXEL_MODULAR
+    int argc = 0;
+    auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv && argc == 2) {
+        const std::wstring argument = argv[1];
+        const std::wstring prefix = L"--session-handle=";
+        if (argument.rfind(prefix, 0) == 0) {
+            UINT_PTR value = 0;
+            bool valid = argument.size() > prefix.size();
+            for (size_t i = prefix.size(); valid && i < argument.size(); ++i) {
+                const wchar_t digit = argument[i];
+                if (digit < L'0' || digit > L'9' ||
+                    value > (static_cast<UINT_PTR>(-1) - static_cast<UINT_PTR>(digit - L'0')) / 10)
+                    valid = false;
+                else value = value * 10 + static_cast<UINT_PTR>(digit - L'0');
+            }
+            if (!valid || !value || !SetHandleInformation(reinterpret_cast<HANDLE>(value), HANDLE_FLAG_INHERIT, 0)) {
+                LocalFree(argv);
+                return 1;
+            }
+        }
+    }
+    if (argv) LocalFree(argv);
     payloadRoot = exePath.substr(0, exePath.find_last_of(L"\\/"));
     const auto versions = payloadRoot.substr(0, payloadRoot.find_last_of(L"\\/"));
     installationRoot = versions.substr(0, versions.find_last_of(L"\\/"));

@@ -32,7 +32,7 @@ public final class Updater {
         default boolean cancelled() { return false; }
     }
     private static final Observer SILENT = progress -> {};
-    record Plan(Manifest old, Manifest next, Set<String> reuse, long download, long disk) {}
+    record Plan(Manifest old, Manifest next, Set<String> reuse, long download, long disk, long backupDisk) {}
     record Download(InputStream stream, long offset) implements AutoCloseable {
         public void close() throws IOException { stream.close(); }
     }
@@ -446,7 +446,21 @@ public final class Updater {
             }
         }
         return new Plan(old, next, Set.copyOf(reuse), download,
-                unpacked + largestArchive + 16L * 1024 * 1024);
+                unpacked + largestArchive + 16L * 1024 * 1024, Recovery.backupBytes(root));
+    }
+
+    void ensureSpace(Plan plan) throws IOException {
+        FileStore installStore = Files.getFileStore(root);
+        long required = plan.disk;
+        if (plan.backupDisk > 0) {
+            FileStore dataStore = Files.getFileStore(Recovery.dataRoot(root));
+            if (installStore.equals(dataStore)) required = Math.addExact(required, plan.backupDisk);
+            else if (dataStore.getUsableSpace() < plan.backupDisk)
+                throw new IOException("Not enough free disk space on the school data drive. Required: "
+                        + sizeText(plan.backupDisk));
+        }
+        if (installStore.getUsableSpace() < required)
+            throw new IOException("Not enough free disk space on the installation drive. Required: " + sizeText(required));
     }
 
     void apply(Source source) throws Exception {
@@ -457,8 +471,7 @@ public final class Updater {
         Manifest old = plan.old, next = plan.next;
         if (!digest(current().bytes).equals(digest(old.bytes))) throw new IOException("Installed version changed");
         cleanupInterrupted();
-        if (Files.getFileStore(root).getUsableSpace() < plan.disk)
-            throw new IOException("Not enough free disk space. Required: " + sizeText(plan.disk));
+        ensureSpace(plan);
         checkCancelled(observer);
         String id = digest(next.bytes);
         String oldId = digest(old.bytes);
@@ -658,14 +671,14 @@ public final class Updater {
                     public boolean cancelled() { return cancelled.get(); }
                 };
                 Manifest old = current();
-                try (Source source = selectedFile == null ? online(old.arch) : offline(selectedFile)) {
+                try (DataSession session = DataSession.acquire(DataSession.forInstallation(root));
+                     Source source = selectedFile == null ? online(old.arch) : offline(selectedFile)) {
                     Manifest next = target(source, old);
                     if (next.sequence == old.sequence) return "EduPixel is up to date (" + version(old) + ").";
                     if (next.sequence < old.sequence) return "No newer version is available.";
                     Plan plan = plan(source, observer);
                     checkCancelled(observer);
-                    if (Files.getFileStore(root).getUsableSpace() < plan.disk)
-                        throw new IOException("Not enough free disk space. Required: " + sizeText(plan.disk));
+                    ensureSpace(plan);
                     AtomicBoolean approved = new AtomicBoolean();
                     SwingUtilities.invokeAndWait(() -> {
                         if (cancelled.get()) return;
@@ -677,8 +690,9 @@ public final class Updater {
                                     .append("\n");
                         summary.append("\n").append(source.network() ? "Download: " : "Read from package: ")
                                 .append(sizeText(plan.download))
-                                .append("\nRequired free disk space (upper estimate): ").append(sizeText(plan.disk))
-                                .append("\nSchool data is backed up before activation (additional disk space required).");
+                                .append("\nInstallation space (upper estimate): ").append(sizeText(plan.disk))
+                                .append("\nData backup space (upper estimate): ").append(sizeText(plan.backupDisk))
+                                .append("\nSchool data is backed up before activation.");
                         approved.set(JOptionPane.showConfirmDialog(dialog, summary.toString(),
                                 "Install update", JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION);
                     });
@@ -743,13 +757,15 @@ public final class Updater {
             try { System.exit(updater.checkOnly()); }
             catch (Exception e) { LOG.log(Level.WARNING, "Background update check failed", e); System.exit(1); }
         } else if (args.length == 3 && args[1].equals("--recover-previous") && args[2].equals("--confirm-data-compatible")) {
-            try (FileChannel channel = updater.openSession(); FileLock lock = acquireSession(channel)) {
+            try (FileChannel channel = updater.openSession(); FileLock lock = acquireSession(channel);
+                 DataSession session = DataSession.acquire(DataSession.forInstallation(updater.root))) {
                 updater.recoverPrevious();
             }
         } else if (args.length == 3 && args[1].equals("--restart-after")) {
             updater.restartAfter(Long.parseLong(args[2]));
         } else if (args.length == 3 && args[1].equals("--apply")) {
             try (FileChannel channel = updater.openSession(); FileLock lock = acquireSession(channel);
+                 DataSession session = DataSession.acquire(DataSession.forInstallation(updater.root));
                  Source source = updater.offline(Path.of(args[2]))) { updater.apply(source); }
             catch (Exception e) { LOG.log(Level.SEVERE, "Update failed", e); throw e; }
         } else throw new IllegalArgumentException("Usage: updater.jar ROOT [--apply FILE | --check-only]");
