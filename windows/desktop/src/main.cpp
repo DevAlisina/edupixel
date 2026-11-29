@@ -47,7 +47,8 @@ public:
         if (browsers_.empty()) CefQuitMessageLoop();
     }
     bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
-        const CefString& target_url, const CefString&, WindowOpenDisposition,
+        const CefString& target_url, const CefString&,
+        CefLifeSpanHandler::WindowOpenDisposition,
         bool, const CefPopupFeatures&, CefWindowInfo&, CefRefPtr<CefClient>& client,
         CefBrowserSettings&, CefRefPtr<CefDictionaryValue>&, bool*) override {
         // Same-origin report and transcript windows are part of EduPixel.
