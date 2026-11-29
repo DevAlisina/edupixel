@@ -223,11 +223,15 @@ jobs:
           if [[ -n "$UPDATE_KEY" ]]; then
             printf '%s\n' "$UPDATE_KEY" > "$key"
           else
-            echo "::warning::Using an ephemeral test signing key. Updates across runs require a persistent key."
-            openssl genpkey -algorithm ED25519 -out "$key"
+            echo "::error::EDUPIXEL_UPDATE_PRIVATE_KEY is required for signed beta builds."
+            exit 1
           fi
           sequence=$((GITHUB_RUN_NUMBER * 2))
           python3 windows/modular/package.py build/modular/payload build/modular/output "$ARCH" "$sequence" "$key" build/modular/native/EduPixel.exe
+          cp build/modular/output/distribution/trust.der build/modular/output/assets/trust.der
+          openssl genpkey -algorithm ED25519 -out "$key"
+          openssl pkey -in "$key" -pubout -outform DER -out build/modular/output/test-trust.der
+          openssl pkeyutl -sign -rawin -inkey "$key" -in "build/modular/output/assets/manifest-$ARCH.txt" -out build/modular/output/test-manifest.sig
           printf next > build/modular/payload/public/update-test.txt
           python3 windows/modular/package.py build/modular/payload build/modular/fixture "$ARCH" "$((sequence + 1))" "$key" build/modular/native/EduPixel.exe --previous "build/modular/output/assets/manifest-$ARCH.txt"
           mv "build/modular/fixture/EduPixel-Update-$ARCH.epupdate" build/modular/output/fixture.epupdate
@@ -280,7 +284,7 @@ jobs:
           python -c "import shutil; shutil.make_archive('build/modular/release/EduPixel-Modular-$env:ARCH','zip','build/modular/distribution')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType File "$root\installed.mode" | Out-Null
-          & $env:ISCC "/DSourceRoot=$root" "/DBuildArch=$env:ARCH" "/DBuildVersion=0.0.$env:GITHUB_RUN_NUMBER" "/O$($out.FullName)" windows/modular/setup.iss
+          & $env:ISCC "/DSourceRoot=$root" "/DBuildArch=$env:ARCH" "/DBuildVersion=0.1.$env:GITHUB_RUN_NUMBER" "/O$($out.FullName)" windows/modular/setup.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item "$root\installed.mode"
           Get-ChildItem $out.FullName -File | ForEach-Object {
@@ -311,11 +315,12 @@ jobs:
         run: |
           $root = (Resolve-Path build/modular/distribution).Path
           $current = Get-Content "$root\current.txt" -Raw
+          Copy-Item build/modular/test-trust.der "$root\trust.der" -Force
+          Copy-Item build/modular/test-manifest.sig "$root\versions\$current\manifest.sig" -Force
           python windows/modular/test-update.py "$root" build/modular/fixture.epupdate "$root\versions\$current\runtime\bin\java.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python windows/portable/smoke.py "$root" --desktop --modular
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item build/modular/fixture.epupdate "build/modular/release/EduPixel-Test-Frontend-Patch-$env:ARCH.epupdate"
       - name: Assemble full offline update from verified module assets
         run: python windows/modular/offline-bundle.py build/modular/assets "$env:ARCH" "build/modular/release/EduPixel-Update-$env:ARCH.epupdate"
       - uses: actions/upload-artifact@v4
@@ -346,10 +351,37 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           overwrite: true
-      - uses: actions/upload-artifact@v4
+
+  publish-beta:
+    needs: smoke-and-installer
+    if: github.ref == 'refs/heads/test/windows-modular'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: edupixel-desktop-beta-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
         with:
-          name: edupixel-update-test-${{ matrix.arch }}
-          path: build/modular/release/EduPixel-Test-Frontend-Patch-${{ matrix.arch }}.epupdate
-          if-no-files-found: error
-          compression-level: 0
-          overwrite: true
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: edupixel-setup-tested-*
+          path: build/publish
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: edupixel-update-modules-*
+          path: build/publish
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: edupixel-offline-update-*
+          path: build/publish
+      - name: Test release publication protocol
+        run: python windows/modular/test-publish.py
+      - name: Publish verified beta release and advance update channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python windows/modular/publish.py build/publish "$GITHUB_RUN_NUMBER" "$GITHUB_SHA"

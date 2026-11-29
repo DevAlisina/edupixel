@@ -15,7 +15,7 @@ public final class Updater {
     private static final List<String> MODULES = List.of(
             "launcher", "backend", "frontend", "desktop-host", "chromium", "runtime", "updater");
     private static final String FEED =
-            "https://github.com/DevAlisina/edupixel/releases/download/desktop-experimental/";
+            "https://github.com/DevAlisina/edupixel/releases/download/";
     private static final int MAX_MANIFEST = 4 * 1024 * 1024;
     private static final long MAX_MODULE = 2L * 1024 * 1024 * 1024;
     private static final Logger LOG = Logger.getLogger("EduPixel.Updater");
@@ -151,9 +151,34 @@ public final class Updater {
     }
     Source online(String arch) {
         return new Source() {
-            public byte[] manifest() throws Exception { return limited(download("manifest-" + arch + ".txt"), MAX_MANIFEST); }
-            public byte[] signature() throws Exception { return limited(download("manifest-" + arch + ".sig"), 64); }
-            public InputStream module(String hash) throws Exception { return download(hash + ".zip"); }
+            private Manifest target;
+
+            private Manifest target() throws Exception {
+                if (target != null) return target;
+                Map<String, byte[]> entries = new HashMap<>();
+                try (var zip = new ZipInputStream(download("desktop-experimental/channel.epmeta"))) {
+                    for (ZipEntry entry; (entry = zip.getNextEntry()) != null;) {
+                        String name = entry.getName();
+                        if (entry.isDirectory() || !name.matches("manifest-(x86|x64)\\.(txt|sig)")
+                                || entries.containsKey(name)) throw new IOException("Invalid channel metadata");
+                        int limit = name.endsWith(".sig") ? 64 : MAX_MANIFEST;
+                        byte[] bytes = zip.readNBytes(limit + 1);
+                        if (bytes.length > limit) throw new IOException("Channel metadata exceeds size limit");
+                        entries.put(name, bytes);
+                    }
+                }
+                if (entries.size() != 4) throw new IOException("Incomplete channel metadata");
+                target = verify(entries.get("manifest-" + arch + ".txt"), entries.get("manifest-" + arch + ".sig"));
+                if (!target.arch.equals(arch) || target.sequence % 2 != 0)
+                    throw new IOException("Invalid beta release");
+                return target;
+            }
+
+            public byte[] manifest() throws Exception { return target().bytes; }
+            public byte[] signature() throws Exception { return target().signature; }
+            public InputStream module(String hash) throws Exception {
+                return download("desktop-v0.1." + target().sequence / 2 + "-beta/" + hash + ".zip");
+            }
         };
     }
     static boolean safePath(String name) {

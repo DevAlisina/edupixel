@@ -1,7 +1,8 @@
 # Windows modular distribution (experimental)
 
 The experimental workflow builds on the existing CEF 109 and bundled Liberica
-runtime pipeline. It does not publish releases or modify the stable workflow.
+runtime pipeline. It publishes beta releases after both architecture matrices pass;
+it does not modify the stable workflow.
 Both Windows architectures use the same Java 21-compatible updater.
 
 ## Layout
@@ -79,15 +80,18 @@ It does not automatically roll back application databases.
 Format 1 experimental installations require a fresh installation of format 2;
 their original updater cannot parse the new inventory. Preserve the data folder.
 Offline bundles use the `.epupdate` extension. They can contain all modules or
-only the modules absent from a specified previous manifest. The online client
-uses the architecture-specific manifest and content-addressed assets of the
-reserved `desktop-experimental` release channel. The channel is intentionally
-not published by this workflow.
+only the modules absent from a specified previous manifest. The online client reads `channel.epmeta` from the reserved
+`desktop-experimental` prerelease. This ZIP contains both architectures' signed
+manifests and signatures. The verified even sequence identifies the versioned
+beta release from which all modules are downloaded; the channel is not an asset
+store.
 
-For cross-run testing, configure the repository Actions secret
-`EDUPIXEL_UPDATE_PRIVATE_KEY` with a dedicated Ed25519 PEM key. Without this
-secret, CI generates a new ephemeral key for each architecture and run; only
-same-run fixture updates are trusted. Never commit or upload private keys.
+Configure the repository Actions secret `EDUPIXEL_UPDATE_PRIVATE_KEY` with a
+dedicated Ed25519 PEM key. Beta builds fail if the signing key is absent. The
+synthetic regression fixture is signed with an independent ephemeral key and
+only applied to the CI test copy after building and testing the installer.
+It is not published as an update for real installations. Never commit or upload
+private keys.
 The initial installer is the trust bootstrap and must be distributed through
 a trusted channel. Authenticode signing of EduPixel's own binaries and
 production key management are separate release requirements.
@@ -100,8 +104,31 @@ and CEF lifecycle, compiles the pinned verified Inno Setup distribution,
 tests silent installation and uninstallation, and exercises a signed
 one-module update with signature/hash corruption, installed-file corruption,
 hard-link verification, locked execution-dependency isolation and replay
-rejection. Installer, portable, full offline
-update, module assets and small test patch are uploaded separately for each
-architecture. Intermediate build artifacts expire after three days.
-Artifacts are published only to GitHub Actions. Windows 7 SP1 runtime
-verification must still be performed on actual legacy machines.
+rejection. Installer, portable, full offline update and module assets are uploaded
+separately for each architecture. Intermediate build artifacts expire after
+three days. Windows 7 SP1 runtime verification must still be performed on
+actual legacy machines.
+
+## Beta releases
+
+The workflow run number N defines version `0.1.N-beta` and signed sequence
+`2*N`. Odd sequences are reserved for the isolated CI fixture. The installer
+uses numeric version `0.1.N`. After both architecture smoke jobs succeed, a
+serialized publication job verifies signatures and archive hashes, creates
+`desktop-v0.1.N-beta` with the installers, full offline updates and module
+assets, and only then replaces the single channel metadata asset. A newer
+channel cannot be overwritten by an older run. The online client never mixes
+modules from different versions. Replacing the channel asset can cause a
+brief unavailable period; retry the check after publication completes.
+
+From the second published beta onward, the publisher also creates a small
+signed offline patch from the preceding channel manifest. The full offline
+bundle remains available to installations that skipped a beta or have damaged
+files. Versioned assets are never overwritten. If publication fails after the
+versioned release is created, inspect the existing release and channel before
+retrying; a new workflow run can publish a higher version. Retain versioned
+releases while clients may still be downloading from them. The channel release
+must permit asset replacement, while versioned releases can be immutable.
+
+This is the beta channel only. Stable channel policy, production key rotation,
+bootstrap migration and database-aware rollback are not yet implemented.
