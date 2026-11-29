@@ -1,8 +1,7 @@
 """Validate signed incremental updates and fail-closed activation."""
 import argparse
-import hashlib
+import os
 from pathlib import Path
-import shutil
 import subprocess
 import zipfile
 
@@ -46,14 +45,29 @@ def main():
             run(bad, False)
             assert pointer.read_text() == before
             bad.unlink()
+    assert not (root / "modules").exists(), "Redundant module cache in distribution"
+    backend = current / "edupixel.jar"
+    original = backend.read_bytes()
+    try:
+        backend.write_bytes(b"corrupt installed backend")
+        run(args.update, False)
+        assert pointer.read_text() == before
+    finally:
+        backend.write_bytes(original)
     output = run(args.update, True)
     assert output.count("Downloaded ") == 1 and output.count("Reused ") == 6
     after = pointer.read_text()
     assert after != before and current.is_dir()
     assert (root / "versions" / after / "public" / "update-test.txt").read_text() == "next"
+    activated = root / "versions" / after
+    assert not (root / "modules").exists()
+    assert not list(root.glob("download-*.part"))
+    for name in ("desktop/libcef.dll", "runtime/bin/java.exe", "edupixel.jar"):
+        assert os.path.samefile(current / name, activated / name), f"Expected hard link: {name}"
+    assert not os.path.samefile(current / "public/login.html", activated / "public/login.html")
     run(args.update, False)
     assert pointer.read_text() == after
-    print("Verified signature, corruption rejection, incremental acquisition, atomic activation and replay rejection")
+    print("Verified signature, corruption rejection, incremental acquisition, atomic activation, hard-link reuse, installed corruption and replay rejection")
 
 
 if __name__ == "__main__":

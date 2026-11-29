@@ -37,7 +37,8 @@ def build(source, out, arch, sequence, key, bootstrap, previous=None):
         "runtime": list((source / "runtime").rglob("*")),
         "updater": [source / "updater.jar"],
     }
-    lines = ["EDUPIXEL-MODULAR-1", arch, str(sequence)]
+    lines = ["EDUPIXEL-MODULAR-2", arch, str(sequence)]
+    inventory = []
     archives = []
     for name in MODULES:
         files = [p for p in groups[name] if p.is_file()]
@@ -49,36 +50,44 @@ def build(source, out, arch, sequence, key, bootstrap, previous=None):
         dest = assets / (sha + ".zip")
         temp.rename(dest)
         lines.append(f"{name} {sha} {dest.stat().st_size}")
+        for file in sorted(files):
+            relative = file.relative_to(source).as_posix()
+            if any(c in relative for c in "\t\r\n"):
+                raise ValueError(f"Invalid inventory path: {relative}")
+            inventory.append(f"{name}\t{digest(file)}\t{file.stat().st_size}\t{relative}")
         archives.append(dest)
     manifest = assets / f"manifest-{arch}.txt"
     signature = assets / f"manifest-{arch}.sig"
-    manifest.write_bytes(("\n".join(lines) + "\n").encode("ascii"))
+    manifest.write_bytes(("\n".join(lines + inventory) + "\n").encode("utf-8"))
     subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", str(key),
                     "-in", str(manifest), "-out", str(signature)], check=True)
     old = set()
     if previous:
-        old = {line.split()[1] for line in previous.read_text().splitlines()[3:]}
-    with zipfile.ZipFile(out / f"EduPixel-Update-{arch}.epupdate", "w") as z:
-        z.write(manifest, "manifest.txt")
-        z.write(signature, "manifest.sig")
-        for file in archives:
-            if file.stem not in old:
-                z.write(file, file.name)
+        old = {line.split()[1] for line in previous.read_text(encoding="utf-8").splitlines()[3:3 + len(MODULES)]}
     if previous:
+        with zipfile.ZipFile(out / f"EduPixel-Update-{arch}.epupdate", "w") as z:
+            z.write(manifest, "manifest.txt")
+            z.write(signature, "manifest.sig")
+            for file in archives:
+                if file.stem not in old:
+                    z.write(file, file.name)
         return
     root = out / "distribution"
     release = root / "versions" / digest(manifest)
-    shutil.copytree(source, release)
+    release.mkdir(parents=True)
+    for name in MODULES:
+        for file in groups[name]:
+            if file.is_file():
+                target = release / file.relative_to(source)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(file, target)
     shutil.copy2(manifest, release / "manifest.txt")
     shutil.copy2(signature, release / "manifest.sig")
     (root / "current.txt").write_bytes(digest(manifest).encode("ascii"))
     shutil.copy2(bootstrap, root / "EduPixel.exe")
     subprocess.run(["openssl", "pkey", "-in", str(key), "-pubout", "-outform", "DER",
                     "-out", str(root / "trust.der")], check=True)
-    cache = root / "modules"
-    cache.mkdir()
-    for file in archives:
-        shutil.copy2(file, cache / file.name)
+
 
 
 def main():

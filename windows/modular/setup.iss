@@ -47,7 +47,7 @@ Filename: "{app}\EduPixel.exe"; Description: "Launch EduPixel"; Flags: nowait po
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\versions"
-Type: filesandordirs; Name: "{app}\modules"
+Type: files; Name: "{app}\download-*.part"
 Type: files; Name: "{app}\session.lock"
 Type: files; Name: "{app}\current.txt"
 

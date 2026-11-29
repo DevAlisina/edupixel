@@ -234,7 +234,8 @@ jobs:
           name: edupixel-modular-build-${{ matrix.arch }}
           path: build/modular/output/
           if-no-files-found: error
-          compression-level: 0
+          compression-level: 6
+          retention-days: 3
           overwrite: true
 
   smoke-and-installer:
@@ -249,6 +250,9 @@ jobs:
       ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
           name: edupixel-modular-build-${{ matrix.arch }}
@@ -277,7 +281,10 @@ jobs:
           & $env:ISCC "/DSourceRoot=$root" "/DBuildArch=$env:ARCH" "/DBuildVersion=0.0.$env:GITHUB_RUN_NUMBER" "/O$($out.FullName)" windows/modular/setup.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item "$root\installed.mode"
-          Copy-Item "build/modular/EduPixel-Update-$env:ARCH.epupdate" $out
+          Get-ChildItem $out.FullName -File | ForEach-Object {
+            Write-Host "$($_.Name): $($_.Length) bytes"
+          }
+
       - name: Verify installer, shortcuts and uninstall data retention
         shell: pwsh
         run: |
@@ -286,6 +293,7 @@ jobs:
           $p = Start-Process $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $target + '"')) -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Installation failed: $($p.ExitCode)" }
           if (!(Test-Path "$target\installed.mode") -or !(Test-Path "$target\EduPixel.exe")) { throw 'Installation incomplete' }
+          if (Test-Path "$target\modules") { throw 'Redundant module cache in installation' }
           python windows/portable/smoke.py "$target" --modular --desktop --installed
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $data = Join-Path $env:LOCALAPPDATA 'EduPixel-experimental-data\school.db'
@@ -302,12 +310,40 @@ jobs:
           python windows/portable/smoke.py "$root" --desktop --modular
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item build/modular/fixture.epupdate "build/modular/release/EduPixel-Test-Frontend-Patch-$env:ARCH.epupdate"
+      - name: Assemble full offline update from verified module assets
+        run: python windows/modular/offline-bundle.py build/modular/assets "$env:ARCH" "build/modular/release/EduPixel-Update-$env:ARCH.epupdate"
       - uses: actions/upload-artifact@v4
         with:
-          name: edupixel-modular-tested-${{ matrix.arch }}
-          path: |
-            build/modular/release/
-            build/modular/assets/
+          name: edupixel-setup-tested-${{ matrix.arch }}
+          path: build/modular/release/EduPixel-Setup-${{ matrix.arch }}.exe
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edupixel-portable-tested-${{ matrix.arch }}
+          path: build/modular/release/EduPixel-Modular-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edupixel-update-modules-${{ matrix.arch }}
+          path: build/modular/assets/
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edupixel-offline-update-${{ matrix.arch }}
+          path: build/modular/release/EduPixel-Update-${{ matrix.arch }}.epupdate
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edupixel-update-test-${{ matrix.arch }}
+          path: build/modular/release/EduPixel-Test-Frontend-Patch-${{ matrix.arch }}.epupdate
           if-no-files-found: error
           compression-level: 0
           overwrite: true

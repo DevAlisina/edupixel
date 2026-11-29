@@ -10,7 +10,6 @@ Both Windows architectures use the same Java 21-compatible updater.
 EduPixel.exe
 current.txt
 trust.der
-modules/<sha256>.zip
 versions/<manifest-sha256>/EduPixelLauncher.exe
 versions/<manifest-sha256>/edupixel.jar
 versions/<manifest-sha256>/public/
@@ -28,20 +27,29 @@ Uninstall removes the application but leaves that data directory intact.
 
 ## Update protocol
 
-The manifest has a versioned format, architecture, monotonically increasing
-sequence and a fixed module inventory, with SHA-256 and compressed length for
-each module. An Ed25519 signature covers the exact manifest bytes. The initial
-distribution contains the trusted public key in DER format. Updates never
-replace that key or the bootstrap; changing either requires a new installer.
+Manifest format 2 records architecture, a monotonically increasing sequence,
+SHA-256 and compressed length for every module, and SHA-256, length and path
+for each installed file. An Ed25519 signature covers the exact manifest bytes.
+The initial distribution contains the trusted public key in DER format.
+Updates never replace that key or the bootstrap.
 
-ZIP modules are content-addressed. The updater validates existing cached
-archives before reuse, fetches only missing or invalid modules, extracts the
-complete verified release to a staging directory and atomically replaces
-`current.txt` only after all required files exist. It retains the preceding
-release and its modules and attempts to clean up older releases after activation.
-This uses additional disk space in exchange for small downloads and safe
-activation. It does not automatically roll back application databases.
+Module ZIPs are content-addressed distribution assets, not an installed cache.
+The updater validates the installed files against the signed target inventory
+before reusing a module. Unchanged, verified files are hard-linked into the
+new release on supported file systems, with a normal copy as a fallback.
+Only missing, modified or damaged modules are downloaded. Archives are
+verified before extraction and discarded afterward. The updater rejects
+unexpected paths, missing files and size/hash mismatches and atomically
+replaces `current.txt` only after staging succeeds.
 
+The active and immediately preceding release remain available without keeping
+duplicate physical copies of unchanged files on NTFS. Release files must
+remain immutable: application data, logs and browser profiles must stay outside
+the version directories. The updater never modifies a linked file in place.
+It does not automatically roll back application databases.
+
+Format 1 experimental installations require a fresh installation of format 2;
+their original updater cannot parse the new inventory. Preserve the data folder.
 Offline bundles use the `.epupdate` extension. They can contain all modules or
 only the modules absent from a specified previous manifest. The online client
 uses the architecture-specific manifest and content-addressed assets of the
@@ -62,6 +70,9 @@ The matrix builds x86/x64 launcher and CEF artifacts, reuses verified compiler
 outputs and archives via caches, assembles packages, tests the actual server
 and CEF lifecycle, compiles the pinned verified Inno Setup distribution,
 tests silent installation and uninstallation, and exercises a signed
-one-module update with signature/hash corruption and replay rejection.
+one-module update with signature/hash corruption, installed-file corruption,
+hard-link verification and replay rejection. Installer, portable, full offline
+update, module assets and small test patch are uploaded separately for each
+architecture. Intermediate build artifacts expire after three days.
 Artifacts are published only to GitHub Actions. Windows 7 SP1 runtime
 verification must still be performed on actual legacy machines.

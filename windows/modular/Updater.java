@@ -15,13 +15,15 @@ public final class Updater {
             "launcher", "backend", "frontend", "desktop-host", "chromium", "runtime", "updater");
     private static final String FEED =
             "https://github.com/DevAlisina/edupixel-test/releases/download/desktop-experimental/";
+    private static final int MAX_MANIFEST = 4 * 1024 * 1024;
     private static final long MAX_MODULE = 2L * 1024 * 1024 * 1024;
     private final Path root;
     private final PublicKey key;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30))
             .followRedirects(HttpClient.Redirect.NORMAL).build();
 
-    record Module(String name, String hash, long size) {}
+    record FileEntry(String path, String hash, long size) {}
+    record Module(String name, String hash, long size, List<FileEntry> files) {}
     record Manifest(String arch, long sequence, List<Module> modules, byte[] bytes, byte[] signature) {}
     interface Source extends AutoCloseable {
         byte[] manifest() throws Exception;
@@ -56,15 +58,29 @@ public final class Updater {
         }
     }
     Manifest verify(byte[] bytes, byte[] sig) throws Exception {
-        if (bytes.length > 8192 || sig.length != 64) throw new IOException("Invalid metadata size");
+        if (bytes.length > MAX_MANIFEST || sig.length != 64) throw new IOException("Invalid metadata size");
         Signature verifier = Signature.getInstance("Ed25519");
         verifier.initVerify(key);
         verifier.update(bytes);
         if (!verifier.verify(sig)) throw new SignatureException("Update signature is invalid");
-        String[] lines = new String(bytes, StandardCharsets.US_ASCII).split("\n", -1);
-        if (lines.length != MODULES.size() + 4 || !lines[0].equals("EDUPIXEL-MODULAR-1")
+        String[] lines = new String(bytes, StandardCharsets.UTF_8).split("\n", -1);
+        if (lines.length <= MODULES.size() + 4 || !lines[0].equals("EDUPIXEL-MODULAR-2")
                 || !lines[1].matches("x86|x64") || !lines[2].matches("[1-9][0-9]{0,17}")
                 || !lines[lines.length - 1].isEmpty()) throw new IOException("Unsupported manifest");
+        Map<String, List<FileEntry>> inventory = new LinkedHashMap<>();
+        for (String name : MODULES) inventory.put(name, new ArrayList<>());
+        Set<String> seen = new HashSet<>();
+        for (int i = MODULES.size() + 3; i < lines.length - 1; i++) {
+            String[] fields = lines[i].split("\t", -1);
+            if (fields.length != 4 || !inventory.containsKey(fields[0])
+                    || !fields[1].matches("[0-9a-f]{64}") || !fields[2].matches("0|[1-9][0-9]{0,9}")
+                    || !safePath(fields[3]) || !belongs(fields[0], fields[3])
+                    || !seen.add(fields[3].toLowerCase(Locale.ROOT)))
+                throw new IOException("Invalid file inventory");
+            long size = Long.parseLong(fields[2]);
+            if (size > 8L * MAX_MODULE) throw new IOException("File exceeds size limit");
+            inventory.get(fields[0]).add(new FileEntry(fields[3], fields[1], size));
+        }
         List<Module> modules = new ArrayList<>();
         for (int i = 0; i < MODULES.size(); i++) {
             String[] fields = lines[i + 3].split(" ", -1);
@@ -72,8 +88,10 @@ public final class Updater {
                     || !fields[1].matches("[0-9a-f]{64}") || !fields[2].matches("[1-9][0-9]{0,9}"))
                 throw new IOException("Invalid module: " + MODULES.get(i));
             long size = Long.parseLong(fields[2]);
-            if (size > MAX_MODULE) throw new IOException("Module exceeds size limit");
-            modules.add(new Module(fields[0], fields[1], size));
+            List<FileEntry> files = inventory.get(fields[0]);
+            if (size > MAX_MODULE || files.isEmpty() || files.stream().mapToLong(FileEntry::size).sum() > 8L * MAX_MODULE)
+                throw new IOException("Invalid module size or inventory");
+            modules.add(new Module(fields[0], fields[1], size, List.copyOf(files)));
         }
         return new Manifest(lines[1], Long.parseLong(lines[2]), List.copyOf(modules), bytes, sig);
     }
@@ -93,7 +111,7 @@ public final class Updater {
                 if (item == null || item.isDirectory()) throw new IOException("Missing update entry: " + name);
                 return zip.getInputStream(item);
             }
-            public byte[] manifest() throws Exception { return limited(entry("manifest.txt"), 8192); }
+            public byte[] manifest() throws Exception { return limited(entry("manifest.txt"), MAX_MANIFEST); }
             public byte[] signature() throws Exception { return limited(entry("manifest.sig"), 64); }
             public InputStream module(String hash) throws Exception { return entry(hash + ".zip"); }
             public void close() throws IOException { zip.close(); }
@@ -111,60 +129,101 @@ public final class Updater {
     }
     Source online(String arch) {
         return new Source() {
-            public byte[] manifest() throws Exception { return limited(download("manifest-" + arch + ".txt"), 8192); }
+            public byte[] manifest() throws Exception { return limited(download("manifest-" + arch + ".txt"), MAX_MANIFEST); }
             public byte[] signature() throws Exception { return limited(download("manifest-" + arch + ".sig"), 64); }
             public InputStream module(String hash) throws Exception { return download(hash + ".zip"); }
         };
     }
-    static boolean valid(Path path, Module mod) throws Exception {
-        return Files.isRegularFile(path) && Files.size(path) == mod.size && digest(path).equals(mod.hash);
-    }
-    Path acquire(Module mod, Source source) throws Exception {
-        Path cache = root.resolve("modules");
-        Files.createDirectories(cache);
-        Path target = cache.resolve(mod.hash + ".zip");
-        if (valid(target, mod)) {
-            System.out.println("Reused " + mod.name);
-            return target;
+    static boolean safePath(String name) {
+        if (name.isEmpty() || name.indexOf('\\') >= 0 || name.startsWith("/") ||
+                name.chars().anyMatch(c -> c < 32 || "<>:\"|?*".indexOf(c) >= 0)) return false;
+        for (String part : name.split("/", -1)) {
+            if (part.isEmpty() || part.endsWith(".") || part.endsWith(" ")) return false;
+            String base = part.split("\\.", 2)[0].toUpperCase(Locale.ROOT);
+            if (base.matches("CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]")) return false;
         }
-        Path temp = Files.createTempFile(cache, "download-", ".part");
-        try {
-            try (InputStream in = source.module(mod.hash); OutputStream out = Files.newOutputStream(temp)) {
-                byte[] b = new byte[65536];
-                long total = 0;
-                for (int n; (n = in.read(b)) != -1;) {
-                    if ((total += n) > mod.size) throw new IOException("Module exceeds signed size");
-                    out.write(b, 0, n);
-                }
-            }
-            if (!valid(temp, mod)) throw new IOException("Module hash mismatch: " + mod.name);
-            Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            System.out.println("Downloaded " + mod.name + " (" + mod.size + " bytes)");
-            return target;
-        } finally { Files.deleteIfExists(temp); }
+        return true;
     }
-    static void extract(Path archive, Path stage, Set<String> seen) throws Exception {
+    static boolean belongs(String module, String name) {
+        return switch (module) {
+            case "launcher" -> name.equals("EduPixelLauncher.exe");
+            case "backend" -> name.equals("edupixel.jar");
+            case "frontend" -> name.startsWith("public/");
+            case "desktop-host" -> name.equals("desktop/EduPixelDesktop.exe");
+            case "chromium" -> name.startsWith("desktop/") && !name.equalsIgnoreCase("desktop/EduPixelDesktop.exe");
+            case "runtime" -> name.startsWith("runtime/");
+            case "updater" -> name.equals("updater.jar");
+            default -> false;
+        };
+    }
+    static boolean valid(Path path, long size, String hash) throws Exception {
+        return Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
+                && Files.size(path) == size && digest(path).equals(hash);
+    }
+    static boolean reusable(Path active, Module module) throws Exception {
+        Path realActive = active.toRealPath();
+        for (FileEntry entry : module.files) {
+            Path file = active.resolve(entry.path);
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return false;
+            Path realFile = file.toRealPath();
+            if (!realFile.startsWith(realActive)
+                    || !file.toRealPath(LinkOption.NOFOLLOW_LINKS).equals(realFile)
+                    || !valid(file, entry.size, entry.hash)) return false;
+        }
+        return true;
+    }
+    static void reuse(Path active, Path stage, Module module) throws Exception {
+        for (FileEntry entry : module.files) {
+            Path from = active.resolve(entry.path), to = stage.resolve(entry.path);
+            Files.createDirectories(to.getParent());
+            try {
+                Files.createLink(to, from);
+            } catch (IOException | UnsupportedOperationException e) {
+                Files.copy(from, to);
+            }
+            if (!valid(to, entry.size, entry.hash)) throw new IOException("Reused file changed: " + entry.path);
+        }
+        System.out.println("Reused " + module.name);
+    }
+    static void transfer(InputStream in, OutputStream out, long size) throws IOException {
+        byte[] buffer = new byte[65536];
+        long total = 0;
+        for (int n; (n = in.read(buffer)) != -1;) {
+            if ((total += n) > size) throw new IOException("Data exceeds signed size");
+            out.write(buffer, 0, n);
+        }
+        if (total != size) throw new IOException("Unexpected data length");
+    }
+    void downloadModule(Module module, Source source, Path stage) throws Exception {
+        Path temp = Files.createTempFile(root, "download-", ".part");
+        try {
+            try (InputStream in = source.module(module.hash); OutputStream out = Files.newOutputStream(temp)) {
+                transfer(in, out, module.size);
+            }
+            if (!valid(temp, module.size, module.hash))
+                throw new IOException("Module hash mismatch: " + module.name);
+            extract(temp, stage, module);
+            System.out.println("Downloaded " + module.name + " (" + module.size + " bytes)");
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+    static void extract(Path archive, Path stage, Module module) throws Exception {
+        Map<String, FileEntry> expected = new HashMap<>();
+        for (FileEntry entry : module.files) expected.put(entry.path, entry);
         try (ZipInputStream zip = new ZipInputStream(Files.newInputStream(archive))) {
-            long total = 0;
             for (ZipEntry e; (e = zip.getNextEntry()) != null;) {
-                String name = e.getName();
-                if (e.isDirectory() || name.contains("\\") || name.contains(":") || name.startsWith("/")
-                        || Arrays.stream(name.split("/", -1)).anyMatch(p -> p.isEmpty() || p.equals(".")
-                        || p.equals("..") || p.endsWith(".") || p.endsWith(" ")))
-                    throw new IOException("Unsafe archive path: " + name);
-                Path file = stage.resolve(name).normalize();
-                if (!file.startsWith(stage) || !seen.add(name.toLowerCase(Locale.ROOT)))
-                    throw new IOException("Overlapping archive path: " + name);
+                FileEntry entry = expected.remove(e.getName());
+                if (e.isDirectory() || entry == null) throw new IOException("Unexpected archive entry: " + e.getName());
+                Path file = stage.resolve(entry.path);
                 Files.createDirectories(file.getParent());
                 try (OutputStream out = Files.newOutputStream(file, StandardOpenOption.CREATE_NEW)) {
-                    byte[] buffer = new byte[65536];
-                    for (int n; (n = zip.read(buffer)) != -1;) {
-                        if ((total += n) > 8L * MAX_MODULE) throw new IOException("Expanded module too large");
-                        out.write(buffer, 0, n);
-                    }
+                    transfer(zip, out, entry.size);
                 }
+                if (!valid(file, entry.size, entry.hash)) throw new IOException("File hash mismatch: " + entry.path);
             }
         }
+        if (!expected.isEmpty()) throw new IOException("Missing archive files: " + module.name);
     }
     static void deleteTree(Path path) throws IOException {
         if (!Files.exists(path)) return;
@@ -184,8 +243,11 @@ public final class Updater {
         Path stage = Files.createTempDirectory(versions, "staging-");
         Path pointer = Files.createTempFile(root, "current-", ".tmp");
         try {
-            Set<String> seen = new HashSet<>();
-            for (Module module : next.modules) extract(acquire(module, source), stage, seen);
+            Path active = versions.resolve(oldId);
+            for (Module module : next.modules) {
+                if (reusable(active, module)) reuse(active, stage, module);
+                else downloadModule(module, source, stage);
+            }
             for (String required : List.of("EduPixelLauncher.exe", "edupixel.jar", "public/login.html",
                     "desktop/EduPixelDesktop.exe", "desktop/libcef.dll", "runtime/bin/java.exe",
                     "runtime/bin/javaw.exe", "updater.jar"))
@@ -199,7 +261,7 @@ public final class Updater {
                     StandardCopyOption.REPLACE_EXISTING);
             System.out.println("Activated " + id);
             try {
-                prune(old, next, oldId, id);
+                prune(oldId, id);
             } catch (IOException e) {
                 System.err.println("Cleanup deferred: " + e);
             }
@@ -208,21 +270,12 @@ public final class Updater {
             Files.deleteIfExists(pointer);
         }
     }
-    void prune(Manifest old, Manifest next, String oldId, String id) throws IOException {
-        Set<String> keep = new HashSet<>();
-        for (Manifest manifest : List.of(old, next))
-            for (Module module : manifest.modules) keep.add(module.hash + ".zip");
+    void prune(String oldId, String id) throws IOException {
         try (var files = Files.list(root.resolve("versions"))) {
             for (Path path : files.toList()) {
                 String name = path.getFileName().toString();
-                if (name.matches("[0-9a-f]{64}") && !name.equals(oldId) && !name.equals(id))
-                    deleteTree(path);
-            }
-        }
-        try (var files = Files.list(root.resolve("modules"))) {
-            for (Path path : files.toList()) {
-                String name = path.getFileName().toString();
-                if (name.matches("[0-9a-f]{64}\\.zip") && !keep.contains(name)) Files.delete(path);
+                if ((name.matches("[0-9a-f]{64}") && !name.equals(oldId) && !name.equals(id))
+                        || name.startsWith("staging-")) deleteTree(path);
             }
         }
     }
