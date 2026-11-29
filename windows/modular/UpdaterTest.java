@@ -1,0 +1,110 @@
+import java.io.*;
+import java.nio.file.*;
+import java.security.KeyPairGenerator;
+import java.util.*;
+
+public final class UpdaterTest {
+    static void require(boolean value, String message) {
+        if (!value) throw new AssertionError(message);
+    }
+
+    static void testTransfer(boolean resume) throws Exception {
+        byte[] data = new byte[200000];
+        new Random(42).nextBytes(data);
+        var module = new Updater.Module("backend", Updater.digest(data), data.length, List.of());
+        Path temp = Files.createTempFile("edupixel-transfer-", ".part");
+        List<Long> offsets = new ArrayList<>();
+        try {
+            Updater.Source source = new Updater.Source() {
+                public byte[] manifest() { throw new UnsupportedOperationException(); }
+                public byte[] signature() { throw new UnsupportedOperationException(); }
+                public InputStream module(String hash) { throw new UnsupportedOperationException(); }
+                public boolean network() { return true; }
+                public Updater.Download openModule(Updater.Module m, long offset) {
+                    offsets.add(offset);
+                    if (offsets.size() == 1)
+                        return new Updater.Download(new ByteArrayInputStream(data, 0, 70000), 0);
+                    int start = resume ? (int) offset : 0;
+                    return new Updater.Download(new ByteArrayInputStream(data, start, data.length - start), start);
+                }
+            };
+            List<Updater.Progress> progress = new ArrayList<>();
+            Updater.receive(temp, module, source, progress::add, 0, data.length);
+            require(offsets.equals(List.of(0L, 70000L)), "Incorrect retry offset");
+            require(Arrays.equals(data, Files.readAllBytes(temp)), "Transfer mismatch");
+            require(progress.stream().allMatch(p -> p.completed() <= p.total()), "Invalid progress");
+            Updater.Observer cancelled = new Updater.Observer() {
+                public void update(Updater.Progress progress) {}
+                public boolean cancelled() { return true; }
+            };
+            try {
+                Updater.receive(temp, module, source, cancelled, 0, data.length);
+                throw new AssertionError("Cancellation ignored");
+            } catch (Updater.Cancelled expected) {}
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+
+    static void testActivationCleanup() throws Exception {
+        Path root = Files.createTempDirectory("edupixel-recovery-");
+        try {
+            Files.write(root.resolve("trust.der"), KeyPairGenerator.getInstance("Ed25519")
+                    .generateKeyPair().getPublic().getEncoded());
+            Path versions = Files.createDirectory(root.resolve("versions"));
+            Path stage = Files.createDirectory(versions.resolve("staging-123"));
+            Files.writeString(stage.resolve("partial"), "incomplete");
+            Files.writeString(root.resolve("download-123.part"), "incomplete");
+            Files.writeString(root.resolve("current-123.tmp"), "incomplete");
+            Path backupStage = Files.createDirectories(Recovery.backups(root).resolve("staging-123"));
+            Path data = Recovery.dataRoot(root).resolve("school.db");
+            Files.writeString(data, "persistent");
+            String id = "a".repeat(64);
+            Updater.writePointer(root, "current.txt", id);
+            new Updater(root).cleanupInterrupted();
+            require(Files.readString(root.resolve("current.txt")).equals(id), "Active version changed");
+            require(Files.readString(data).equals("persistent"), "Data changed");
+            require(!Files.exists(stage) && !Files.exists(backupStage)
+                    && !Files.exists(root.resolve("download-123.part"))
+                    && !Files.exists(root.resolve("current-123.tmp")), "Interrupted artifacts remain");
+            Updater.writePointer(root, "current.txt", "b".repeat(64));
+            require(Files.readString(root.resolve("current.txt")).equals("b".repeat(64)), "Activation failed");
+        } finally {
+            Updater.deleteTree(root);
+        }
+    }
+
+    static void testDataSessionAndBackupEstimate() throws Exception {
+        Path root = Files.createTempDirectory("edupixel-data-session-");
+        try {
+            Path data = Recovery.dataRoot(root);
+            Path lock = DataSession.forInstallation(root);
+            require(lock.equals(DataSession.forData(data)), "Server and updater lock paths differ");
+            require(Recovery.backupBytes(root) == 0, "Unexpected empty data backup estimate");
+            try (DataSession session = DataSession.acquire(lock)) {
+                try (DataSession competing = DataSession.acquire(lock)) {
+                    throw new AssertionError("Concurrent data session admitted");
+                } catch (IOException expected) {}
+                Files.write(data.resolve("school.db"), new byte[1024]);
+                Files.write(data.resolve("school.db-wal"), new byte[512]);
+                Path photos = Files.createDirectories(data.resolve("data/student-photos"));
+                Files.write(photos.resolve("student.jpg"), new byte[256]);
+                require(Recovery.backupBytes(root) == 16L * 1024 * 1024 + 2 * (1024 + 512) + 256,
+                        "Backup estimate omitted database, WAL, photos or working space");
+            }
+            try (DataSession session = DataSession.acquire(lock)) {
+                require(Files.exists(lock), "Lock file unexpectedly removed");
+            }
+        } finally {
+            Updater.deleteTree(root);
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        testTransfer(true);
+        testTransfer(false);
+        testActivationCleanup();
+        testDataSessionAndBackupEstimate();
+        System.out.println("Verified interrupted transfer, range resume, cancellation, atomic pointer replacement, interrupted cleanup, exclusive data sessions and backup space estimates.");
+    }
+}

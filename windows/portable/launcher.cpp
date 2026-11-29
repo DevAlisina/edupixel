@@ -7,6 +7,10 @@
 #include <iphlpapi.h>
 #include <ws2tcpip.h>
 #include <shellapi.h>
+#ifdef EDUPIXEL_MODULAR
+#include <shlobj.h>
+#include "../modular/deployment.h"
+#endif
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -18,6 +22,19 @@ constexpr int StartServer = 101, Stop = 102, Open = 103;
 HWND window, logBox, stopButton, openButton, portBox, addressBox;
 HFONT addressFont;
 std::wstring exePath, payloadRoot;
+#ifdef EDUPIXEL_MODULAR
+std::wstring installationRoot, dataRoot, logsRoot;
+bool logWriteFailed = false;
+HANDLE updateCheck = nullptr;
+#endif
+
+std::wstring dataDirectory() {
+#ifdef EDUPIXEL_MODULAR
+    return dataRoot;
+#else
+    return exePath.substr(0, exePath.find_last_of(L"\\/") + 1) + L"EduPixel-data";
+#endif
+}
 std::vector<std::wstring> extractedFiles, extractedDirectories;
 int activePort;
 HANDLE child = nullptr, inputWrite = nullptr, outputRead = nullptr;
@@ -25,6 +42,11 @@ bool stopping = false, closing = false;
 ULONGLONG deadline = 0, nextWifi = 0;
 std::string pending;
 std::wstring url;
+#ifdef EDUPIXEL_DESKTOP
+HANDLE desktop = nullptr;
+DWORD desktopPid = 0;
+ULONGLONG desktopDeadline = 0;
+#endif
 
 void log(const std::wstring& line) {
     SYSTEMTIME now;
@@ -32,6 +54,22 @@ void log(const std::wstring& line) {
     wchar_t time[24];
     wsprintfW(time, L"[%02u:%02u:%02u] ", now.wHour, now.wMinute, now.wSecond);
     const std::wstring message = time + line + L"\r\n";
+#ifdef EDUPIXEL_MODULAR
+    if (!logsRoot.empty()) {
+        std::wstring stamped = std::to_wstring(now.wYear) + L"-";
+        wchar_t date[16];
+        wsprintfW(date, L"%02u-%02u ", now.wMonth, now.wDay);
+        stamped += date + message;
+        if (!deployment::appendLog(logsRoot + L"\\launcher.log", stamped) && !logWriteFailed) {
+            logWriteFailed = true;
+            SetWindowTextW(window, L"EduPixel (log write failed)");
+        }
+    }
+    if (GetWindowTextLengthW(logBox) > 128 * 1024) {
+        SendMessageW(logBox, EM_SETSEL, 0, 32 * 1024);
+        SendMessageW(logBox, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(L""));
+    }
+#endif
     SendMessageW(logBox, EM_SETSEL, -1, -1);
     SendMessageW(logBox, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(message.c_str()));
     SendMessageW(logBox, EM_SCROLLCARET, 0, 0);
@@ -64,16 +102,36 @@ std::wstring decode(const std::string& value) {
     if (n) MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), &result[0], n);
     return result;
 }
+#ifdef EDUPIXEL_DESKTOP
+BOOL CALLBACK closeDesktopWindow(HWND hwnd, LPARAM pid) {
+    DWORD owner = 0;
+    GetWindowThreadProcessId(hwnd, &owner);
+    if (owner == static_cast<DWORD>(pid)) PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    return TRUE;
+}
+void stopDesktop() {
+    if (!desktop) return;
+    if (!desktopDeadline) desktopDeadline = GetTickCount64() + 20000;
+    EnumWindows(closeDesktopWindow, static_cast<LPARAM>(desktopPid));
+}
+#endif
 void setIdle() {
     url.clear();
     activePort = 0;
     SetWindowTextW(addressBox, L"Wi-Fi address will appear after startup.");
     EnableWindow(portBox, TRUE);
+#ifdef EDUPIXEL_DESKTOP
+    EnableWindow(GetDlgItem(window, StartServer), desktop == nullptr);
+#else
     EnableWindow(GetDlgItem(window, StartServer), TRUE);
+#endif
     EnableWindow(stopButton, FALSE);
     EnableWindow(openButton, FALSE);
 }
 void stop() {
+#ifdef EDUPIXEL_DESKTOP
+    stopDesktop();
+#endif
     if (!child || stopping) return;
     stopping = true;
     closeHandle(inputWrite); // EOF tells the Java bridge to stop cleanly.
@@ -107,6 +165,9 @@ bool safeName(const std::wstring& name) {
 }
 
 void removePayload() {
+#ifdef EDUPIXEL_MODULAR
+    return;
+#endif
     for (const auto& file : extractedFiles) DeleteFileW(file.c_str());
     for (auto it = extractedDirectories.rbegin(); it != extractedDirectories.rend(); ++it)
         RemoveDirectoryW(it->c_str());
@@ -227,6 +288,104 @@ std::wstring quote(const std::wstring& arg) {
     return result + L"\"";
 }
 
+#ifdef EDUPIXEL_MODULAR
+void startUpdateCheck() {
+    const auto java = payloadRoot + L"\\runtime\\bin\\javaw.exe";
+    const auto jar = payloadRoot + L"\\updater.jar";
+    const auto command = quote(java) + L" -jar " + quote(jar) + L" " +
+                         quote(installationRoot) + L" --check-only";
+    std::vector<wchar_t> args(command.begin(), command.end());
+    args.push_back(0);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(java.c_str(), args.data(), nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW, nullptr, payloadRoot.c_str(), &si, &pi)) {
+        log(L"Unable to start update check: " + winError(GetLastError()));
+        return;
+    }
+    CloseHandle(pi.hThread);
+    updateCheck = pi.hProcess;
+}
+
+void pollUpdateCheck() {
+    if (!updateCheck || WaitForSingleObject(updateCheck, 0) != WAIT_OBJECT_0) return;
+    DWORD result = 1;
+    GetExitCodeProcess(updateCheck, &result);
+    closeHandle(updateCheck);
+    if (result == 10) {
+        SetWindowTextW(GetDlgItem(window, 106), L"Updates *");
+        log(L"A new EduPixel version is available. Open Updates to install it.");
+    } else if (result == 0) {
+        log(L"Update check complete.");
+    } else {
+        log(L"Update check unavailable. See updater logs or retry manually.");
+    }
+}
+
+void stopUpdateCheck() {
+    if (!updateCheck) return;
+    if (WaitForSingleObject(updateCheck, 0) == WAIT_TIMEOUT) {
+        TerminateProcess(updateCheck, 1);
+        WaitForSingleObject(updateCheck, 2000);
+    }
+    closeHandle(updateCheck);
+}
+#endif
+
+#ifdef EDUPIXEL_DESKTOP
+void openDesktop() {
+    if (url.empty() || stopping || closing || desktop) return;
+    const auto directory = payloadRoot + L"\\desktop";
+    const auto executable = directory + L"\\EduPixelDesktop.exe";
+#ifdef EDUPIXEL_MODULAR
+    const auto logPath = logsRoot + L"\\cef.log";
+    if (!deployment::rotateLog(logPath, 0)) log(L"CEF log rotation failed.");
+#else
+    const auto logPath = dataDirectory() + L"\\cef-debug.log";
+#endif
+    const auto command = quote(executable) + L" --edupixel-url=" + quote(url) +
+                         L" --edupixel-log=" + quote(logPath) +
+                         L" --edupixel-parent-pid=" + std::to_wstring(GetCurrentProcessId());
+    std::vector<wchar_t> arguments(command.begin(), command.end());
+    arguments.push_back(0);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(executable.c_str(), arguments.data(), nullptr, nullptr, FALSE,
+                       0, nullptr, directory.c_str(), &si, &pi)) {
+        log(L"CEF launch failed: " + winError(GetLastError()));
+        return;
+    }
+    CloseHandle(pi.hThread);
+    desktop = pi.hProcess;
+    desktopPid = pi.dwProcessId;
+    desktopDeadline = 0;
+    EnableWindow(openButton, FALSE);
+    log(L"Started embedded Chromium UI.");
+}
+void pollDesktop() {
+    if (!desktop) return;
+    if (WaitForSingleObject(desktop, 0) == WAIT_OBJECT_0) {
+        DWORD code = 0;
+        GetExitCodeProcess(desktop, &code);
+        closeHandle(desktop);
+        desktopPid = 0;
+        desktopDeadline = 0;
+        log(L"Desktop process exited (code " + std::to_wstring(code) + L").");
+        if (child && activePort && !stopping && !closing) EnableWindow(openButton, TRUE);
+        if (!child && !closing) setIdle();
+    } else if (desktopDeadline) {
+        if (GetTickCount64() >= desktopDeadline) {
+            log(L"CEF graceful shutdown timed out.");
+            TerminateProcess(desktop, 1);
+        } else {
+            EnumWindows(closeDesktopWindow, static_cast<LPARAM>(desktopPid));
+        }
+    }
+}
+#endif
+
 void processLine(std::string line) {
     if (!line.empty() && line.back() == '\r') line.pop_back();
     const std::string prefix = "EDUPIXEL_READY:";
@@ -276,7 +435,11 @@ void pollChild() {
         log(L"Java process exited (code " + std::to_wstring(exitCode) + L").");
         stopping = false;
         setIdle();
+#ifdef EDUPIXEL_DESKTOP
+        stopDesktop();
+#else
         if (closing) { removePayload(); DestroyWindow(window); }
+#endif
         return;
     }
     if (GetTickCount64() >= deadline) {
@@ -293,6 +456,9 @@ void pollChild() {
 
 void startEmbedded() {
     if (child || closing) return;
+#ifdef EDUPIXEL_DESKTOP
+    if (desktop) return;
+#endif
     wchar_t input[16]{};
     GetWindowTextW(portBox, input, 16);
     int requestedPort = 0;
@@ -316,7 +482,7 @@ void startEmbedded() {
     const std::wstring java = payloadRoot + L"\\runtime\\bin\\java.exe";
     const std::wstring jar = payloadRoot + L"\\edupixel.jar";
     const std::wstring assets = payloadRoot + L"\\public";
-    const std::wstring data = exePath.substr(0, exePath.find_last_of(L"\\/") + 1) + L"EduPixel-data";
+    const std::wstring data = dataDirectory();
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     HANDLE readIn = nullptr, writeOut = nullptr;
     if (!CreatePipe(&readIn, &inputWrite, &sa, 0) ||
@@ -373,20 +539,53 @@ LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wparam, LPARAM lpar
         return 0;
     case WM_COMMAND:
         switch (LOWORD(wparam)) {
+#ifdef EDUPIXEL_MODULAR
+        case 107:
+            ShellExecuteW(handle, L"open", logsRoot.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            return 0;
+        case 106:
+            if (child || desktop) {
+                log(L"Stop the server before updating.");
+                return 0;
+            }
+            if (reinterpret_cast<INT_PTR>(ShellExecuteW(handle, L"open",
+                    (installationRoot + L"\\EduPixel.exe").c_str(), L"--update",
+                    installationRoot.c_str(), SW_SHOWNORMAL)) <= 32) {
+                log(L"Could not launch the updater.");
+                return 0;
+            }
+            PostMessageW(handle, WM_CLOSE, 0, 0);
+            return 0;
+#endif
         case StartServer: startEmbedded(); return 0;
         case Stop: stop(); return 0;
         case Open:
+#ifdef EDUPIXEL_DESKTOP
+            openDesktop();
+#else
             if (!url.empty()) {
                 auto result = reinterpret_cast<INT_PTR>(ShellExecuteW(handle, L"open", url.c_str(),
                                                                      nullptr, nullptr, SW_SHOWNORMAL));
                 if (result <= 32) log(L"Browser launch failed (" + std::to_wstring(result) + L").");
                 else log(L"Opened " + url);
             }
+#endif
             return 0;
         }
         break;
     case WM_TIMER:
+#ifdef EDUPIXEL_MODULAR
+        pollUpdateCheck();
+#endif
         pollChild();
+#ifdef EDUPIXEL_DESKTOP
+        pollDesktop();
+        if (closing && !child && !desktop) {
+            removePayload();
+            DestroyWindow(handle);
+            return 0;
+        }
+#endif
         if (activePort && !stopping && GetTickCount64() >= nextWifi) {
             showWifi();
             nextWifi = GetTickCount64() + 3000;
@@ -394,7 +593,14 @@ LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wparam, LPARAM lpar
         return 0;
     case WM_CLOSE:
         closing = true;
+#ifdef EDUPIXEL_MODULAR
+        stopUpdateCheck();
+#endif
+#ifdef EDUPIXEL_DESKTOP
+        if (child || desktop) { stop(); return 0; }
+#else
         if (child) { stop(); return 0; }
+#endif
         removePayload();
         DestroyWindow(handle);
         return 0;
@@ -415,10 +621,45 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     DWORD length = GetModuleFileNameW(nullptr, ownPath.data(), static_cast<DWORD>(ownPath.size()));
     if (!length || length >= ownPath.size()) return 1;
     exePath.assign(ownPath.data(), length);
+#ifdef EDUPIXEL_MODULAR
+    int argc = 0;
+    auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv && argc == 2) {
+        const std::wstring argument = argv[1];
+        const std::wstring prefix = L"--session-handle=";
+        if (argument.rfind(prefix, 0) == 0) {
+            UINT_PTR value = 0;
+            bool valid = argument.size() > prefix.size();
+            for (size_t i = prefix.size(); valid && i < argument.size(); ++i) {
+                const wchar_t digit = argument[i];
+                if (digit < L'0' || digit > L'9' ||
+                    value > (static_cast<UINT_PTR>(-1) - static_cast<UINT_PTR>(digit - L'0')) / 10)
+                    valid = false;
+                else value = value * 10 + static_cast<UINT_PTR>(digit - L'0');
+            }
+            if (!valid || !value || !SetHandleInformation(reinterpret_cast<HANDLE>(value), HANDLE_FLAG_INHERIT, 0)) {
+                LocalFree(argv);
+                return 1;
+            }
+        }
+    }
+    if (argv) LocalFree(argv);
+    payloadRoot = exePath.substr(0, exePath.find_last_of(L"\\/"));
+    const auto versions = payloadRoot.substr(0, payloadRoot.find_last_of(L"\\/"));
+    installationRoot = versions.substr(0, versions.find_last_of(L"\\/"));
+    if (!deployment::paths(installationRoot, dataRoot, logsRoot)) {
+        MessageBoxW(nullptr, L"Unable to prepare EduPixel data and log folders. Existing data has not been overwritten.",
+                    L"EduPixel", MB_OK | MB_ICONERROR);
+        return 1;
+    }
+#endif
     WNDCLASSW type{};
     type.lpfnWndProc = procedure;
     type.hInstance = instance;
     type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+#ifdef EDUPIXEL_MODULAR
+    type.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(101));
+#endif
     type.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
     type.lpszClassName = L"EduPixelPortableJavaLauncher";
     if (!RegisterClassW(&type)) return 1;
@@ -426,6 +667,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
                            WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                            660, 420, nullptr, nullptr, instance, nullptr);
     if (!window) return 1;
+#ifdef EDUPIXEL_MODULAR
+    SendMessageW(window, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(LoadImageW(instance, MAKEINTRESOURCEW(101), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED)));
+#endif
     auto control = [&](DWORD ex, const wchar_t* kind, const wchar_t* title, DWORD style,
                        int x, int y, int width, int height, int id) {
         HWND item = CreateWindowExW(ex, kind, title, WS_CHILD | WS_VISIBLE | style, x,
@@ -440,8 +684,16 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     if (portBox) SendMessageW(portBox, EM_SETLIMITTEXT, 5, 0);
     control(0, L"BUTTON", L"Start", WS_TABSTOP, 126, 12, 80, 28, StartServer);
     stopButton = control(0, L"BUTTON", L"Stop", WS_TABSTOP | WS_DISABLED, 214, 12, 80, 28, Stop);
+#ifdef EDUPIXEL_DESKTOP
+    openButton = control(0, L"BUTTON", L"Open interface", WS_TABSTOP | WS_DISABLED,
+#else
     openButton = control(0, L"BUTTON", L"Open in browser", WS_TABSTOP | WS_DISABLED,
+#endif
                          302, 12, 130, 28, Open);
+#ifdef EDUPIXEL_MODULAR
+    control(0, L"BUTTON", L"Updates", WS_TABSTOP, 440, 12, 100, 28, 106);
+    control(0, L"BUTTON", L"Logs", WS_TABSTOP, 548, 12, 76, 28, 107);
+#endif
     addressBox = control(0, L"EDIT", L"Wi-Fi address will appear after startup.",
                          ES_READONLY | ES_AUTOHSCROLL, 12, 51, 610, 25, 0);
     LOGFONTW font{};
@@ -463,6 +715,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     SetTimer(window, 1, 250, nullptr);
     log(L"Choose a port and press Start.");
     SetFocus(portBox);
+#ifdef EDUPIXEL_MODULAR
+    startUpdateCheck();
+#endif
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

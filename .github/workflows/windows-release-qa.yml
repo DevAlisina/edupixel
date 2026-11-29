@@ -1,0 +1,64 @@
+name: Windows published release QA
+
+on:
+  push:
+    branches: [main, test/windows-modular]
+    paths:
+      - '.github/workflows/windows-release-qa.yml'
+      - 'windows/modular/qa/**'
+  workflow_dispatch:
+    inputs:
+      from_version:
+        description: Previous beta build number (0.1.N-beta)
+        type: string
+        default: '4'
+      to_version:
+        description: Target beta build number (0.1.N-beta)
+        type: string
+        default: '5'
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/windows-modular'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86, x64]
+    env:
+      ARCH: ${{ matrix.arch }}
+      FROM_VERSION: ${{ inputs.from_version || '4' }}
+      TO_VERSION: ${{ inputs.to_version || '5' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Download published signed release assets
+        shell: pwsh
+        run: |
+          if ($env:FROM_VERSION -notmatch '^[1-9][0-9]{0,8}$' -or $env:TO_VERSION -notmatch '^[1-9][0-9]{0,8}$' -or [int]$env:TO_VERSION -le [int]$env:FROM_VERSION) {
+            throw 'Invalid beta build numbers'
+          }
+          $from = "0.1.$env:FROM_VERSION"
+          $to = "0.1.$env:TO_VERSION"
+          $dir = New-Item -ItemType Directory -Force build/release-qa
+          gh release download "desktop-v$from-beta" --repo $env:GITHUB_REPOSITORY --dir $dir.FullName --pattern "EduPixel-Setup-$env:ARCH.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release download "desktop-v$to-beta" --repo $env:GITHUB_REPOSITORY --dir $dir.FullName --pattern "EduPixel-Patch-$from-to-$to-$env:ARCH.epupdate" --pattern "EduPixel-Update-$env:ARCH.epupdate"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "QA_PATCH=build/release-qa/EduPixel-Patch-$from-to-$to-$env:ARCH.epupdate" >> $env:GITHUB_ENV
+      - name: Verify actual previous-beta installation and upgrade
+        shell: pwsh
+        run: |
+          python windows/modular/qa/test-release-upgrade.py "build/release-qa/EduPixel-Setup-$env:ARCH.exe" "$env:QA_PATCH" "build/release-qa/EduPixel-Update-$env:ARCH.epupdate" "$env:ARCH" "$env:FROM_VERSION" "$env:TO_VERSION"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

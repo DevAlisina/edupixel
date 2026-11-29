@@ -1,0 +1,10 @@
+{
+  "cef": "109.1.18+gf1c41e4",
+  "chromium": "109.0.5414.120",
+  "distribution": "minimal",
+  "base_url": "https://cef-builds.spotifycdn.com",
+  "architectures": {
+    "x86": "windows32",
+    "x64": "windows64"
+  }
+}

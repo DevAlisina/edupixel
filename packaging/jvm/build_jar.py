@@ -4,6 +4,12 @@ from pathlib import Path
 import re
 import zipfile
 
+def write_entry(jar, name, data):
+    entry = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+    entry.create_system = 3
+    entry.external_attr = 0o100644 << 16
+    jar.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
+
 def fat_jar(classes, lib, output):
     entries = {}
     services = {}
@@ -38,10 +44,10 @@ def fat_jar(classes, lib, output):
         raise ValueError(f"Missing JAR entries: {required - entries.keys()}")
     output.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as jar:
-        jar.writestr("META-INF/MANIFEST.MF",
+        write_entry(jar, "META-INF/MANIFEST.MF",
                      "Manifest-Version: 1.0\r\nMain-Class: PortableMain\r\nMulti-Release: true\r\n\r\n")
         for name, data in sorted(entries.items()):
-            jar.writestr(name, data)
+            write_entry(jar, name, data)
     with zipfile.ZipFile(output) as jar:
         if jar.testzip() is not None:
             raise ValueError("Corrupt fat JAR")

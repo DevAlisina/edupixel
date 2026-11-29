@@ -3,6 +3,7 @@ from contextlib import closing
 import ctypes
 from ctypes import wintypes
 import json
+import os
 from pathlib import Path
 import socket
 import sqlite3
@@ -24,6 +25,8 @@ user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, win
 user.PostMessageW.restype = wintypes.BOOL
 user.IsWindowVisible.argtypes = [wintypes.HWND]
 user.IsWindowVisible.restype = wintypes.BOOL
+user.IsZoomed.argtypes = [wintypes.HWND]
+user.IsZoomed.restype = wintypes.BOOL
 user.IsWindowEnabled.argtypes = [wintypes.HWND]
 user.IsWindowEnabled.restype = wintypes.BOOL
 user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
@@ -40,20 +43,90 @@ def wait_for(check, seconds, explanation, process):
         time.sleep(0.2)
     raise RuntimeError(explanation)
 
+def verify_crash_cleanup(bootstrap, launcher_window, browser_window, root, health):
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel.TerminateProcess.restype = wintypes.BOOL
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+
+    def open_process(window, access):
+        pid = wintypes.DWORD()
+        user.GetWindowThreadProcessId(window, ctypes.byref(pid))
+        handle = kernel.OpenProcess(access | 0x00100000, False, pid.value)
+        if not handle:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return handle
+
+    launcher = open_process(launcher_window, 0x0001)
+    browser = None
+    try:
+        browser = open_process(browser_window, 0x0001)
+        bootstrap.kill()
+        bootstrap.wait(10)
+        try:
+            with (root / "session.lock").open("r+b"):
+                raise AssertionError("Session lock released while launcher is running")
+        except PermissionError:
+            pass
+        if not kernel.TerminateProcess(launcher, 1):
+            raise ctypes.WinError(ctypes.get_last_error())
+        assert kernel.WaitForSingleObject(launcher, 10000) == 0
+        assert kernel.WaitForSingleObject(browser, 30000) == 0, "CEF survived launcher termination"
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            try:
+                with (root / "session.lock").open("r+b"):
+                    if not health():
+                        print("Verified bootstrap crash lock retention and server/CEF shutdown on launcher termination")
+                        return
+            except PermissionError:
+                pass
+            time.sleep(0.25)
+        raise AssertionError("Server or session lock survived launcher termination")
+    finally:
+        for handle in (launcher, browser):
+            if handle:
+                if kernel.WaitForSingleObject(handle, 0) == 0x102:
+                    kernel.TerminateProcess(handle, 1)
+                    kernel.WaitForSingleObject(handle, 10000)
+                kernel.CloseHandle(handle)
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="EduPixel smoke ") as directory:
-        root = Path(directory)
+        installed = "--installed" in sys.argv[2:]
+        root = Path(sys.argv[1]).resolve() if installed else Path(directory)
+        data_root = Path(os.environ["LOCALAPPDATA"]) / "EduPixel" / "data" if installed else root / "EduPixel-data"
         exe = root / "EduPixel.exe"
-        shutil.copy2(sys.argv[1], exe)
+        modular = '--modular' in sys.argv[2:]
+        if installed:
+            pass
+        elif modular:
+            shutil.copytree(sys.argv[1], root, dirs_exist_ok=True)
+        else:
+            shutil.copy2(sys.argv[1], exe)
+        logs = Path(os.environ["LOCALAPPDATA"]) / "EduPixel" / "logs" if installed else data_root / "logs"
+        if modular:
+            logs.mkdir(parents=True, exist_ok=True)
+            (logs / "launcher.log").write_bytes(b"x" * (2 * 1024 * 1024))
         p = subprocess.Popen([str(exe)], cwd=root)
         hwnd = None
+        desktop = '--desktop' in sys.argv[2:]
+        crash_lifecycle = '--crash-lifecycle' in sys.argv[2:]
+        if crash_lifecycle and (not modular or not desktop or installed):
+            raise ValueError("Crash lifecycle test requires a fresh modular portable distribution")
         try:
             def find_window():
                 handle = user.FindWindowW("EduPixelPortableJavaLauncher", "EduPixel")
                 if handle:
                     pid = wintypes.DWORD()
                     user.GetWindowThreadProcessId(handle, ctypes.byref(pid))
-                    if (pid.value == p.pid and user.IsWindowVisible(handle)
+                    if ((modular or pid.value == p.pid) and user.IsWindowVisible(handle)
                             and all(user.GetDlgItem(handle, control) for control in (101, 102, 103, 104, 105))):
                         return handle
                 return None
@@ -63,7 +136,7 @@ def main():
             stop = user.GetDlgItem(hwnd, 102)
             if not all((port_box, start, stop)):
                 raise RuntimeError("Missing launcher controls")
-            def run_server():
+            def run_server(crash=False):
                 with socket.socket() as sock:
                     sock.bind(("127.0.0.1", 0))
                     port = sock.getsockname()[1]
@@ -81,12 +154,53 @@ def main():
                 wait_for(lambda: user.IsWindowEnabled(user.GetDlgItem(hwnd, 103)), 10, "Ready message absent", p)
                 with urlopen(f"http://127.0.0.1:{port}/login.html", timeout=5) as r:
                     assert r.status == 200 and len(r.read()) > 100
+                if crash:
+                    version = root / "versions" / (root / "current.txt").read_text().strip()
+                    with socket.socket() as sock:
+                        sock.bind(("127.0.0.1", 0))
+                        competing_port = sock.getsockname()[1]
+                    competing = subprocess.run(
+                        [str(version / "runtime/bin/java.exe"), "-jar", str(version / "edupixel.jar"),
+                         str(data_root), str(version / "public"), str(competing_port)],
+                        input=b"", capture_output=True, timeout=30)
+                    assert competing.returncode != 0, "Second server opened the same data directory"
+                    assert b"School data is in use" in competing.stderr, competing.stderr
+                    assert health(), "Existing server failed during lock contention"
+                if desktop:
+                    def open_ui():
+                        button = user.GetDlgItem(hwnd, 103)
+                        wait_for(lambda: user.IsWindowEnabled(button), 30, "Open button disabled", p)
+                        if not user.PostMessageW(hwnd, 0x0111, 103, button):
+                            raise RuntimeError("Could not open CEF")
+                        def ready():
+                            handle = user.FindWindowW(None, "EduPixel Desktop - Ready")
+                            if handle and user.IsWindowVisible(handle):
+                                pid = wintypes.DWORD()
+                                user.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+                                if pid.value != p.pid:
+                                    return handle
+                        handle = wait_for(ready, 90, "CEF window did not load the app", p)
+                        if modular:
+                            wait_for(lambda: user.IsZoomed(handle), 10, "CEF main window is not maximized", p)
+                        return handle
+                    browser = open_ui()
+                    if crash:
+                        verify_crash_cleanup(p, hwnd, browser, root, health)
+                        return
+                    user.PostMessageW(browser, 0x0010, 0, 0)
+                    wait_for(lambda: not user.FindWindowW(None, "EduPixel Desktop - Ready"),
+                             30, "CEF window did not close", p)
+                    assert health(), "Closing desktop must not stop server"
+                    browser = open_ui()
+                    print("Verified embedded CEF load, independent close and reopen")
                 if not user.PostMessageW(hwnd, 0x0111, 102, stop):
                     raise RuntimeError("Could not stop server")
                 wait_for(lambda: user.IsWindowEnabled(start), 40, "Server did not stop", p)
+                if desktop and user.FindWindowW(None, "EduPixel Desktop - Ready"):
+                    raise RuntimeError("CEF still running after server stop")
                 if health():
                     raise RuntimeError("Server still running after Stop")
-                db = root / "EduPixel-data" / "school.db"
+                db = data_root / "school.db"
                 if not db.is_file():
                     raise RuntimeError("Persistent database not created")
                 # SQLite connection context managers do not close file handles.
@@ -96,9 +210,17 @@ def main():
                 print(f"Verified start, health, UI, stop and database on port {port}")
             run_server()
             run_server()
+            if crash_lifecycle:
+                assert (logs / "launcher.log.1").is_file(), "Launcher log did not rotate"
+                assert "Starting" in (logs / "launcher.log").read_text(encoding="utf-8")
+                run_server(crash=True)
+                return
             user.PostMessageW(hwnd, 0x0010, 0, 0) # WM_CLOSE
             if p.wait(15) != 0:
                 raise RuntimeError("Launcher closed with failure")
+            if modular:
+                assert (logs / "launcher.log.1").is_file(), "Launcher log did not rotate"
+                assert "Starting" in (logs / "launcher.log").read_text(encoding="utf-8"), "Persistent launcher log missing"
         except Exception:
             if hwnd:
                 log = user.GetDlgItem(hwnd, 105)
@@ -106,6 +228,9 @@ def main():
                     buf = ctypes.create_unicode_buffer(65536)
                     user.SendMessageW(log, 0x000D, len(buf), ctypes.cast(buf, ctypes.c_void_p))
                     print("Launcher log:\n" + buf.value)
+            cef_log = logs / "cef.log" if modular else data_root / "cef-debug.log"
+            if cef_log.is_file():
+                print("CEF log:\n" + cef_log.read_text(encoding="utf-8", errors="replace")[-30000:])
             raise
         finally:
             if p.poll() is None:

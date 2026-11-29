@@ -45,6 +45,15 @@ def bundle(launcher, root, output, architecture):
         verify_pe(jvm, architecture)
     if not (root / "public/index.html").is_file() or not (root / "edupixel.jar").is_file():
         raise ValueError("Missing mandatory app files")
+    desktop = root / "desktop"
+    if desktop.exists():
+        for filename in ("EduPixelDesktop.exe", "libcef.dll", "chrome_elf.dll",
+                         "icudtl.dat", "resources.pak", "locales/en-US.pak", "CEF-LICENSE.txt"):
+            if not (desktop / filename).is_file():
+                raise ValueError(f"Missing CEF runtime file: {filename}")
+        for path in desktop.rglob("*"):
+            if path.is_file() and path.suffix.lower() in (".dll", ".exe"):
+                verify_pe(path, architecture)
     items = files(root)
     with output.open("wb") as target, launcher.open("rb") as source:
         shutil.copyfileobj(source, target)
@@ -71,8 +80,17 @@ def bundle(launcher, root, output, architecture):
         for name, path in items:
             length, size = struct.unpack("<II", source.read(8))
             actual = source.read(length * 2).decode("utf-16-le")
-            data = source.read(size)
-            if actual != name or hashlib.sha256(data).digest() != hashlib.sha256(path.read_bytes()).digest():
+            remaining = size
+            digest = hashlib.sha256()
+            while remaining:
+                block = source.read(min(remaining, 1024 * 1024))
+                if not block:
+                    raise ValueError("Truncated payload")
+                digest.update(block)
+                remaining -= len(block)
+            with path.open("rb") as original:
+                expected = hashlib.file_digest(original, "sha256").digest()
+            if actual != name or digest.digest() != expected:
                 raise ValueError(f"Payload verification failed: {name}")
         if source.tell() != end:
             raise ValueError("Unexpected payload length")
