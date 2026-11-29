@@ -72,13 +72,19 @@ function renderPrintHub(area) {
     area.innerHTML = '<p class="card empty-state">برای دیدن گزارش‌ها، صنف و سال را در فضای کاری انتخاب کنید.</p>';
     return;
   }
+  const reports = Object.entries(PRINT_REPORTS).map(([key, report]) =>
+    [report, SECTIONS.find(section => section.key === key).title, workspaceTerm]);
+  if (String(classroom.grade_level) === '12') {
+    reports.push(['grade12-statistics', 'خلاصه آماری نتایج تکی', 'TERM_2']);
+    if (account.is_admin) reports.push(['grade12-statistics-all', 'خلاصه آماری نتایج همه', 'TERM_2']);
+  }
   area.innerHTML = `<section class="card section-card print-hub">
     <h2>${esc(classroom.name)} · ${esc(classroom.academic_year_name)}</h2>
-    ${Object.entries(PRINT_REPORTS).map(([key, report]) => {
+    ${reports.map(([report, title, term]) => {
       const query = new URLSearchParams({class_id: workspaceClass});
-      if (report !== 'cover') query.set('term', workspaceTerm);
+      if (report !== 'cover') query.set('term', term);
       return `<a class="btn btn-outline" target="_blank" rel="noopener" href="/reports/${report}.html?${query}">
-        ${uiIcon('print')}${esc(SECTIONS.find(section => section.key === key).title)}</a>`;
+        ${uiIcon('print')}${esc(title)}</a>`;
     }).join('')}
   </section>`;
 }

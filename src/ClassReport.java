@@ -1,8 +1,61 @@
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Map;
 
 final class ClassReport {
     private ClassReport() {}
+
+    static Map<String, Object> grade12Statistics(long classId, boolean all) throws SQLException {
+        try (var conn = Database.connect()) {
+            conn.setAutoCommit(false);
+            var selected = Database.queryList(conn, """
+                SELECT c.id, c.name, c.academic_year_id, ay.name AS academic_year_name,
+                       ay.start_date, ay.end_date, t.full_name AS homeroom_teacher_name
+                FROM classes c JOIN academic_years ay ON ay.id = c.academic_year_id
+                LEFT JOIN teachers t ON t.id = c.homeroom_teacher_id
+                WHERE c.id = ? AND c.grade_level = '12'
+                """, classId);
+            if (selected.isEmpty()) return null;
+            var classroom = selected.getFirst();
+            var classes = all ? Database.queryList(conn, """
+                SELECT c.id, c.name, t.full_name AS homeroom_teacher_name
+                FROM classes c LEFT JOIN teachers t ON t.id = c.homeroom_teacher_id
+                WHERE c.academic_year_id = ? AND c.grade_level = '12'
+                ORDER BY c.section_group COLLATE NOCASE, c.name, c.id
+                """, classroom.get("academic_year_id")) : selected;
+            var statistics = new ArrayList<Map<String, Object>>();
+            boolean needsReview = false;
+            for (var row : classes) {
+                var enrollments = Database.queryList(conn,
+                    "SELECT id FROM enrollments WHERE class_id = ?", row.get("id"));
+                int examined = 0, graduated = 0, repeated = 0, deprived = 0;
+                for (var enrollment : enrollments) {
+                    long id = ((Number) enrollment.get("id")).longValue();
+                    var report = EnrollmentResult.calculate(id, Database.enrollmentResultRows(conn, id), Enums.Term.TERM_2);
+                    var exam = (Map<?, ?>) report.get("term_2");
+                    var summary = (Map<?, ?>) report.get("summary");
+                    if (((Number) exam.get("graded_subject_count")).intValue() > 0) examined++;
+                    var decision = (String) summary.get("result_code");
+                    if ("PROMOTED".equals(decision)) graduated++;
+                    if ("REPEAT_CLASS".equals(decision)) repeated++;
+                    if ("DEPRIVED".equals(decision)) deprived++;
+                    needsReview |= Boolean.TRUE.equals(report.get("term_1_needs_review"))
+                        || Boolean.TRUE.equals(report.get("term_2_needs_review"));
+                }
+                var stats = new java.util.LinkedHashMap<>(row);
+                stats.put("enrolled", enrollments.size());
+                stats.put("examined", examined);
+                stats.put("graduated", graduated);
+                stats.put("repeated", repeated);
+                stats.put("deprived", deprived);
+                statistics.add(stats);
+            }
+            var settings = Database.queryList(conn, Database.SCHOOL_SETTINGS_QUERY).getFirst();
+            conn.commit();
+            return Map.of("classroom", classroom, "settings", settings, "statistics", statistics,
+                "needs_review", needsReview, "term", Enums.Term.TERM_2.name());
+        }
+    }
 
     static Map<String, Object> load(long classId, Enums.Term term, String layout) throws SQLException {
         try (var conn = Database.connect()) {

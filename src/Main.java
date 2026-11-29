@@ -166,6 +166,7 @@ public class Main {
         if (!path.startsWith("/api/")) {
             if (!read) throw new Access.Denied();
             var query = parseQuery(ex);
+            if (path.equals("/reports/grade12-statistics-all.html")) throw new Access.Denied();
             if (path.startsWith("/reports/") && path.endsWith(".html")) {
                 requireScope(Access.classes(user), parseParamLong(query.getOrDefault("class_id", "0"), "class_id"));
             }
@@ -578,9 +579,18 @@ public class Main {
         if (sub.matches("/\\d+/reports")) {
             if (!"GET".equals(method)) { methodNotAllowed(ex); return; }
             long classId = parseId(sub.substring(0, sub.lastIndexOf('/')));
-            var term = Enums.parseEnum(Enums.Term.class, parseQuery(ex).get("term"), null);
+            var query = parseQuery(ex);
+            String layout = query.get("layout");
+            if ("grade12-statistics".equals(layout) || "grade12-statistics-all".equals(layout)) {
+                boolean all = "grade12-statistics-all".equals(layout);
+                if (all && !ACCOUNT.get().admin()) throw new Access.Denied();
+                var stats = ClassReport.grade12Statistics(classId, all);
+                if (stats == null) notFound(ex); else sendJson(ex, 200, stats);
+                return;
+            }
+            var term = Enums.parseEnum(Enums.Term.class, query.get("term"), null);
             if (term == null) throw new IllegalArgumentException("دورهٔ گزارش را انتخاب کنید.");
-            var report = ClassReport.load(classId, term, parseQuery(ex).get("layout"));
+            var report = ClassReport.load(classId, term, layout);
             if (report == null) notFound(ex); else sendJson(ex, 200, report);
             return;
         }
@@ -1738,6 +1748,7 @@ public class Main {
             case "/transcript/", "/transcript/index.html" -> "transcript/index.html";
             case "/reports/grades.html", "/reports/results.html", "/reports/subjects.html", "/reports/summary.html",
                  "/reports/cover.html", "/reports/review.html", "/reports/result-lists.html", "/reports/preview.js", "/reports/grade12-template.html", "/reports/grade10-11-template.html", "/reports/grade12-summary-template.html", "/reports/grade10-11-summary-template.html", "/reports/grade12.js", "/reports/grade10-11-review-template.html", "/reports/grade12-review-template.html",
+                 "/reports/grade1-9-template.html", "/reports/grade12-statistics.html", "/reports/grade12-statistics-all.html",
                  "/transcript/academic-year.js", "/solar-date-picker.js",
                  "/transcript/preview.js",
                  "/transcript/Vazirmatn.ttf",
