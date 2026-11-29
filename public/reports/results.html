@@ -15,7 +15,7 @@
       font-display: swap;
     }
     @media print {
-      #reportPages > .report-page + .report-page { break-before: page; }
+      #reportPages > .a4-landscape + .a4-landscape { break-before: page; page-break-before: always; }
     }
 
     :root {
@@ -91,6 +91,9 @@
     .a4-landscape {
       width: var(--a4-l-width);
       height: var(--a4-l-height);
+      min-height: var(--a4-l-height);
+      max-height: var(--a4-l-height);
+      flex: none;
       margin: 0 auto 20px;
       padding: 4mm 5mm;
       background: #ffffff;
@@ -372,7 +375,7 @@
     @media print {
       html, body {
         width: var(--a4-l-width);
-        height: var(--a4-l-height);
+        height: auto;
         margin: 0 !important;
         padding: 0 !important;
         background: #ffffff !important;
@@ -389,7 +392,7 @@
         height: var(--a4-l-height);
         margin: 0 !important;
         box-shadow: none !important;
-        page-break-after: avoid;
+        break-inside: avoid;
         page-break-inside: avoid;
       }
     }

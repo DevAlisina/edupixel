@@ -63,6 +63,9 @@
     .a4-landscape {
       width: var(--a4-l-width);
       height: var(--a4-l-height);
+      min-height: var(--a4-l-height);
+      max-height: var(--a4-l-height);
+      flex: none;
       margin: 0 auto 20px;
       padding: 4mm 5mm;
       background: #ffffff;
@@ -238,6 +241,7 @@
       writing-mode: vertical-rl;
       transform: rotate(180deg);
       display: inline-block;
+      vertical-align: middle;
       white-space: nowrap;
       line-height: 1.05;
       font-size: 6pt;
@@ -247,6 +251,7 @@
       writing-mode: vertical-rl;
       transform: rotate(180deg);
       display: inline-block;
+      vertical-align: middle;
       white-space: nowrap;
       line-height: 1.05;
       font-size: 5.5pt;
@@ -256,6 +261,7 @@
       writing-mode: vertical-rl;
       transform: rotate(180deg);
       display: inline-block;
+      vertical-align: middle;
       white-space: nowrap;
       line-height: 1.1;
       font-size: 6.5pt;
@@ -291,17 +297,26 @@
       font-weight: 700;
     }
 
+    .row-h-top,
     .row-h-top th {
       height: 4.2mm;
+    }
+
+    .row-h-top th {
       font-size: 6.2pt;
     }
 
+    .row-h-sub,
     .row-h-sub th {
       height: 15.8mm;
     }
 
+    .row-exam,
     .row-exam td {
       height: 6.8mm;
+    }
+
+    .row-exam td {
       font-weight: 600;
       font-size: 6.6pt;
     }
@@ -311,8 +326,12 @@
       font-weight: 600;
     }
 
+    .row-note,
     .row-note td {
       height: 4.5mm;
+    }
+
+    .row-note td {
       font-size: 6.2pt;
       font-weight: 600;
       text-align: right;
@@ -322,10 +341,10 @@
 
     /* پاورقی: ۵ امضا با فاصله مساوی + شمارنده صفحه ساده */
     .footer-wrap {
-      flex: 1;
+      flex: none;
+      margin-top: auto;
       display: flex;
       flex-direction: column;
-      justify-content: flex-end;
       padding-bottom: 1mm;
     }
 
@@ -373,7 +392,7 @@
     @media print {
       html, body {
         width: var(--a4-l-width);
-        height: var(--a4-l-height);
+        height: auto;
         margin: 0 !important;
         padding: 0 !important;
         background: #ffffff !important;
@@ -390,14 +409,13 @@
         height: var(--a4-l-height);
         margin: 0 !important;
         box-shadow: none !important;
-        page-break-after: avoid;
+        break-inside: avoid;
         page-break-inside: avoid;
       }
     }
   
     @font-face { font-family: Vazirmatn; src: url('/transcript/Vazirmatn.ttf') format('truetype'); font-display: swap; }
     .emblem img { object-fit: contain; }
-    @media print { #reportPages > .report-page + .report-page { break-before: page; page-break-before: always; } }
 </style>
 <template>
 <div class="a4-landscape report-page">

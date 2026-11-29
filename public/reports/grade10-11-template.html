@@ -63,6 +63,9 @@
     .a4-landscape {
       width: var(--a4-l-width);
       height: var(--a4-l-height);
+      min-height: var(--a4-l-height);
+      max-height: var(--a4-l-height);
+      flex: none;
       margin: 0 auto 20px;
       padding: 4mm 5mm;
       background: #ffffff;
@@ -238,6 +241,7 @@
       writing-mode: vertical-rl;
       transform: rotate(180deg);
       display: inline-block;
+      vertical-align: middle;
       white-space: nowrap;
       line-height: 1.05;
       font-size: 5.9pt;
@@ -247,6 +251,7 @@
       writing-mode: vertical-rl;
       transform: rotate(180deg);
       display: inline-block;
+      vertical-align: middle;
       white-space: nowrap;
       line-height: 1.05;
       font-size: 5.3pt;
@@ -256,6 +261,7 @@
       writing-mode: vertical-rl;
       transform: rotate(180deg);
       display: inline-block;
+      vertical-align: middle;
       white-space: nowrap;
       line-height: 1.1;
       font-size: 6.4pt;
@@ -291,17 +297,26 @@
       font-weight: 700;
     }
 
+    .row-h-top,
     .row-h-top th {
       height: 4.2mm;
+    }
+
+    .row-h-top th {
       font-size: 6pt;
     }
 
+    .row-h-sub,
     .row-h-sub th {
       height: 15.8mm;
     }
 
+    .row-exam,
     .row-exam td {
       height: 10.2mm;
+    }
+
+    .row-exam td {
       font-weight: 600;
       font-size: 6.5pt;
     }
@@ -311,8 +326,12 @@
       font-weight: 600;
     }
 
+    .row-note,
     .row-note td {
       height: 4.8mm;
+    }
+
+    .row-note td {
       font-size: 6.2pt;
       font-weight: 600;
       text-align: right;
@@ -324,12 +343,13 @@
     .dob-split {
       display: flex;
       flex-direction: column;
-      height: 30.6mm;
+      height: calc(30.6mm - 1px);
       width: 100%;
     }
 
     .dob-split > div {
       flex: 1;
+      min-height: 0;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -371,10 +391,10 @@
 
     /* پاورقی: ۷ امضا با فاصله مساوی + شمارنده صفحه ساده */
     .footer-wrap {
-      flex: 1;
+      flex: none;
+      margin-top: auto;
       display: flex;
       flex-direction: column;
-      justify-content: flex-end;
       padding-bottom: 1mm;
     }
 
@@ -422,7 +442,7 @@
     @media print {
       html, body {
         width: var(--a4-l-width);
-        height: var(--a4-l-height);
+        height: auto;
         margin: 0 !important;
         padding: 0 !important;
         background: #ffffff !important;
@@ -439,16 +459,15 @@
         height: var(--a4-l-height);
         margin: 0 !important;
         box-shadow: none !important;
-        page-break-after: avoid;
+        break-inside: avoid;
         page-break-inside: avoid;
       }
     }
   
 @font-face {font-family:Vazirmatn;src:url(/transcript/Vazirmatn.ttf);font-weight:100 900;}
-@media print {.a4-landscape + .a4-landscape {break-before:page;}}
 .photo-cell img {display:block;width:19mm;aspect-ratio:2/3;object-fit:cover;margin:auto;}
 </style>
-<template><div class="a4-landscape">
+<template><div class="a4-landscape report-page">
 
     
     <header class="top-section">
