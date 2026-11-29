@@ -25,7 +25,7 @@ and trust hashes, data backups, application startup and recovery. This tests
 the real online update engine, not manual interaction with its Swing dialogs.
 
 Hosted Windows Server 2022 results are not certification of desktop Windows.
-Before merging, record the following manual checks using disposable synthetic
+Before a stable release, record the following manual checks using disposable synthetic
 data on each supported OS: Windows 7 SP1 x86/x64, Windows 10 x64 and Windows
 11 x64. Test installation, local server and desktop UI, online availability
 and actual online download, offline patch/full update, preserved records,

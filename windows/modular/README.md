@@ -144,7 +144,7 @@ fixture signing key.
 ### Compatibility gate
 
 The hosted Windows Server 2022 runners exercise both architectures, not
-the Windows 7, 10 or 11 desktop editions. Before merging to main, record
+the Windows 7, 10 or 11 desktop editions. Before stable publication, record
 installation, server and CEF startup, previous-beta update, offline update,
 recovery and uninstall/data retention on actual supported desktop systems:
 

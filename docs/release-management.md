@@ -64,23 +64,33 @@ publication from a successful build. Before enabling stable distribution:
 Stable version naming will be finalized with its feed contract. Do not label
 a beta asset as stable merely to change its display name.
 
-## Integration gate
+## Beta integration gate
 
 Automated evidence:
 
 - Distribution: run 46296672359 (commit `c291f23`), both architectures passed,
   including uninstall exclusion and interrupted publication recovery.
-- Published-release QA: run 46294309097 (commit `221be8d`), real 0.1.4-beta to 0.1.5-beta
-  upgrade, signed discovery, recovery and full offline repair passed for x86
-  and x64.
+- Published-release QA: run 46297972414 (commit `a2789e2`), real signed
+  online upgrades from 0.1.4-beta to 0.1.6-beta passed for x86 and x64.
+  Only the desktop-host module was downloaded (383,039 and 412,610 bytes,
+  respectively). Offline 0.1.4-beta to 0.1.5-beta, recovery, full repair,
+  backup and data retention also passed.
 
-Before merging, record the real Windows 7 SP1 x86/x64, Windows 10 x64 and
-Windows 11 x64 results from the checklist in
-`windows/modular/qa/README.md`. The hosted runner is Windows Server 2022;
-it cannot substitute for this evidence. The independent QA workflow also
-exercises actual module downloads using the older published updater against
-the live signed beta channel. Record its result before integration; physical
-interruption behavior and desktop compatibility still require manual evidence.
+Beta integration requires successful automated distribution and published-release
+QA on both architectures, review of the signed feed contract, and a restricted
+signing environment. The repository owner confirmed main-only signing, removal
+of the repository-level secret, and successful complete testing on Windows 7
+x64. The owner also reported successful x86 portable startup on Windows 7 x64
+(WOW64), not an x86 operating system or x86 update test. Exact desktop build
+and release numbers were not recorded.
+
+The owner approved beta integration with the remaining desktop compatibility
+checks deferred to the stable qualification gate. Windows 7 SP1 x86 and
+Windows 10/11 desktop compatibility remain unqualified. The hosted runner is
+Windows Server 2022; its results cannot substitute for real desktop evidence.
+Complete the manual checklist in `windows/modular/qa/README.md` before a stable
+release, including physical interruption behavior. Retain a secure backup of
+the original signing key outside GitHub.
 
 See [Windows modular distribution](../windows/modular/README.md) for
 installation, updates, backup and recovery details.
