@@ -27,6 +27,7 @@ async function renderGrade12(data) {
         fillGrade12Ledger(section, group[index], slots, offset * 2 + index + 1, data.classroom, annual);
       });
       pages.append(page);
+      await preview.checkpoint();
     }
   }
 }
@@ -193,6 +194,7 @@ async function renderUpperSummary(data, threeYears) {
       fields.forEach((value, column) => fillUpperCell(rows[index].cells[column], value));
     });
     pages.append(page);
+    await preview.checkpoint();
   }
 }
 
@@ -247,6 +249,7 @@ async function renderGrade10And11(data) {
         body.append(...rows);
       }
       pages.append(page);
+      await preview.checkpoint();
     }
   }
 }
@@ -330,4 +333,5 @@ async function renderUpperReview(data, threeYears) {
     }
   }
   pages.append(page);
+  await preview.checkpoint();
 }

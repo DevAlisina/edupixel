@@ -1,0 +1,103 @@
+/* Viewer chrome only: the individual paper styles and @page rules stay local. */
+@media screen {
+  html, body[data-preview-state] { overflow: hidden; }
+  body[data-preview-state] > .toolbar {
+    position: fixed;
+    z-index: 10;
+    inset: 16px 16px auto;
+    width: auto;
+    margin: 0;
+    border-radius: 12px;
+    flex-wrap: wrap;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .12);
+  }
+  .preview-viewport {
+    position: fixed;
+    inset: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    direction: ltr;
+    outline-offset: -2px;
+  }
+  .preview-stage {
+    position: relative;
+    margin-top: var(--preview-top, 80px);
+    width: max(100%, calc(var(--scaled-width, 0px) + 32px));
+    height: calc(var(--scaled-height, 0px) + 16px);
+    overflow: hidden;
+  }
+  .preview-document {
+    display: flow-root;
+    position: absolute;
+    top: 0;
+    left: max(16px, calc((100% - var(--scaled-width, 0px)) / 2));
+    width: max-content;
+    direction: rtl;
+    transform-origin: top left;
+    transform: scale(var(--preview-scale, 1));
+  }
+  .preview-document > :first-child { margin-top: 0; }
+  body:not([data-preview-state="ready"]) .preview-document { visibility: hidden; }
+  body:not([data-preview-state="ready"]) .preview-viewport { overflow: hidden; }
+  body[data-preview-state="ready"] .preview-viewport { cursor: grab; }
+  .preview-viewport.is-panning, .preview-viewport.is-panning * {
+    cursor: grabbing !important;
+    user-select: none !important;
+  }
+  .preview-document { user-select: none; }
+  .preview-loading {
+    position: fixed;
+    inset: var(--preview-top, 80px) 16px 16px;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 12px;
+    text-align: center;
+    color: #374151;
+    font-size: 14px;
+    pointer-events: none;
+  }
+  .preview-spinner {
+    width: 30px;
+    height: 30px;
+    border: 3px solid #cbd5e1;
+    border-top-color: #1d4ed8;
+    border-radius: 50%;
+    animation: preview-spin .8s linear infinite;
+  }
+  @keyframes preview-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) {
+    .preview-spinner { animation: none; }
+  }
+  body[data-preview-state="ready"] .preview-loading,
+  body[data-preview-state="error"] .preview-spinner { display: none; }
+  .preview-zoom {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    direction: ltr;
+  }
+  .preview-zoom button {
+    font: inherit;
+    color: #374151;
+    background: #f3f4f6;
+    border: 1px solid #d1d5db;
+    border-radius: 6px;
+    min-width: 32px;
+    min-height: 32px;
+    cursor: pointer;
+  }
+  .preview-zoom button:disabled { opacity: .5; cursor: default; }
+  .preview-zoom [data-zoom-reset] { min-width: 60px; }
+}
+@media print {
+  .preview-viewport, .preview-stage { display: contents; }
+  .preview-loading, .preview-zoom, body[data-preview-state] > .toolbar { display: none !important; }
+  .preview-document { transform: none !important; }
+  #transcriptPages { display: contents; }
+  body[data-preview-state]:not([data-preview-state="ready"]) .preview-viewport { display: none !important; }
+  body[data-preview-state]:not([data-preview-state="ready"]) .preview-loading {
+    display: block !important;
+  }
+  .preview-spinner { display: none !important; }
+}

@@ -9,6 +9,8 @@ const status = document.getElementById('overflowStatus');
 const printButton = document.getElementById('printButton');
 const pdfExport = bindPdfExport(printButton, checkOverflow);
 const sheet = document.getElementById('a5Page');
+const transcriptPages = document.getElementById('transcriptPages');
+const preview = createPrintPreview(transcriptPages);
 
 function number(value) {
   return value == null ? '' : format.format(value);
@@ -37,7 +39,7 @@ function appendSubject(table, subject = {}) {
     number(subject.term2_score), number(subject.final_score)]);
 }
 
-function appendExtraSubjects(subjects, title) {
+async function appendExtraSubjects(subjects, title) {
   for (let start = 0; start < subjects.length; start += 24) {
     const page = document.createElement('section');
     page.className = 'a5-page extra-page';
@@ -53,7 +55,8 @@ function appendExtraSubjects(subjects, title) {
     subjects.slice(start, start + 24).forEach(subject => appendSubject(body, subject));
     pane.append(table);
     page.append(heading, pane);
-    document.body.append(page);
+    transcriptPages.append(page);
+    await preview.checkpoint();
   }
 }
 
@@ -70,16 +73,21 @@ function blockStalePrint(selector) {
   document.body.append(notice);
 }
 
+function pageOverflows(page) {
+  return page.scrollHeight > page.clientHeight + 1 || page.scrollWidth > page.clientWidth + 1;
+}
+
 function checkOverflow() {
+  if (!preview.ready) return;
+  updateOverflow([...transcriptPages.children].some(pageOverflows));
+}
+
+function updateOverflow(overflow) {
   if (requiresReview) {
     status.textContent = 'ورودی‌ها بعد از قطعی‌سازی تغییر کرده‌اند. برای چاپ رسمی، نتیجه را دوباره قطعی کنید.';
     status.classList.add('error');
     return;
   }
-  if (sheet.hidden) return;
-  const overflow = [...document.querySelectorAll('.a5-page')].some(
-    page => page.scrollHeight > page.clientHeight + 1 || page.scrollWidth > page.clientWidth + 1
-  );
   status.textContent = overflow ? 'محتوا از کادر A5 بیرون زده است.' : 'قالب A5 آمادهٔ چاپ است.';
   status.classList.toggle('error', overflow);
 }
@@ -112,7 +120,7 @@ async function load() {
   const subjectRows = document.getElementById('subjectRows');
   result.subjects.slice(0, 24).forEach(subject => appendSubject(subjectRows, subject));
   while (subjectRows.rows.length < 24) appendSubject(subjectRows);
-  appendExtraSubjects(result.subjects.slice(24), title);
+  await appendExtraSubjects(result.subjects.slice(24), title);
 
   const summaries = [result.term_1, result.term_2, annual ? result.summary : null];
   const summaryRows = document.getElementById('summaryRows');
@@ -133,22 +141,23 @@ async function load() {
   }
   sheet.hidden = false;
   requiresReview = result.term_1_needs_review || (annual && result.term_2_needs_review);
+  const overflow = await preview.finish(pageOverflows);
   printButton.disabled = requiresReview;
   pdfExport.sync();
   if (requiresReview) blockStalePrint('.a5-page');
-  checkOverflow();
+  updateOverflow(overflow);
 }
 
 printButton.addEventListener('click', async () => {
-  if (requiresReview) return;
+  if (!preview.ready || requiresReview) return;
   await document.fonts.ready;
   await Promise.all([...sheet.querySelectorAll('img[src]')].map(img => img.decode().catch(() => {})));
   checkOverflow();
   window.print();
 });
 window.addEventListener('beforeprint', checkOverflow);
-window.addEventListener('load', () => document.fonts.ready.then(checkOverflow));
 load().catch(error => {
+  preview.fail(error);
   status.textContent = error.message;
   status.classList.add('error');
 });

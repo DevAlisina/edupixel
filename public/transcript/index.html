@@ -508,8 +508,9 @@
     }
     .print-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
   </style>
+  <link rel="stylesheet" href="/print/preview.css">
 </head>
-<body>
+<body data-preview-state="loading">
 
   <!-- نوار کنترل (در چاپ نمایش داده نمی‌شود) -->
   <div class="toolbar no-print">
@@ -522,9 +523,21 @@
     </div>
     <span class="preview-note">پیش‌نمایش اطلاع‌نامه</span>
     <span id="overflowStatus" role="status" class="status-badge">در حال بررسی ابعاد A5...</span>
+    <div class="preview-zoom no-print" role="group" aria-label="بزرگ‌نمایی برگه‌ها">
+      <button type="button" data-zoom-out aria-label="کوچک‌نمایی" disabled>−</button>
+      <button type="button" data-zoom-reset aria-label="بازنشانی بزرگ‌نمایی" disabled>100%</button>
+      <button type="button" data-zoom-in aria-label="بزرگ‌نمایی" disabled>+</button>
+    </div>
   </div>
 
   <!-- صفحه A5 -->
+  <div class="preview-loading" role="status">
+    <span class="preview-spinner" aria-hidden="true"></span>
+    <span class="preview-loading-text">در حال آماده‌سازی پیش‌نمایش…</span>
+  </div>
+  <div class="preview-viewport" tabindex="0" role="region" aria-label="برگه‌های پیش‌نمایش" aria-busy="true">
+    <div class="preview-stage">
+      <div id="transcriptPages" class="preview-document">
   <div class="a5-page" id="a5Page" hidden>
 
     <!-- سربرگ بالای برگه -->
@@ -759,8 +772,12 @@
     </main>
   </div>
 
+      </div>
+    </div>
+  </div>
   <script src="/transcript/academic-year.js" defer></script>
   <script src="/pdf-export.js" defer></script>
+  <script src="/print/preview.js" defer></script>
   <script src="preview.js" defer></script>
 </body>
 </html>

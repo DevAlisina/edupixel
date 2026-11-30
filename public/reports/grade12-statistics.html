@@ -263,8 +263,9 @@
     .statistics-number { font-weight: 700; }
     .report-page table td { overflow-wrap: anywhere; }
 </style>
+  <link rel="stylesheet" href="/print/preview.css">
 </head>
-<body data-report="grade12-statistics">
+<body data-preview-state="loading" data-report="grade12-statistics">
   <div class="toolbar no-print">
     <div class="print-actions">
       <button type="button" class="btn-print" id="printReport" disabled>چاپ خلاصه آماری نتایج تکی</button>
@@ -272,8 +273,21 @@
       <span id="pdfExportStatus" role="status"></span>
     </div>
     <span id="overflowStatus" class="status-badge">در حال دریافت گزارش…</span>
+    <div class="preview-zoom no-print" role="group" aria-label="بزرگ‌نمایی برگه‌ها">
+      <button type="button" data-zoom-out aria-label="کوچک‌نمایی" disabled>−</button>
+      <button type="button" data-zoom-reset aria-label="بازنشانی بزرگ‌نمایی" disabled>100%</button>
+      <button type="button" data-zoom-in aria-label="بزرگ‌نمایی" disabled>+</button>
+    </div>
   </div>
-  <div id="reportPages"></div>
+  <div class="preview-loading" role="status">
+    <span class="preview-spinner" aria-hidden="true"></span>
+    <span class="preview-loading-text">در حال آماده‌سازی پیش‌نمایش…</span>
+  </div>
+  <div class="preview-viewport" tabindex="0" role="region" aria-label="برگه‌های پیش‌نمایش" aria-busy="true">
+    <div class="preview-stage">
+      <div id="reportPages" class="preview-document"></div>
+    </div>
+  </div>
   <template id="reportTemplate">
 <div class="a4-landscape report-page">
 
@@ -368,6 +382,7 @@
   </template>
   <script src="/transcript/academic-year.js" defer></script>
   <script src="/pdf-export.js" defer></script>
+  <script src="/print/preview.js" defer></script>
   <script src="/reports/preview.js" defer></script>
 </body>
 </html>

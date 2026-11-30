@@ -1,4 +1,5 @@
 const pages = document.getElementById('reportPages');
+const preview = createPrintPreview(pages);
 const template = document.getElementById('reportTemplate');
 const feedback = document.getElementById('overflowStatus');
 const printButton = document.getElementById('printReport');
@@ -69,7 +70,7 @@ function fillHeading(page, data) {
   fill(page, 'school', data.settings.school_name);
 }
 
-function fillGradeColumn(column, data, { subject, students, offset }) {
+async function fillGradeColumn(column, data, { subject, students, offset }) {
   fill(column, 'period', data.term === 'TERM_2' ? 'امتحانات سالانه' : 'امتحانات چهارونیم‌ماهه');
   fill(column, 'class', 'شقه نمرات صنف: ' + data.classroom.name);
   fill(column, 'subject', subject.subject_name);
@@ -88,10 +89,11 @@ function fillGradeColumn(column, data, { subject, students, offset }) {
     for (let part = 0; part < 4; part++) cell(row, '');
     cell(row, number(score));
     cell(row, words(score));
+    await preview.checkpoint();
   }
 }
 
-function renderGradeSheets(data) {
+async function renderGradeSheets(data) {
   const groups = chunks(data.enrollments, 40);
   const subjects = data.subjects.length ? data.subjects : [{}];
   const columns = subjects.flatMap(subject => groups.map((students, index) => ({
@@ -102,9 +104,10 @@ function renderGradeSheets(data) {
     const primary = page.querySelector('[data-primary]');
     const secondary = page.querySelector('[data-second]');
     if (second) secondary.append(...[...primary.children].map(node => node.cloneNode(true)));
-    fillGradeColumn(primary, data, first);
-    if (second) fillGradeColumn(secondary, data, second);
+    await fillGradeColumn(primary, data, first);
+    if (second) await fillGradeColumn(secondary, data, second);
     pages.append(page);
+    await preview.checkpoint();
   }
 }
 
@@ -248,11 +251,12 @@ async function renderResults(data) {
       const subjects = Array.from({ length: 20 }, (_, i) => group[i]);
       fillLowerLedger(page, data, students, index * 4, subjects, annual);
       pages.append(page);
+      await preview.checkpoint();
     }
   }
 }
 
-function renderGrade12Statistics(data, consolidated) {
+async function renderGrade12Statistics(data, consolidated) {
   const year = reportAcademicYear(data.classroom);
   const keys = ['enrolled', 'examined', 'graduated', 'repeated', null, 'deprived'];
   const sums = keys.map(key => key ? number(data.statistics.reduce((sum, row) => sum + row[key], 0)) : '');
@@ -289,6 +293,7 @@ function renderGrade12Statistics(data, consolidated) {
       }
     }
     pages.append(page);
+    await preview.checkpoint();
   }
 }
 
@@ -306,14 +311,14 @@ function periodStatistics(data) {
   ];
 }
 
-function renderSubjectList(data) {
+async function renderSubjectList(data) {
   const annual = data.term === 'TERM_2';
   const year = reportAcademicYear(data.classroom);
   const subjects = Array.from({ length: Math.max(16, data.subjects.length) }, (_, i) => data.subjects[i] ?? {});
   const attendanceFields = ['present', 'absent', 'sick', 'leave'];
   const stats = periodStatistics(data);
 
-  chunks(data.enrollments, 33).forEach((students, index) => {
+  for (const [index, students] of chunks(data.enrollments, 33).entries()) {
     const page = makePage(data);
     fill(page, 'class', 'صنف: ' + data.classroom.name);
     fill(page, 'year', 'سال تعلیمی: ' + year);
@@ -350,7 +355,7 @@ function renderSubjectList(data) {
     for (const label of ['ایام تعلیمی', 'حاضر', 'غیرحاضر', 'مریض', 'رخصت']) header(subhead, label, 1, 1, true);
 
     const body = page.querySelector('tbody');
-    students.forEach((student, rowIndex) => {
+    for (const [rowIndex, student] of students.entries()) {
       const row = body.insertRow();
       const marks = new Map(student.report.subjects.map(mark => [mark.subject_id, mark]));
       const summary = student.report.summary;
@@ -373,17 +378,19 @@ function renderSubjectList(data) {
         letters[summary.letter_grade_code], number(instruction), ...days.map(number), ''
       ];
       for (const value of values) cell(row, value);
-    });
+      await preview.checkpoint();
+    }
     pages.append(page);
-  });
+    await preview.checkpoint();
+  }
 }
 
-function renderResultsSummary(data) {
+async function renderResultsSummary(data) {
   const annual = data.term === 'TERM_2';
   const classroom = data.classroom;
   const year = reportAcademicYear(classroom);
   const groups = chunks(data.enrollments, 25);
-  groups.forEach((students, index) => {
+  for (const [index, students] of groups.entries()) {
     const page = makePage(data);
     fill(page, 'page-number', number(index + 1));
     fill(page, 'class', 'صنف: ' + classroom.name);
@@ -406,18 +413,20 @@ function renderResultsSummary(data) {
       values.forEach((value, column) => cell(row, value, { style: column >= 6 ? 'td-bold' : '' }));
     }
     pages.append(page);
-  });
+    await preview.checkpoint();
+  }
 }
 
-function renderCover(data) {
+async function renderCover(data) {
   const page = makePage(data);
   fill(page, 'class', data.classroom.name);
   fill(page, 'year', reportAcademicYear(data.classroom));
   fill(page, 'homeroom', data.classroom.homeroom_teacher_name);
   pages.append(page);
+  await preview.checkpoint();
 }
 
-function renderReview(data) {
+async function renderReview(data) {
   const page = makePage(data);
   const stats = periodStatistics(data);
   fill(page, 'class', 'صنف: ' + data.classroom.name);
@@ -446,9 +455,10 @@ function renderReview(data) {
     }
   }
   pages.append(page);
+  await preview.checkpoint();
 }
 
-function renderResultLists(data) {
+async function renderResultLists(data) {
   const annual = data.term === 'TERM_2';
   const groups = annual ? [
     ['شاگردان ناکام و محروم', [['REPEAT_CLASS', 'ناکام'], ['DEPRIVED']]],
@@ -475,7 +485,7 @@ function renderResultLists(data) {
   for (const [title, results] of groups) {
     const members = students.filter(({ code }) => results.some(([key]) => key === code));
     const sheets = chunks(members, pageSize);
-    sheets.forEach((sheet, pageIndex) => {
+    for (const [pageIndex, sheet] of sheets.entries()) {
       const page = makePage(data);
       fill(page, 'list-title', 'فهرست ' + title);
       fill(page, 'class', 'صنف: ' + data.classroom.name);
@@ -507,7 +517,8 @@ function renderResultLists(data) {
         cell(row, '');
       }
       pages.append(page);
-    });
+      await preview.checkpoint();
+    }
   }
 }
 
@@ -540,16 +551,23 @@ function blockStalePrint(selector) {
   document.body.append(notice);
 }
 
+function pageOverflows(page) {
+  return page.scrollHeight > page.clientHeight + 1 || page.scrollWidth > page.clientWidth + 1
+    || [...page.querySelectorAll('.shaga-table, .list-table')].some(table =>
+      table.getBoundingClientRect().bottom > table.parentElement.getBoundingClientRect().bottom + preview.scale);
+}
+
 function checkOverflow() {
+  if (!preview.ready) return;
+  updateOverflow([...pages.children].some(pageOverflows));
+}
+
+function updateOverflow(overflow) {
   if (requiresReview) {
     feedback.textContent = 'ورودی‌ها بعد از قطعی‌سازی تغییر کرده‌اند. برای چاپ رسمی، نتیجه را دوباره قطعی کنید.';
     feedback.classList.add('error');
     return;
   }
-  const overflow = [...pages.children].some(page =>
-    page.scrollHeight > page.clientHeight + 1 || page.scrollWidth > page.clientWidth + 1
-    || [...page.querySelectorAll('.shaga-table, .list-table')].some(table =>
-      table.getBoundingClientRect().bottom > table.parentElement.getBoundingClientRect().bottom + 1));
   feedback.textContent = overflow ? 'محتوا از کادر A4 بیرون زده است.' : 'قالب A4 آمادهٔ چاپ است.';
   if (incompleteGraduates) feedback.textContent +=
     ' سوابق سه‌سالهٔ ' + number(incompleteGraduates) + ' فارغ ناقص است؛ مجموعه و اوسط سه‌ساله درج نشده است.';
@@ -568,13 +586,13 @@ async function load() {
   }
   if (statistics) {
     const data = await getReportData('classes/' + id + '/reports?layout=' + kind);
-    renderGrade12Statistics(data, kind === 'grade12-statistics-all');
+    await renderGrade12Statistics(data, kind === 'grade12-statistics-all');
     requiresReview = data.needs_review;
+    const overflow = await preview.finish(pageOverflows);
     printButton.disabled = requiresReview;
     pdfExport.sync();
     if (requiresReview) blockStalePrint('#reportPages');
-    checkOverflow();
-    document.fonts.ready.then(checkOverflow);
+    updateOverflow(overflow);
     return;
   }
   const data = cover ? await getCoverData(id) : await getReportData('classes/' + id + '/reports?term=' + term + (['results', 'summary'].includes(kind) ? '&layout=three-years' : kind === 'review' ? '&layout=review' : ''));
@@ -600,20 +618,21 @@ async function load() {
   requiresReview = ['results', 'summary', 'review', 'result-lists'].includes(kind) && data.enrollments.some(({report}) =>
     report.term_1_needs_review || (term === 'TERM_2' && report.term_2_needs_review));
   if (grade12) requiresReview ||= data.enrollments.some(student => Object.values(student.history).some(({report}) => report.term_1_needs_review || report.term_2_needs_review));
+  const overflow = await preview.finish(pageOverflows);
   printButton.disabled = requiresReview;
   pdfExport.sync();
   if (requiresReview) blockStalePrint('#reportPages');
-  checkOverflow();
-  document.fonts.ready.then(checkOverflow);
+  updateOverflow(overflow);
 }
 
 printButton.addEventListener('click', async () => {
-  if (requiresReview) return;
+  if (!preview.ready || requiresReview) return;
   await document.fonts.ready;
   window.print();
 });
 window.addEventListener('beforeprint', checkOverflow);
 load().catch(error => {
+  preview.fail(error);
   feedback.textContent = error.message;
   feedback.classList.add('error');
 });
