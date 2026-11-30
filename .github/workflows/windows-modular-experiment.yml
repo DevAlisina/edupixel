@@ -78,7 +78,7 @@ jobs:
           path: |
             build/cef/output
             build/cef/provenance.json
-          key: cef-host-v2-${{ matrix.arch }}-${{ steps.fingerprint.outputs.value }}-${{ hashFiles('windows/desktop/**', 'windows/branding/**', 'scripts/build-cache.py') }}
+          key: cef-host-v3-${{ matrix.arch }}-${{ steps.fingerprint.outputs.value }}-${{ hashFiles('windows/desktop/**', 'windows/branding/**', 'scripts/build-cache.py') }}
       - name: Build C++ host with CEF sandbox
         if: steps.host-cache.outputs.cache-hit != 'true'
         shell: pwsh
@@ -99,8 +99,27 @@ jobs:
           Copy-Item build/cef/output build/cef/artifact/desktop -Recurse
           Copy-Item build/cef/provenance.json build/cef/artifact/BUILD_PROVENANCE.json
           Set-Content -Path build/cef/artifact/SOURCE_COMMIT -Value $env:GITHUB_SHA -Encoding ascii -NoNewline
-      - name: Smoke test native PDF bridge
-        run: python tests/windows_pdf_bridge.py build/cef/output/EduPixelDesktop.exe
+      - name: Smoke test native PDF bridge in an isolated copy
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $testRoot = Join-Path $env:RUNNER_TEMP ('edupixel-cef-smoke-' + [Guid]::NewGuid().ToString('N'))
+          try {
+            Copy-Item -Path build/cef/output -Destination $testRoot -Recurse
+            python tests/windows_pdf_bridge.py (Join-Path $testRoot 'EduPixelDesktop.exe')
+            if ($LASTEXITCODE -ne 0) { throw "CEF PDF bridge smoke test failed with exit code $LASTEXITCODE" }
+          } finally {
+            if (Test-Path -LiteralPath $testRoot) {
+              Remove-Item -LiteralPath $testRoot -Recurse -Force
+            }
+          }
+      - name: Verify output inventory after smoke test
+        shell: pwsh
+        env:
+          BUILD_KEY: ${{ steps.host-cache.outputs.cache-primary-key }}
+        run: |
+          python scripts/build-cache.py verify build/cef/output build/cef/provenance.json $env:BUILD_KEY
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Save compiled host
         if: steps.host-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
