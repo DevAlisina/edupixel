@@ -33,7 +33,12 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ArchitecturesAllowed=x86compatible
 #endif
 
+[Languages]
+Name: "fa"; MessagesFile: "compiler:Languages\Unofficial\Farsi.isl"
+
 [Files]
+Source: "..\..\public\transcript\Vazirmatn.ttf"; Flags: dontcopy
+Source: "..\..\public\transcript\Vazirmatn-OFL.txt"; Flags: dontcopy
 Source: "{#SourceRoot}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
@@ -63,6 +68,35 @@ const
 var
   SessionHandle, DataHandle: NativeInt;
   SessionLocked, DataLocked: Boolean;
+  InstallerFontPath: String;
+  InstallerFontLoaded: Boolean;
+
+function AddPrivateFont(FileName: String; Flags: DWORD; Reserved: NativeInt): Integer;
+  external 'AddFontResourceExW@gdi32.dll stdcall setuponly';
+
+function RemovePrivateFont(FileName: String; Flags: DWORD; Reserved: NativeInt): BOOL;
+  external 'RemoveFontResourceExW@gdi32.dll stdcall setuponly';
+
+function InitializeSetup(): Boolean;
+begin
+  ExtractTemporaryFile('Vazirmatn.ttf');
+  ExtractTemporaryFile('Vazirmatn-OFL.txt');
+  InstallerFontPath := ExpandConstant('{tmp}\Vazirmatn.ttf');
+  InstallerFontLoaded := AddPrivateFont(InstallerFontPath, $10, 0) > 0;
+  Result := True;
+end;
+
+procedure InitializeWizard;
+begin
+  if InstallerFontLoaded then
+    WizardForm.Font.Name := 'Vazirmatn';
+end;
+
+procedure DeinitializeSetup;
+begin
+  if InstallerFontLoaded then
+    RemovePrivateFont(InstallerFontPath, $10, 0);
+end;
 
 function OpenExclusiveFile(FileName: String; Access, ShareMode: DWORD;
   SecurityAttributes: NativeInt; Creation, Flags: DWORD;
