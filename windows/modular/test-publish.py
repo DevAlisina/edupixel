@@ -1,6 +1,7 @@
 """Exercise signed publication and interruption recovery without contacting GitHub."""
 from pathlib import Path
 import os
+from importlib.util import spec_from_file_location, module_from_spec
 import re
 import shutil
 import subprocess
@@ -41,7 +42,7 @@ class PublicationTest(unittest.TestCase):
                     target = published / tag
                     if command == "create":
                         self.assertNotIn(tag, releases, "Attempt to recreate a versioned release")
-                    if tag == publish.CHANNEL and fail_channel:
+                    if tag in (publish.CHANNEL, publish.CHANNEL_V3) and fail_channel:
                         failure = fail_channel
                         fail_channel = None
                         if failure == "after-delete":
@@ -79,11 +80,11 @@ class PublicationTest(unittest.TestCase):
                            if (match := re.fullmatch(r"desktop-v0\.1\.([0-9]+)-beta", tag))]
                 return max(numbers, default=0)
 
-            def artifacts(number):
+            def artifacts(number, protocol=2):
                 directory = root / f"artifacts-{number}"
                 for arch in publish.ARCHES:
                     out = root / f"build-{number}-{arch}"
-                    build(payload, out, arch, number * 2, key, payload / "EduPixelLauncher.exe")
+                    build(payload, out, arch, number * 2, key, payload / "EduPixelLauncher.exe", protocol=protocol)
                     module_dir = directory / f"edupixel-update-modules-{arch}"
                     shutil.copytree(out / "assets", module_dir)
                     shutil.copy2(out / "distribution/trust.der", module_dir)
@@ -179,6 +180,54 @@ class PublicationTest(unittest.TestCase):
                                   and tag != publish.CHANNEL],
                                  [f"desktop-v0.1.{n}-beta" for n in (1, 2, 3)])
 
+                # Protocol 3 must start from the tested bridge and never alter its channel.
+                (payload / "lib").mkdir()
+                (payload / "lib/sqlite.jar").write_bytes(b"dependency")
+                (payload / "edupixel.jar").write_bytes(b"thin backend")
+                modern = artifacts(5, 3)
+                before = channel.read_bytes()
+                with self.assertRaisesRegex(ValueError, "migration bridge"):
+                    publish.publish(modern, 5, "f" * 40, 3)
+                with patch.object(publish, "BRIDGE_COMMIT", "c" * 40):
+                    fail_channel = "before-upload"
+                    with self.assertRaisesRegex(RuntimeError, "Interrupted channel publication"):
+                        publish.publish(modern, 5, "f" * 40, 3)
+                    modern_assets = snapshot("desktop-v0.1.5-beta")
+                    publish.publish(modern, 5, "f" * 40, 3)
+                    self.assertEqual(modern_assets, snapshot("desktop-v0.1.5-beta"))
+                    self.assertEqual(channel.read_bytes(), before)
+                    modern_channel = published / publish.CHANNEL_V3 / publish.METADATA
+                    with zipfile.ZipFile(modern_channel) as z:
+                        self.assertTrue(z.read("manifest-x64.txt").startswith(b"EDUPIXEL-MODULAR-3"))
+                    for arch in publish.ARCHES:
+                        with zipfile.ZipFile(published / "desktop-v0.1.5-beta" /
+                                             f"EduPixel-Patch-0.1.3-to-0.1.5-{arch}.epupdate") as z:
+                            self.assertEqual(len(z.namelist()), 4)
+                    (payload / "public/login.html").write_text("v3 next")
+                    publish.publish(artifacts(6, 3), 6, "a" * 40, 3)
+                    self.assertEqual(channel.read_bytes(), before)
+                    with self.assertRaisesRegex(ValueError, "frozen"):
+                        publish.publish(first, 1, "a" * 40)
+                # Pages must serve both signed feeds from a single archive pool.
+                spec = spec_from_file_location("prepare_pages", Path(__file__).with_name("prepare-pages.py"))
+                pages = module_from_spec(spec)
+                spec.loader.exec_module(pages)
+                site = root / "site"
+                site.mkdir()
+                downloads = []
+                def download(tag, names, destination):
+                    for name in names:
+                        shutil.copy2(published / tag / name, destination / name)
+                        downloads.append(name)
+                with patch.object(pages, "download", side_effect=download), patch.object(
+                        pages, "release_info", side_effect=release_info):
+                    pages.prepare(site)
+                self.assertTrue((site / "feed/manifest-x64.txt").read_bytes().startswith(b"EDUPIXEL-MODULAR-2"))
+                self.assertTrue((site / "feed/v3/manifest-x64.txt").read_bytes().startswith(b"EDUPIXEL-MODULAR-3"))
+                archives = [name for name in downloads if name.endswith(".zip")]
+                self.assertEqual(len(archives), len(set(archives)))
+                self.assertEqual(len(archives), len(list((site / "feed").glob("*.zip"))))
+                print("Verified frozen legacy channel and independent protocol 3 publication")
                 print("Verified publication resume, lost channel recovery, immutable assets, commit identity and monotonicity")
 
 

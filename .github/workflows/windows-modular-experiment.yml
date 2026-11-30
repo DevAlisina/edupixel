@@ -163,7 +163,7 @@ jobs:
           java-version: '21'
       - uses: actions/download-artifact@v7
         with:
-          name: edupixel-jvm
+          name: edupixel-jvm-thin
           path: build/modular/jvm
       - uses: actions/download-artifact@v7
         with:
@@ -176,7 +176,7 @@ jobs:
           test "$(cat SOURCE_COMMIT)" = "$GITHUB_SHA"
           sha256sum --check SHA256SUMS
           mkdir -p ../payload
-          cp edupixel.jar ../payload/
+          unzip -q edupixel-thin.zip -d ../payload
           unzip -q edupixel-public.zip -d ../payload
           cd ../../..
           test "$(cat build/modular/cef/SOURCE_COMMIT)" = "$GITHUB_SHA"
@@ -230,7 +230,7 @@ jobs:
           cp windows/branding/EduPixel.png build/modular/classes/
           jar --create --file build/modular/payload/updater.jar --main-class Updater --date=1980-01-01T00:00:02Z -C build/modular/classes .
       - name: Test module archive reuse
-        run: python3 windows/modular/test-package.py
+        run: python3 windows/modular/test-package.py --updater-classes build/modular/classes
       - name: Test release publication protocol
         if: matrix.arch == 'x64'
         run: python3 windows/modular/test-publish.py
@@ -252,13 +252,13 @@ jobs:
             openssl genpkey -algorithm ED25519 -out "$key"
           fi
           sequence=$((GITHUB_RUN_NUMBER * 2))
-          python3 windows/modular/package.py build/modular/payload build/modular/output "$ARCH" "$sequence" "$key" build/modular/native/EduPixel.exe
+          python3 windows/modular/package.py build/modular/payload build/modular/output "$ARCH" "$sequence" "$key" build/modular/native/EduPixel.exe --protocol 3
           cp build/modular/output/distribution/trust.der build/modular/output/assets/trust.der
           openssl genpkey -algorithm ED25519 -out "$key"
           openssl pkey -in "$key" -pubout -outform DER -out build/modular/output/test-trust.der
           openssl pkeyutl -sign -rawin -inkey "$key" -in "build/modular/output/assets/manifest-$ARCH.txt" -out build/modular/output/test-manifest.sig
           printf next > build/modular/payload/public/update-test.txt
-          python3 windows/modular/package.py build/modular/payload build/modular/fixture "$ARCH" "$((sequence + 1))" "$key" build/modular/native/EduPixel.exe --previous "build/modular/output/assets/manifest-$ARCH.txt"
+          python3 windows/modular/package.py build/modular/payload build/modular/fixture "$ARCH" "$((sequence + 1))" "$key" build/modular/native/EduPixel.exe --protocol 3 --previous "build/modular/output/assets/manifest-$ARCH.txt"
           mv "build/modular/fixture/EduPixel-Update-$ARCH.epupdate" build/modular/output/fixture.epupdate
       - uses: actions/upload-artifact@v6
         with:
@@ -428,4 +428,4 @@ jobs:
       - name: Publish verified beta release and advance update channel
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python windows/modular/publish.py build/publish "$GITHUB_RUN_NUMBER" "$GITHUB_SHA"
+        run: python windows/modular/publish.py build/publish "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" --protocol 3

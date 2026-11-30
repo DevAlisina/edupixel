@@ -30,7 +30,8 @@ def bundle_id(path, arch, version):
     with zipfile.ZipFile(path) as bundle:
         manifest = bundle.read("manifest.txt")
         lines = manifest.decode("utf-8").splitlines()
-        assert lines[:3] == ["EDUPIXEL-MODULAR-2", arch, str(2 * version)]
+        assert lines[0] in ("EDUPIXEL-MODULAR-2", "EDUPIXEL-MODULAR-3")
+        assert lines[1:3] == [arch, str(2 * version)]
         return hashlib.sha256(manifest).hexdigest()
 
 
@@ -67,8 +68,7 @@ def main():
             base = root / "versions" / before
             old_manifest = base / "manifest.txt"
             assert digest(old_manifest) == before
-            assert old_manifest.read_text().splitlines()[:3] == [
-                "EDUPIXEL-MODULAR-2", args.arch, str(2 * args.from_version)]
+            assert old_manifest.read_text().splitlines()[1:3] == [args.arch, str(2 * args.from_version)]
             trust_hash = digest(root / "trust.der")
             bootstrap_hash = digest(root / "EduPixel.exe")
 
@@ -119,8 +119,7 @@ def main():
             assert pointer.read_text() == online_id and digest(db) == original
             online_manifest = root / "versions" / online_id / "manifest.txt"
             assert digest(online_manifest) == online_id
-            assert online_manifest.read_text().splitlines()[:3] == [
-                "EDUPIXEL-MODULAR-2", args.arch, str(sequence)]
+            assert online_manifest.read_text().splitlines()[1:3] == [args.arch, str(sequence)]
             check_immutable()
             verify(data)
             backups = list((data / "update-backups").glob("backup-*"))
@@ -156,7 +155,7 @@ def main():
             assert pointer.read_text() == target_id and digest(db) == original
             repaired = root / "versions" / target_id
             backend_entry = next(line.split("\t") for line in
-                                 (repaired / "manifest.txt").read_text().splitlines()[10:]
+                                 (repaired / "manifest.txt").read_text().splitlines()
                                  if line.endswith("\tedupixel.jar"))
             assert digest(repaired / "edupixel.jar") == backend_entry[1]
             assert digest(repaired / "edupixel.jar") != digest(backend)

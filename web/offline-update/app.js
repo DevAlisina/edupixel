@@ -1,4 +1,4 @@
-import { digest, parseRequest, parseManifest, plan, version } from "./protocol.js";
+import { digest, parseRequest, parseManifest, plan, version, requestProtocol } from "./protocol.js";
 import { ZipStore } from "./zip.js";
 const $ = id => document.getElementById(id);
 const input = $("request"), button = $("download"), result = $("result"), progress = $("progress"), status = $("status");
@@ -21,12 +21,14 @@ input.addEventListener("change",async()=>{
     const request=parseRequest(await file.text());
     report("Checking for updates…");
     const arch=request.architecture;
+    const protocol=requestProtocol(request);
+    const prefix=protocol===3? "feed/v3/":"feed/";
     const [manifest,signature,trust]=await Promise.all([
-      fetchBytes("feed/manifest-"+arch+".txt",4194304),
-      fetchBytes("feed/manifest-"+arch+".sig",64),
+      fetchBytes(prefix+"manifest-"+arch+".txt",4194304),
+      fetchBytes(prefix+"manifest-"+arch+".sig",64),
       fetchBytes("feed/trust.der",256)
     ]);
-    const target=await parseManifest(manifest,signature,trust,arch);
+    const target=await parseManifest(manifest,signature,trust,arch,protocol);
     if(current!==generation) return;
     const modules=plan(request,target), needed=modules.filter(m=>m.required);
     $("installed").textContent=version(request.sequence); $("available").textContent=version(target.sequence);

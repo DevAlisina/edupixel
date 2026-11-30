@@ -148,7 +148,9 @@ def main():
         assert pointer.read_text() == before
         verify_data(data)
     output = run(args.update, True)
-    assert output.count("Downloaded ") == 1 and output.count("Reused ") == 6
+    lines = (current / "manifest.txt").read_text().splitlines()
+    count = int(lines[3]) if lines[0] == "EDUPIXEL-MODULAR-3" else 7
+    assert output.count("Downloaded ") == 1 and output.count("Reused ") == count - 1
     after = pointer.read_text()
     assert after != before and current.is_dir()
     assert not (root / "current-123.tmp").exists()

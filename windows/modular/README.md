@@ -15,6 +15,7 @@ current.txt
 trust.der
 versions/<manifest-sha256>/EduPixelLauncher.exe
 versions/<manifest-sha256>/edupixel.jar
+versions/<manifest-sha256>/lib/    # protocol 3 Java dependencies
 versions/<manifest-sha256>/public/
 versions/<manifest-sha256>/desktop/
 versions/<manifest-sha256>/runtime/
@@ -71,7 +72,7 @@ and are never submitted automatically.
 
 ## Update protocol
 
-Manifest format 2 records architecture, a monotonically increasing sequence,
+Manifest formats 2 and 3 record architecture, a monotonically increasing sequence,
 SHA-256 and compressed length for every module, and SHA-256, length and path
 for each installed file. An Ed25519 signature covers the exact manifest bytes.
 The initial distribution contains the trusted public key in DER format.
@@ -101,8 +102,13 @@ It does not automatically roll back application databases. See Recovery below.
 Format 1 experimental installations require a fresh installation of format 2;
 their original updater cannot parse the new inventory. Preserve the data folder.
 Offline bundles use the `.epupdate` extension. They can contain all modules or
-only the modules absent from a specified previous manifest. The online client reads `channel.epmeta` from the reserved
-`desktop-experimental` prerelease. This ZIP contains both architectures' signed
+only the modules absent from a specified previous manifest. Legacy clients read `channel.epmeta` from
+`desktop-experimental`, frozen at the migration bridge. The bridge and newer
+clients use `desktop-experimental-v3`, with fallback to the legacy channel
+only when the bridge receives a 404. Format 3 declares the module count
+explicitly and permits signed changes to the module layout. The first format 3
+release separates the thin backend JAR and Java dependencies into independent
+modules (eight in total). This ZIP contains both architectures' signed
 manifests and signatures. The verified even sequence identifies the versioned
 beta release from which all modules are downloaded; the channel is not an asset
 store.
@@ -261,5 +267,6 @@ locally, verifies the target manifest, and builds an ordinary signed-inventory
 `.epupdate` with only the required modules. See `web/offline-update/README.md`
 for the request contract. GitHub Pages must use GitHub Actions as its source;
 run the Offline update page workflow once after enabling Pages. The workflow
-uses the `gh-pages` branch as the website source and mirrors the current beta
-modules into the static deployment artifact, without committing binaries.
+uses `web/offline-update` on main as the website source and mirrors both channels
+into the static deployment artifact with shared content-addressed archives,
+without committing binaries.

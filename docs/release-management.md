@@ -42,9 +42,9 @@ against existing assets.
   but does not protect a repository-scoped secret from an edited workflow.
 - Release notes must distinguish tested Windows editions from supported targets.
 
-## Protocol 3 migration (bridge phase)
+## Protocol 3 migration
 
-The bridge still publishes the seven-module protocol 2 inventory to
+The bridge publishes the seven-module protocol 2 inventory to
 `desktop-experimental`. Its updater verifies both protocol 2 and protocol 3.
 It checks `desktop-experimental-v3/channel.epmeta` first and falls back to the
 old feed only on HTTP 404 while the installed manifest is protocol 2. A
@@ -66,8 +66,23 @@ bridge release; keep its signed metadata and all required assets available.
 
 The shared JVM build now produces an additional `edupixel-jvm-thin` artifact
 from the same compiled classes. Existing portable and standalone consumers
-continue to receive `edupixel-jvm` unchanged. The bridge still stages the fat
-JAR; the first protocol 3 modular release will stage the thin artifact instead.
+continue to receive `edupixel-jvm` unchanged. The bridge stages the fat
+JAR; protocol 3 stages the thin artifact and adds a separate dependencies
+module. The legacy channel is pinned to the tested bridge commit
+`cf7e0f6a23aac18a26114c1d3a763185b48a1ddc`; the publisher rejects a different
+bridge tag or incompatible manifest and only updates the new channel.
+Both feeds retain the global versioned beta sequence and identical trust key.
+The first v3 patch is based on the signed bridge; later patches are based on
+the previous v3 beta. The Pages workflow uses main as its canonical source,
+serves legacy manifests at `feed/` and modern manifests at `feed/v3/`,
+and shares module archives across both.
+
+After the first v3 release, validate a real pre-bridge installation by
+updating to the frozen bridge, reopening the updater, then updating to v3.
+For published-release QA, use the bridge as the source installer and the
+first v3 release as the target on both architectures. Preserve the old
+channel, its release assets and trust key indefinitely while v2 clients
+remain supported.
 
 ## Stable channel (not yet enabled)
 

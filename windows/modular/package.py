@@ -24,7 +24,32 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def build(source, out, arch, sequence, key, bootstrap, previous=None):
+def manifest_modules(lines, arch, protocol=None):
+    """Read declarations from either signed manifest contract."""
+    if len(lines) < 6 or lines[1] != arch or lines[0] not in ("EDUPIXEL-MODULAR-2", "EDUPIXEL-MODULAR-3"):
+        raise ValueError("Unexpected manifest")
+    actual = int(lines[0][-1])
+    if protocol is not None and actual != protocol:
+        raise ValueError("Unexpected manifest protocol")
+    start = 3 if actual == 2 else 4
+    if actual == 3 and not re.fullmatch(r"[1-9][0-9]{0,2}", lines[3]):
+        raise ValueError("Invalid module count")
+    count = len(MODULES) if actual == 2 else int(lines[3])
+    if not 1 <= count <= 128 or len(lines) <= start + count:
+        raise ValueError("Invalid module count")
+    modules = {}
+    for i, line in enumerate(lines[start:start + count]):
+        name, sha, size = line.split(" ")
+        if (not re.fullmatch(r"[a-z][a-z0-9-]{0,47}", name) or name in modules
+                or (actual == 2 and name != MODULES[i])
+                or not re.fullmatch(r"[0-9a-f]{64}", sha)
+                or not re.fullmatch(r"[1-9][0-9]{0,9}", size) or int(size) > 2147483648):
+            raise ValueError("Invalid module declaration")
+        modules[name] = (sha, int(size))
+    return modules, lines[start + count:]
+
+
+def build(source, out, arch, sequence, key, bootstrap, previous=None, protocol=2):
     out.mkdir(parents=True, exist_ok=True)
     assets = out / "assets"
     assets.mkdir()
@@ -38,7 +63,15 @@ def build(source, out, arch, sequence, key, bootstrap, previous=None):
         "runtime": list((source / "runtime").rglob("*")),
         "updater": [source / "updater.jar"],
     }
-    lines = ["EDUPIXEL-MODULAR-2", arch, str(sequence)]
+    names = MODULES
+    if protocol == 3:
+        groups["dependencies"] = list((source / "lib").glob("*.jar"))
+        names = MODULES + ("dependencies",)
+    elif protocol != 2:
+        raise ValueError("Unsupported protocol")
+    lines = [f"EDUPIXEL-MODULAR-{protocol}", arch, str(sequence)]
+    if protocol == 3:
+        lines.append(str(len(names)))
     inventory = []
     archives = []
     old = set()
@@ -46,18 +79,12 @@ def build(source, out, arch, sequence, key, bootstrap, previous=None):
     previous_inventory = {}
     if previous:
         previous_lines = previous.read_text(encoding="utf-8").splitlines()
-        if previous_lines[:2] != ["EDUPIXEL-MODULAR-2", arch]:
-            raise ValueError("Previous manifest format or architecture mismatch")
-        for line in previous_lines[3:3 + len(MODULES)]:
-            name, sha, size = line.split()
-            if name not in MODULES or not re.fullmatch(r"[0-9a-f]{64}", sha):
-                raise ValueError("Invalid previous module")
-            previous_modules[name] = (sha, int(size))
-            old.add(sha)
-        for line in previous_lines[3 + len(MODULES):]:
+        previous_modules, entries = manifest_modules(previous_lines, arch)
+        old = {sha for sha, _ in previous_modules.values()}
+        for line in entries:
             name = line.split("\t", 1)[0]
             previous_inventory.setdefault(name, []).append(line)
-    for name in MODULES:
+    for name in names:
         files = [p for p in groups[name] if p.is_file()]
         if not files:
             raise ValueError(f"Empty module: {name}")
@@ -100,7 +127,7 @@ def build(source, out, arch, sequence, key, bootstrap, previous=None):
     root = out / "distribution"
     release = root / "versions" / digest(manifest)
     release.mkdir(parents=True)
-    for name in MODULES:
+    for name in names:
         for file in groups[name]:
             if file.is_file():
                 target = release / file.relative_to(source)
@@ -124,8 +151,9 @@ def main():
     p.add_argument("key", type=Path)
     p.add_argument("bootstrap", type=Path)
     p.add_argument("--previous", type=Path)
+    p.add_argument("--protocol", type=int, choices=(2, 3), default=2)
     a = p.parse_args()
-    build(a.source, a.out, a.arch, a.sequence, a.key, a.bootstrap, a.previous)
+    build(a.source, a.out, a.arch, a.sequence, a.key, a.bootstrap, a.previous, a.protocol)
 
 
 if __name__ == "__main__":

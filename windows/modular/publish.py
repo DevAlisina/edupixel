@@ -8,10 +8,12 @@ import subprocess
 import tempfile
 import zipfile
 
-from package import MODULES, digest
+from package import manifest_modules, digest
 
 ARCHES = ("x86", "x64")
 CHANNEL = "desktop-experimental"
+CHANNEL_V3 = "desktop-experimental-v3"
+BRIDGE_COMMIT = "cf7e0f6a23aac18a26114c1d3a763185b48a1ddc"
 METADATA = "channel.epmeta"
 API = "repos/{owner}/{repo}"
 
@@ -48,22 +50,15 @@ def latest_beta_number():
     return max(numbers, default=0)
 
 
-def signed_inventory(manifest, signature, trust, arch):
+def signed_inventory(manifest, signature, trust, arch, protocol=None):
     subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER",
                     "-inkey", str(trust), "-rawin", "-in", str(manifest),
                     "-sigfile", str(signature)], check=True)
     lines = manifest.read_text(encoding="utf-8").splitlines()
-    if lines[:2] != ["EDUPIXEL-MODULAR-2", arch]:
-        raise ValueError("Unexpected architecture or manifest format")
+    modules, _ = manifest_modules(lines, arch, protocol)
     sequence = int(lines[2])
     if sequence <= 0 or sequence % 2:
         raise ValueError("Invalid beta sequence")
-    modules = {}
-    for expected, line in zip(MODULES, lines[3:3 + len(MODULES)], strict=True):
-        name, sha, size = line.split()
-        if name != expected or len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
-            raise ValueError("Invalid module inventory")
-        modules[name] = (sha, int(size))
     return sequence, modules
 
 
@@ -85,7 +80,7 @@ def make_patch(output, manifest, signature, modules, previous, assets):
                 zip_asset(bundle, archive, archive.name)
 
 
-def read_metadata(tag, trust, work):
+def read_metadata(tag, trust, work, protocol=None):
     directory = work / "previous"
     directory.mkdir()
     gh("release", "download", tag, "--pattern", METADATA, "--dir", str(directory))
@@ -99,7 +94,7 @@ def read_metadata(tag, trust, work):
             signature = directory / f"old-{arch}.sig"
             manifest.write_bytes(bundle.read(f"manifest-{arch}.txt"))
             signature.write_bytes(bundle.read(f"manifest-{arch}.sig"))
-            previous[arch] = signed_inventory(manifest, signature, trust, arch)
+            previous[arch] = signed_inventory(manifest, signature, trust, arch, protocol)
     if previous["x86"][0] != previous["x64"][0]:
         raise ValueError("Inconsistent previous channel")
     return previous
@@ -146,7 +141,8 @@ def verify_release(tag, release, commit, assets):
             raise ValueError(f"Release {tag} has different bytes: {name}")
 
 
-def publish(root, number, commit):
+def publish(root, number, commit, protocol=2):
+    channel_name = CHANNEL_V3 if protocol == 3 else CHANNEL
     if number <= 0 or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Invalid release identity")
     version = f"0.1.{number}-beta"
@@ -156,11 +152,23 @@ def publish(root, number, commit):
         trust = root / "edupixel-update-modules-x64" / "trust.der"
         assets = {}
         channel = work / METADATA
-        channel_release = release_info(CHANNEL)
+        channel_release = release_info(channel_name)
+        if protocol == 3:
+            legacy_work = work / "legacy"
+            legacy_work.mkdir()
+            legacy = read_metadata(CHANNEL, trust, legacy_work, 2)
+            bridge_number = legacy["x64"][0] // 2
+            bridge = tag_target(f"desktop-v0.1.{bridge_number}-beta")
+            if bridge["type"] != "commit" or bridge["sha"] != BRIDGE_COMMIT:
+                raise ValueError("Legacy channel is not pinned to the tested migration bridge")
+            if number <= bridge_number:
+                raise ValueError("Protocol 3 must follow the migration bridge")
+        elif release_info(CHANNEL_V3) is not None:
+            raise ValueError("Legacy channel is frozen")
         existing = release_info(tag)
         previous = {}
         if uploaded_metadata(channel_release):
-            previous = read_metadata(CHANNEL, trust, work)
+            previous = read_metadata(channel_name, trust, work, protocol)
             if previous["x64"][0] >= number * 2:
                 print("Channel already contains this or a newer beta.")
                 return
@@ -170,6 +178,8 @@ def publish(root, number, commit):
             if latest > number:
                 raise ValueError("Channel metadata missing; resume publication of the newest beta")
             base = patch_base(existing, number) if existing else latest
+            if protocol == 3 and base < bridge_number:
+                raise ValueError("Missing migration bridge patch base")
             if base:
                 previous = read_metadata(f"desktop-v0.1.{base}-beta", trust, work)
                 if previous["x64"][0] != base * 2:
@@ -189,7 +199,7 @@ def publish(root, number, commit):
                     raise ValueError("Architecture signing keys differ")
                 manifest = directory / f"manifest-{arch}.txt"
                 signature = directory / f"manifest-{arch}.sig"
-                sequence, modules = signed_inventory(manifest, signature, trust, arch)
+                sequence, modules = signed_inventory(manifest, signature, trust, arch, protocol)
                 if sequence != number * 2:
                     raise ValueError("Unexpected release sequence")
                 for sha, size in modules.values():
@@ -223,9 +233,9 @@ def publish(root, number, commit):
             print(f"Resuming existing beta {tag} without replacing versioned assets.")
         verify_release(tag, existing, commit, assets)
         if channel_release is not None:
-            gh("release", "upload", CHANNEL, str(channel), "--clobber")
+            gh("release", "upload", channel_name, str(channel), "--clobber")
         else:
-            gh("release", "create", CHANNEL, str(channel), "--target", commit,
+            gh("release", "create", channel_name, str(channel), "--target", commit,
                "--prerelease", "--latest=false", "--title", "EduPixel desktop beta update channel",
                "--notes", "Machine-readable update metadata. Download installers from versioned beta releases.")
 
@@ -235,8 +245,9 @@ def main():
     parser.add_argument("artifacts", type=Path)
     parser.add_argument("number", type=int)
     parser.add_argument("commit")
+    parser.add_argument("--protocol", type=int, choices=(2, 3), default=2)
     args = parser.parse_args()
-    publish(args.artifacts, args.number, args.commit)
+    publish(args.artifacts, args.number, args.commit, args.protocol)
 
 
 if __name__ == "__main__":

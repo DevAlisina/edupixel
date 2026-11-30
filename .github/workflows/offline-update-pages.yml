@@ -31,19 +31,14 @@ jobs:
         with:
           ref: main
           persist-credentials: false
-      - uses: actions/checkout@v6
-        with:
-          ref: gh-pages
-          path: site
-          persist-credentials: false
       - name: Test browser protocol and archive format
-        run: node --test site/protocol.test.mjs
+        run: node --test web/offline-update/protocol.test.mjs
       - name: Prepare verified release assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p build/pages
-          cp site/index.html site/styles.css site/app.js site/protocol.js site/zip.js build/pages/
+          cp web/offline-update/{index.html,styles.css,app.js,protocol.js,zip.js} build/pages/
           python3 windows/modular/prepare-pages.py build/pages
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

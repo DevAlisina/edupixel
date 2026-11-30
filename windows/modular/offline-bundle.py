@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 import zipfile
 
-from package import MODULES, digest
+from package import manifest_modules, digest
 
 
 def main():
@@ -15,15 +15,11 @@ def main():
     manifest = args.assets / f"manifest-{args.arch}.txt"
     signature = args.assets / f"manifest-{args.arch}.sig"
     lines = manifest.read_text(encoding="utf-8").splitlines()
-    if lines[:2] != ["EDUPIXEL-MODULAR-2", args.arch]:
-        raise ValueError("Unexpected manifest")
+    modules, _ = manifest_modules(lines, args.arch)
     with zipfile.ZipFile(args.output, "w") as z:
         z.write(manifest, "manifest.txt")
         z.write(signature, "manifest.sig")
-        for name, line in zip(MODULES, lines[3:3 + len(MODULES)], strict=True):
-            module, sha, size = line.split()
-            if module != name:
-                raise ValueError("Unexpected module")
+        for module, (sha, size) in modules.items():
             path = args.assets / (sha + ".zip")
             if path.stat().st_size != int(size) or digest(path) != sha:
                 raise ValueError(f"Invalid module: {module}")
