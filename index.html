@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>EduPixel · Offline updates</title>
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main>
+    <header><strong>EduPixel</strong><span class="tag">Alpha</span></header>
+    <h1>Offline update</h1>
+    <p class="muted">Select the update request exported from EduPixel.</p>
+    <section aria-label="Update request">
+      <label for="request">Update request (.json)</label>
+      <input id="request" type="file" accept=".json,application/json">
+    </section>
+    <section id="result" hidden aria-label="Update details">
+      <dl class="summary">
+        <div><dt>Installed</dt><dd id="installed"></dd></div>
+        <div><dt>Available</dt><dd id="available"></dd></div>
+        <div><dt>Architecture</dt><dd id="architecture"></dd></div>
+        <div><dt>Download size</dt><dd id="size"></dd></div>
+      </dl>
+      <ul id="modules" aria-label="Modules"></ul>
+      <button id="download" type="button" disabled>Download update</button>
+    </section>
+    <progress id="progress" hidden aria-label="Download progress"></progress>
+    <p id="status" role="status" aria-live="polite"></p>
+    <footer><a href="https://github.com/DevAlisina/edupixel/releases">All releases</a><span>Beta channel</span></footer>
+  </main>
+</body>
+</html>
