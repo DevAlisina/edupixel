@@ -317,6 +317,7 @@ jobs:
           Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/jrsoftware/issrc/is-7_1_1/Files/Languages/Unofficial/Farsi.isl' -OutFile (Join-Path $languageDir 'Farsi.isl') -ErrorAction Stop
           "ISCC=$compiler\ISCC.exe" >> $env:GITHUB_ENV
       - name: Build portable package
+        if: ${{ inputs.build_mode == 'full' }}
         shell: pwsh
         run: |
           $root = (Resolve-Path build/modular/distribution).Path
@@ -388,7 +389,11 @@ jobs:
           python windows/portable/smoke.py "$root" --desktop --modular
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Assemble full offline update from verified module assets
-        run: python windows/modular/offline-bundle.py build/modular/assets "$env:ARCH" "build/modular/release/EduPixel-Update-$env:ARCH.epupdate"
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build/modular/release | Out-Null
+          python windows/modular/offline-bundle.py build/modular/assets "$env:ARCH" "build/modular/release/EduPixel-Update-$env:ARCH.epupdate"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v6
         if: ${{ inputs.build_mode == 'full' }}
         with:
@@ -398,6 +403,7 @@ jobs:
           compression-level: 0
           overwrite: true
       - uses: actions/upload-artifact@v6
+        if: ${{ inputs.build_mode == 'full' }}
         with:
           name: edupixel-portable-tested-${{ matrix.arch }}
           path: build/modular/release/EduPixel-Modular-${{ matrix.arch }}.zip
