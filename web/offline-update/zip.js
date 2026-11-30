@@ -35,6 +35,7 @@ export class ZipStore {
     const tail=new Uint8Array(22), t=new DataView(tail.buffer);
     t.setUint32(0,0x06054b50,true); t.setUint16(8,this.#directory.length,true); t.setUint16(10,this.#directory.length,true);
     t.setUint32(12,directorySize,true); t.setUint32(16,this.#offset,true);
-    return new Blob([...this.#parts,...this.#directory,tail],{type:"application/zip"});
+    // A generic binary MIME type preserves the custom .epupdate download extension.
+    return new Blob([...this.#parts,...this.#directory,tail],{type:"application/octet-stream"});
   }
 }
