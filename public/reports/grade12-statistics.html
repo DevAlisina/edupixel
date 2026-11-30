@@ -265,7 +265,11 @@
 </head>
 <body data-report="grade12-statistics">
   <div class="toolbar no-print">
-    <button type="button" class="btn-print" id="printReport" disabled>چاپ خلاصه آماری نتایج تکی</button>
+    <div class="print-actions">
+      <button type="button" class="btn-print" id="printReport" disabled>چاپ خلاصه آماری نتایج تکی</button>
+      <button type="button" class="btn-print" id="exportPdf" data-page-size="A4" data-orientation="landscape" data-file-name="EduPixel-grade12-statistics.pdf" hidden disabled>ذخیره PDF</button>
+      <span id="pdfExportStatus" role="status"></span>
+    </div>
     <span id="overflowStatus" class="status-badge">در حال دریافت گزارش…</span>
   </div>
   <div id="reportPages"></div>
@@ -362,6 +366,7 @@
   </div>
   </template>
   <script src="/transcript/academic-year.js" defer></script>
+  <script src="/pdf-export.js" defer></script>
   <script src="/reports/preview.js" defer></script>
 </body>
 </html>

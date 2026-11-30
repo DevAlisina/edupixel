@@ -7,6 +7,7 @@ const resultNames = {
 const letterNames = {A: 'الف', B: 'ب', C: 'ج', D: 'د', E: 'هـ'};
 const status = document.getElementById('overflowStatus');
 const printButton = document.getElementById('printButton');
+const pdfExport = bindPdfExport(printButton, checkOverflow);
 const sheet = document.getElementById('a5Page');
 
 function number(value) {
@@ -132,6 +133,7 @@ async function load() {
   sheet.hidden = false;
   requiresReview = result.term_1_needs_review || (annual && result.term_2_needs_review);
   printButton.disabled = requiresReview;
+  pdfExport.sync();
   if (requiresReview) blockStalePrint('.a5-page');
   checkOverflow();
 }

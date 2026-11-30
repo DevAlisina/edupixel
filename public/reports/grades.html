@@ -302,13 +302,18 @@
         page-break-inside: avoid;
       }
     }
+    .print-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
   </style>
 </head>
 <body data-report="grades">
 
   <!-- نوار کنترل (در چاپ نمایش داده نمی‌شود) -->
   <div class="toolbar no-print">
-    <button type="button" class="btn-print" id="printReport" disabled>چاپ برگه (A4 دو ستونه - ۴۰ ردیفه)</button>
+    <div class="print-actions">
+      <button type="button" class="btn-print" id="printReport" disabled>چاپ برگه (A4 دو ستونه - ۴۰ ردیفه)</button>
+      <button type="button" class="btn-print" id="exportPdf" data-page-size="A4" data-orientation="portrait" data-file-name="EduPixel-grades.pdf" hidden disabled>ذخیره PDF</button>
+      <span id="pdfExportStatus" role="status"></span>
+    </div>
     <span id="overflowStatus" class="status-badge">در حال دریافت گزارش…</span>
   </div>
 
@@ -406,6 +411,7 @@
 
   </template>
   <script src="/transcript/academic-year.js" defer></script>
+  <script src="/pdf-export.js" defer></script>
   <script src="/reports/preview.js" defer></script>
 </body>
 </html>

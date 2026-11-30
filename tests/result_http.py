@@ -449,6 +449,10 @@ def authenticate_admin():
     assert request("auth/logout", "POST")[0] == 200
     assert request("auth/login", "POST", {"username": "admin", "password": "admin"})[0] == 401
     assert request("auth/login", "POST", {"username": "admin", "password": new_password})[0] == 200
+    with CLIENT.open("http://127.0.0.1:8080/pdf-export.js", timeout=5) as response:
+        assert response.status == 200
+        assert response.headers.get_content_type() == "text/javascript"
+        assert b"bindPdfExport" in response.read()
 
 
 
@@ -527,6 +531,9 @@ def run_access_cases(db):
     db.commit()
     assert teacher("enrollments/1/attendance", "PATCH", first)[0] == 200
 
+    with teacher_client.open("http://127.0.0.1:8080/pdf-export.js", timeout=5) as response:
+        assert response.status == 200
+        assert response.headers.get_content_type() == "text/javascript"
     for path in ("/reports/result-lists.html?class_id=2&term=TERM_1", "/transcript/?enrollment_id=999"):
         try:
             teacher_client.open("http://127.0.0.1:8080" + path, timeout=5)

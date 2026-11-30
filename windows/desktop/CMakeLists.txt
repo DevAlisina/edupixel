@@ -15,7 +15,12 @@ if(NOT USE_SANDBOX)
   message(FATAL_ERROR "CEF sandbox must be enabled")
 endif()
 add_subdirectory("${CEF_LIBCEF_DLL_WRAPPER_PATH}" libcef_dll_wrapper)
-add_executable(EduPixelDesktop WIN32 src/main.cpp ../branding/EduPixel.rc)
+add_executable(EduPixelDesktop WIN32
+  src/main.cpp
+  src/bridge/javascript_bridge.cpp
+  src/pdf/pdf_export_service.cpp
+  ../branding/EduPixel.rc
+)
 target_include_directories(EduPixelDesktop PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../branding")
 SET_CEF_TARGET_OUT_DIR()
 SET_EXECUTABLE_TARGET_PROPERTIES(EduPixelDesktop)

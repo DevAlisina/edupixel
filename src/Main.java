@@ -1768,7 +1768,7 @@ public class Main {
                  "/reports/cover.html", "/reports/review.html", "/reports/result-lists.html", "/reports/preview.js", "/reports/grade12-template.html", "/reports/grade10-11-template.html", "/reports/grade12-summary-template.html", "/reports/grade10-11-summary-template.html", "/reports/grade12.js", "/reports/grade10-11-review-template.html", "/reports/grade12-review-template.html",
                  "/reports/grade1-9-template.html", "/reports/grade12-statistics.html", "/reports/grade12-statistics-all.html",
                  "/transcript/academic-year.js", "/solar-date-picker.js",
-                 "/transcript/preview.js",
+                 "/transcript/preview.js", "/pdf-export.js",
                  "/transcript/Vazirmatn.ttf",
                  "/transcript/Arms-of-the-Islamic-Emirate-of-Afghanistan.svg",
                  "/transcript/MinistryOfEducation-Logo.svg" -> path.substring(1);

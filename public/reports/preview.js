@@ -2,6 +2,7 @@ const pages = document.getElementById('reportPages');
 const template = document.getElementById('reportTemplate');
 const feedback = document.getElementById('overflowStatus');
 const printButton = document.getElementById('printReport');
+const pdfExport = bindPdfExport(printButton, checkOverflow);
 const formatter = new Intl.NumberFormat('fa-AF-u-nu-arabext', { maximumFractionDigits: 2, useGrouping: false });
 const resultNames = {
   SUCCESSFUL: 'موفق', NEEDS_MORE_EFFORT: 'تلاش بیشتر', ABSENT: 'غایب',
@@ -561,6 +562,7 @@ async function load() {
     renderGrade12Statistics(data, kind === 'grade12-statistics-all');
     requiresReview = data.needs_review;
     printButton.disabled = requiresReview;
+    pdfExport.sync();
     if (requiresReview) blockStalePrint('#reportPages');
     checkOverflow();
     document.fonts.ready.then(checkOverflow);
@@ -586,6 +588,7 @@ async function load() {
     report.term_1_needs_review || (term === 'TERM_2' && report.term_2_needs_review));
   if (grade12) requiresReview ||= data.enrollments.some(student => Object.values(student.history).some(({report}) => report.term_1_needs_review || report.term_2_needs_review));
   printButton.disabled = requiresReview;
+  pdfExport.sync();
   if (requiresReview) blockStalePrint('#reportPages');
   checkOverflow();
   document.fonts.ready.then(checkOverflow);

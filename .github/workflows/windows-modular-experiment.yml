@@ -99,6 +99,8 @@ jobs:
           Copy-Item build/cef/output build/cef/artifact/desktop -Recurse
           Copy-Item build/cef/provenance.json build/cef/artifact/BUILD_PROVENANCE.json
           Set-Content -Path build/cef/artifact/SOURCE_COMMIT -Value $env:GITHUB_SHA -Encoding ascii -NoNewline
+      - name: Smoke test native PDF bridge
+        run: python tests/windows_pdf_bridge.py build/cef/output/EduPixelDesktop.exe
       - name: Save compiled host
         if: steps.host-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5

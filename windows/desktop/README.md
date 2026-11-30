@@ -33,3 +33,27 @@ navigation to the login page. The Windows Server runner cannot prove Win7
 compatibility. On real Win7 SP1 x86/x64, use a temporary test database,
 exercise login, reports, print, resize, close/reopen, stop/restart, and
 verify no browser processes remain. No release is published by this workflow.
+
+## Native PDF export
+
+The report and transcript main frames at the configured origin expose
+`window.EduPixel.pdf.export({ pageSize, orientation, suggestedFileName })`.
+Supported paper sizes are A3, A4, A5 and Letter; orientation is
+`portrait` or `landscape`. The filename is a suggestion only. CEF presents
+its native save dialog before calling `PrintToPDF`; JavaScript cannot select
+a destination path. The Promise resolves to `{status: "saved"}` or
+`{status: "cancelled"}` and rejects on failures. Dialog cancellation,
+navigation, renderer termination and concurrent requests are handled by
+the bridge. Other pages and child frames do not receive the binding.
+
+The report UI keeps the existing print action. The separate PDF action is
+visible only when the native bridge is available and follows the same
+report readiness and review checks.
+
+Run `node --test tests/pdf_export.test.js` to check the JavaScript contract
+and print controls. The Windows modular workflow exercises the native
+bridge and argument validation on both architectures using a disposable
+loopback server. Manual Windows 7 verification should include saving and
+cancelling an A4 landscape report, an A4 portrait report, and an A5
+transcript; verify their page counts, dimensions, Farsi fonts and borders,
+including a report opened in a popup. No school data is needed for the test.

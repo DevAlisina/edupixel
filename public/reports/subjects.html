@@ -34,11 +34,16 @@
       .report-page { margin: 0; break-inside: avoid; }
       .report-page + .report-page { break-before: page; }
     }
+    .print-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
   </style>
 </head>
 <body data-report="subjects">
   <div class="toolbar">
-    <button id="printReport" disabled>چاپ فهرست (A4 افقی)</button>
+    <div class="print-actions">
+      <button id="printReport" disabled>چاپ فهرست (A4 افقی)</button>
+      <button type="button" id="exportPdf" data-page-size="A4" data-orientation="landscape" data-file-name="EduPixel-subjects.pdf" hidden disabled>ذخیره PDF</button>
+      <span id="pdfExportStatus" role="status"></span>
+    </div>
     <span id="overflowStatus" role="status">در حال دریافت گزارش…</span>
   </div>
   <div id="reportPages"></div>
@@ -62,6 +67,7 @@
     </section>
   </template>
   <script src="/transcript/academic-year.js" defer></script>
+  <script src="/pdf-export.js" defer></script>
   <script src="/reports/preview.js" defer></script>
 </body>
 </html>

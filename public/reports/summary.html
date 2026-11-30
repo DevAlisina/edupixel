@@ -372,11 +372,16 @@
         page-break-inside: avoid;
       }
     }
+    .print-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
   </style>
 </head>
 <body data-report="summary">
   <div class="toolbar no-print">
-    <button type="button" class="btn-print" id="printReport" disabled>چاپ خلص جدول نتایج (A4 افقی)</button>
+    <div class="print-actions">
+      <button type="button" class="btn-print" id="printReport" disabled>چاپ خلص جدول نتایج (A4 افقی)</button>
+      <button type="button" class="btn-print" id="exportPdf" data-page-size="A4" data-orientation="landscape" data-file-name="EduPixel-summary.pdf" hidden disabled>ذخیره PDF</button>
+      <span id="pdfExportStatus" role="status"></span>
+    </div>
     <span id="overflowStatus" class="status-badge" role="status">در حال دریافت گزارش…</span>
   </div>
   <div id="reportPages"></div>
@@ -496,6 +501,7 @@
   </template>
   <script src="/transcript/academic-year.js" defer></script>
   <script src="/reports/grade12.js" defer></script>
+  <script src="/pdf-export.js" defer></script>
   <script src="/reports/preview.js" defer></script>
 </body>
 </html>

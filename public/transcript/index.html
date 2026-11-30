@@ -505,6 +505,7 @@
         page-break-inside: avoid;
       }
     }
+    .print-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
   </style>
 </head>
 <body>
@@ -512,7 +513,11 @@
   <!-- نوار کنترل (در چاپ نمایش داده نمی‌شود) -->
   <div class="toolbar no-print">
     <div class="toolbar-actions">
-      <button type="button" class="btn-print" id="printButton" disabled>چاپ برگه (A5)</button>
+      <div class="print-actions">
+        <button type="button" class="btn-print" id="printButton" disabled>چاپ برگه (A5)</button>
+        <button type="button" class="btn-print" id="exportPdf" data-page-size="A5" data-orientation="portrait" data-file-name="EduPixel-transcript.pdf" hidden disabled>ذخیره PDF</button>
+        <span id="pdfExportStatus" role="status"></span>
+      </div>
     </div>
     <span class="preview-note">پیش‌نمایش اطلاع‌نامه</span>
     <span id="overflowStatus" role="status" class="status-badge">در حال بررسی ابعاد A5...</span>
@@ -754,6 +759,7 @@
   </div>
 
   <script src="/transcript/academic-year.js" defer></script>
+  <script src="/pdf-export.js" defer></script>
   <script src="preview.js" defer></script>
 </body>
 </html>

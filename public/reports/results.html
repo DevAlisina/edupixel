@@ -237,13 +237,11 @@
     }
 
     /* حذف لبه‌های بیرونی چون .ledger-wrap کادر بیرونی دارد */
-    .ledger-table tr:first-child th,
-    .ledger-table tr:first-child td {
+    .ledger-table thead tr:first-child th {
       border-top: none;
     }
 
-    .ledger-table tr:last-child th,
-    .ledger-table tr:last-child td {
+    .ledger-table tbody tr:last-child td {
       border-bottom: none;
     }
 
@@ -257,10 +255,8 @@
       border-left: none;
     }
 
-    /* متن عمودی پایین به بالا */
     .v-text {
       writing-mode: vertical-rl;
-      transform: rotate(180deg);
       display: inline-block;
       white-space: nowrap;
       line-height: 1.05;
@@ -396,13 +392,18 @@
         page-break-inside: avoid;
       }
     }
+    .print-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
   </style>
 </head>
 <body data-report="results">
 
   <!-- نوار کنترل (در چاپ نمایش داده نمی‌شود) -->
   <div class="toolbar no-print">
-    <button type="button" class="btn-print" id="printReport" disabled>چاپ جدول نتایج (A4 افقی)</button>
+    <div class="print-actions">
+      <button type="button" class="btn-print" id="printReport" disabled>چاپ جدول نتایج (A4 افقی)</button>
+      <button type="button" class="btn-print" id="exportPdf" data-page-size="A4" data-orientation="landscape" data-file-name="EduPixel-results.pdf" hidden disabled>ذخیره PDF</button>
+      <span id="pdfExportStatus" role="status"></span>
+    </div>
     <span id="overflowStatus" class="status-badge">در حال دریافت گزارش…</span>
   </div>
 
@@ -518,6 +519,7 @@
   </template>
   <script src="/transcript/academic-year.js" defer></script>
   <script src="/reports/grade12.js" defer></script>
+  <script src="/pdf-export.js" defer></script>
   <script src="/reports/preview.js" defer></script>
 </body>
 </html>

@@ -58,6 +58,8 @@ jobs:
           git rev-parse HEAD > dist/jvm/SOURCE_COMMIT
           cd dist/jvm
           sha256sum edupixel.jar edupixel-public.zip BUILD_PROVENANCE.json > SHA256SUMS
+      - name: Test PDF export controls
+        run: node --test tests/pdf_export.test.js
       - name: Test the packaged application
         run: python3 packaging/jvm/smoke.py dist/jvm/edupixel.jar dist/jvm/edupixel-public.zip
       - name: Save compiled fat JAR
