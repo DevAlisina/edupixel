@@ -300,6 +300,9 @@ jobs:
           $compiler = Join-Path $env:RUNNER_TEMP 'innosetup'
           $p = Start-Process $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $compiler + '"')) -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Inno Setup installation failed: $($p.ExitCode)" }
+          $languageDir = Join-Path $compiler 'Languages\Unofficial'
+          New-Item -ItemType Directory -Path $languageDir -Force | Out-Null
+          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/jrsoftware/issrc/is-7_1_1/Files/Languages/Unofficial/Farsi.isl' -OutFile (Join-Path $languageDir 'Farsi.isl') -ErrorAction Stop
           "ISCC=$compiler\ISCC.exe" >> $env:GITHUB_ENV
       - name: Build installer and portable package
         shell: pwsh
