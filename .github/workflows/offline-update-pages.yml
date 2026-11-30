@@ -1,0 +1,53 @@
+name: Offline update page
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Windows modular distribution"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: offline-update-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: gh-pages
+          path: site
+          persist-credentials: false
+      - name: Test browser protocol and archive format
+        run: node --test site/protocol.test.mjs
+      - name: Prepare verified release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p build/pages
+          cp site/index.html site/styles.css site/app.js site/protocol.js site/zip.js build/pages/
+          python3 windows/modular/prepare-pages.py build/pages
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/pages
+      - uses: actions/deploy-pages@v4
+        id: deployment

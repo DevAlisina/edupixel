@@ -100,7 +100,49 @@ public final class UpdaterTest {
         }
     }
 
+    static void testOfflineRequest() throws Exception {
+        Path root = Files.createTempDirectory("edupixel-offline-request-");
+        try {
+            var key = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+            Files.write(root.resolve("trust.der"), key.getPublic().getEncoded());
+            String[] modules = {"launcher", "backend", "frontend", "desktop-host", "chromium", "runtime", "updater"};
+            String[] paths = {"EduPixelLauncher.exe", "edupixel.jar", "public/login.html",
+                    "desktop/EduPixelDesktop.exe", "desktop/libcef.dll", "runtime/bin/java.exe", "updater.jar"};
+            byte[] content = {1, 2, 3};
+            String hash = Updater.digest(content);
+            StringBuilder manifest = new StringBuilder("EDUPIXEL-MODULAR-2\nx64\n20\n");
+            for (String module : modules) manifest.append(module).append(" ").append(hash).append(" 3\n");
+            for (int i = 0; i < modules.length; i++)
+                manifest.append(modules[i]).append("\t").append(hash).append("\t3\t").append(paths[i]).append("\n");
+            byte[] bytes = manifest.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            var signer = java.security.Signature.getInstance("Ed25519");
+            signer.initSign(key.getPrivate());
+            signer.update(bytes);
+            String id = Updater.digest(bytes);
+            Path active = Files.createDirectories(root.resolve("versions").resolve(id));
+            Files.write(active.resolve("manifest.txt"), bytes);
+            Files.write(active.resolve("manifest.sig"), signer.sign());
+            Files.writeString(root.resolve("current.txt"), id);
+            for (String name : paths) {
+                Path file = active.resolve(name);
+                Files.createDirectories(file.getParent());
+                Files.write(file, content);
+            }
+            Updater updater = new Updater(root);
+            String request = updater.offlineRequest(p -> {});
+            require(request.contains("\"sequence\": \"20\""), "Version sequence missing");
+            String expected = Updater.digest(("backend\t" + hash + "\t3\tedupixel.jar\n")
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            require(request.contains("\"backend\": \"" + expected + "\""), "Wrong inventory fingerprint");
+            Files.write(active.resolve("edupixel.jar"), new byte[]{9, 9, 9});
+            require(updater.offlineRequest(p -> {}).contains("\"backend\": null"), "Corrupt module exported as reusable");
+        } finally {
+            Updater.deleteTree(root);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        testOfflineRequest();
         testTransfer(true);
         testTransfer(false);
         testActivationCleanup();
@@ -108,3 +150,4 @@ public final class UpdaterTest {
         System.out.println("Verified interrupted transfer, range resume, cancellation, atomic pointer replacement, interrupted cleanup, exclusive data sessions and backup space estimates.");
     }
 }
+

@@ -252,3 +252,14 @@ An update applied by an older updater cannot retroactively create these
 backups. Make a separate data backup before first upgrading from a version
 without recovery support. The new protection takes effect on subsequent
 updates.
+
+## Smart offline updates (alpha)
+
+Open Offline update > Export update request to save a local JSON inventory.
+The browser page at https://devalisina.github.io/edupixel/ reads the request
+locally, verifies the target manifest, and builds an ordinary signed-inventory
+`.epupdate` with only the required modules. See `web/offline-update/README.md`
+for the request contract. GitHub Pages must use GitHub Actions as its source;
+run the Offline update page workflow once after enabling Pages. The workflow
+uses the `gh-pages` branch as the website source and mirrors the current beta
+modules into the static deployment artifact, without committing binaries.

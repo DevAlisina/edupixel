@@ -617,6 +617,46 @@ public final class Updater {
                 .directory(root.toFile()).start();
     }
 
+    static String moduleFingerprint(Module module) throws Exception {
+        String inventory = module.files.stream()
+                .map(file -> module.name + "\t" + file.hash + "\t" + file.size + "\t" + file.path + "\n")
+                .sorted().collect(java.util.stream.Collectors.joining());
+        return digest(inventory.getBytes(StandardCharsets.UTF_8));
+    }
+
+    String offlineRequest(Observer observer) throws Exception {
+        Manifest installed = current();
+        Path active = root.resolve("versions").resolve(digest(installed.bytes));
+        StringBuilder json = new StringBuilder("{\n  \"schema\": \"edupixel.offline-request.v1\",\n"
+                + "  \"architecture\": \"" + installed.arch + "\",\n"
+                + "  \"sequence\": \"" + installed.sequence + "\",\n  \"modules\": {\n");
+        for (int i = 0; i < installed.modules.size(); i++) {
+            Module module = installed.modules.get(i);
+            checkCancelled(observer);
+            observer.update(new Progress("Checking " + module.name, 0, 0));
+            json.append("    \"").append(module.name).append("\": ");
+            if (reusable(active, module)) json.append('"').append(moduleFingerprint(module)).append('"');
+            else json.append("null");
+            json.append(i + 1 == installed.modules.size() ? "\n" : ",\n");
+        }
+        checkCancelled(observer);
+        return json.append("  }\n}\n").toString();
+    }
+
+    private Path chooseRequestDestination() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("EduPixel update request", "json"));
+        chooser.setSelectedFile(new File("edupixel-update-request.json"));
+        if (chooser.showSaveDialog(null) != JFileChooser.APPROVE_OPTION) return null;
+        Path file = chooser.getSelectedFile().toPath();
+        if (!file.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".json"))
+            file = file.resolveSibling(file.getFileName() + ".json");
+        if (Files.exists(file) && JOptionPane.showConfirmDialog(null,
+                "Replace the existing file?", "Export update request", JOptionPane.YES_NO_OPTION)
+                != JOptionPane.YES_OPTION) return null;
+        return file;
+    }
+
     void gui() {
         DataSession session;
         try {
@@ -638,14 +678,23 @@ public final class Updater {
         int choice = JOptionPane.showOptionDialog(null, "Check for a new EduPixel version or select an offline update.",
                 "EduPixel Updates", JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE,
                 null, options, options[0]);
-        Path offlineFile = null;
+        Path offlineFile = null, requestFile = null;
         if (choice == 1) {
-            JFileChooser chooser = new JFileChooser();
-            chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("EduPixel update", "epupdate"));
-            if (chooser.showOpenDialog(null) != JFileChooser.APPROVE_OPTION) { System.exit(0); return; }
-            offlineFile = chooser.getSelectedFile().toPath();
+            Object[] offlineOptions = {"Select update file", "Export update request", "Cancel"};
+            int action = JOptionPane.showOptionDialog(null, "Install an offline package or export an update request.",
+                    "Offline update", JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE,
+                    null, offlineOptions, offlineOptions[0]);
+            if (action == 0) {
+                JFileChooser chooser = new JFileChooser();
+                chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("EduPixel update", "epupdate"));
+                if (chooser.showOpenDialog(null) != JFileChooser.APPROVE_OPTION) { System.exit(0); return; }
+                offlineFile = chooser.getSelectedFile().toPath();
+            } else if (action == 1) {
+                requestFile = chooseRequestDestination();
+                if (requestFile == null) { System.exit(0); return; }
+            } else { System.exit(0); return; }
         } else if (choice != 0) { System.exit(0); return; }
-        Path selectedFile = offlineFile;
+        Path selectedFile = offlineFile, exportFile = requestFile;
         AtomicBoolean cancelled = new AtomicBoolean();
         JDialog dialog = new JDialog((java.awt.Frame) null, "EduPixel Updates", false);
         JLabel detail = new JLabel("Checking for updates...");
@@ -680,6 +729,12 @@ public final class Updater {
                     public boolean cancelled() { return cancelled.get(); }
                 };
                 try (session) {
+                    if (exportFile != null) {
+                        String json = offlineRequest(observer);
+                        Files.writeString(exportFile, json, StandardCharsets.UTF_8);
+                        return "Update request saved. Open the offline update page on an online device.\n"
+                                + "https://devalisina.github.io/edupixel/";
+                    }
                     return updateSelectedSource(observer, selectedFile, dialog, cancelled);
                 }
             }
@@ -786,3 +841,4 @@ public final class Updater {
         } else throw new IllegalArgumentException("Usage: updater.jar ROOT [--apply FILE | --check-only]");
     }
 }
+

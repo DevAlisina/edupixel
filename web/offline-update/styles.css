@@ -1,0 +1,18 @@
+:root{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color-scheme:light dark;--bg:#f8fafc;--surface:#fff;--ink:#182230;--muted:#586572;--line:#d6dde5;--accent:#075abd;--on-accent:#fff;--ok:#13733c;--error:#b42318}
+@media(prefers-color-scheme:dark){:root{--bg:#111820;--surface:#18222d;--ink:#e5edf6;--muted:#a6b4c3;--line:#384655;--accent:#9bc7ff;--on-accent:#122840;--ok:#7fd6a0;--error:#ffaaa4}}
+*{box-sizing:border-box} [hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);line-height:1.5}
+main{width:min(100% - 32px,560px);margin:clamp(24px,8vw,72px) auto}
+header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{font-size:18px;margin-bottom:32px}.tag{font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:2px 8px}
+h1{font-size:clamp(26px,5vw,32px);line-height:1.2;letter-spacing:-.03em;margin:0 0 8px}
+p{margin:0 0 20px}.muted,dt,footer{color:var(--muted)}
+section{background:var(--surface);border:1px solid var(--line);padding:18px;margin:0 0 14px;border-radius:8px;display:grid;gap:12px}
+label{font-size:14px;font-weight:600}input{font:inherit;width:100%;min-width:0;font-size:14px}
+input::file-selector-button{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:9px;margin-right:10px;cursor:pointer}
+.summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:0}dt{font-size:12px}dd{margin:2px 0 0;font-weight:600;overflow-wrap:anywhere}
+ul{list-style:none;padding:0;margin:0;border-top:1px solid var(--line)}li{display:flex;gap:10px;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}li span:last-child{color:var(--muted);text-align:right}li[data-reuse=true] span:last-child{color:var(--ok)}
+button{min-height:44px;background:var(--accent);color:var(--on-accent);border:0;border-radius:5px;padding:10px 16px;font:600 15px system-ui;cursor:pointer}button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+progress{width:100%;accent-color:var(--accent)}#status{font-size:14px;overflow-wrap:anywhere;min-height:1.5em}#status[data-error=true]{color:var(--error)}
+footer{border-top:1px solid var(--line);padding-top:14px;font-size:13px}a{color:var(--accent)}
