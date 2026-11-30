@@ -211,7 +211,8 @@ async function renderBulkEntry(area, type) {
             <tbody>${roster.map(row => {
               const name = enrolledStudentName(row);
               const exception = !!row[grades ? 'annual_exception' : prefix+'_attendance_exception'];
-              const blocked = annual && (grades ? !exception && !byTerm.has(row.id + '/TERM_1') : row.term1_status === 'REGISTERED');
+              const deprived = annual && row.term1_status === 'DEPRIVED';
+              const blocked = deprived || annual && (grades ? !exception && !byTerm.has(row.id + '/TERM_1') : row.term1_status === 'REGISTERED');
               const cells = Object.entries(fields).map(([key, label], index) => {
                 const value = grades ? byTerm.get(row.id + '/' + term)
                   : ((row[prefix + '_attendance_mask'] & (1 << index)) || row[prefix + '_' + key] > 0)
@@ -221,9 +222,9 @@ async function renderBulkEntry(area, type) {
                   aria-label="${esc(label + ' · ' + name + ' · ' + row.asas_number)}" value="${esc(value ?? '')}" ${blocked ? 'disabled' : ''}></td>`;
               }).join('');
               return `<tr data-enrollment="${row.id}"><th scope="row">${esc(name)}<small>نمبر اساس ${esc(row.asas_number)}</small>
-                ${!grades || annual ? `<label><input type="checkbox" role="switch" data-exception ${exception ? 'checked' : ''} ${grades && (firstGrades.has(row.id) || annualGrades.has(row.id)) || !grades && blocked ? 'disabled' : ''}> ${grades ? 'استثنا · از ۱۰۰' : 'استثنای جمع ایام'}</label>` : ''}</th>
+                ${!grades || annual ? `<label><input type="checkbox" role="switch" data-exception ${exception ? 'checked' : ''} ${deprived || grades && (firstGrades.has(row.id) || annualGrades.has(row.id)) || !grades && blocked ? 'disabled' : ''}> ${grades ? 'استثنا · از ۱۰۰' : 'استثنای جمع ایام'}</label>` : ''}</th>
                 ${cells}${grades ? '' : '<td data-label="جمع" data-total></td>'}
-                <td data-label="وضعیت" id="entry-status-${row.id}" data-row-status>${blocked ? (grades ? 'نمرهٔ چهارونیم‌ماهه لازم است.' : 'نتیجهٔ چهارونیم‌ماهه باید قطعی شود.') : '—'}</td></tr>`;
+                <td data-label="وضعیت" id="entry-status-${row.id}" data-row-status>${blocked ? (deprived ? 'محروم چهارونیم‌ماهه' : grades ? 'نمرهٔ چهارونیم‌ماهه لازم است.' : 'نتیجهٔ چهارونیم‌ماهه باید قطعی شود.') : '—'}</td></tr>`;
             }).join('')}</tbody>
           </table>
         </div>
@@ -356,6 +357,10 @@ async function loadResultReadiness() {
       const report = row.report;
       const summary = report.summary;
       const status = row[prefix + '_status'];
+      if (!first && row.term1_status === 'DEPRIVED') {
+        rowStatuses.set(row.id, 'محروم چهارونیم‌ماهه');
+        continue;
+      }
       const administrative = ['ABSENT', 'TRANSFERRED_OUT'].includes(status);
       if (administrative) {
         rowStatuses.set(row.id, 'وضعیت اداری');

@@ -15,7 +15,8 @@ public final class Enums {
         SUCCESSFUL("موفق"),
         NEEDS_MORE_EFFORT("تلاش بیشتر"),
         EXCUSED("معذرتی"),
-        ABSENT("غایب");
+        ABSENT("غایب"),
+        DEPRIVED("محروم");
 
         public final String persianTitle;
         Term1Status(String persianTitle) { this.persianTitle = persianTitle; }

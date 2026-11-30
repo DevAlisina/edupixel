@@ -17,6 +17,9 @@ final class ResultFinalization {
         boolean first = term == Enums.Term.TERM_1;
         String firstStatus = (String) enrollment.get("term1_status");
         String current = (String) enrollment.get(first ? "term1_status" : "term2_status");
+        if (!first && "DEPRIVED".equals(firstStatus)) {
+            return outcome(enrollmentId, "administrative", null, null);
+        }
         if (!first && ("REGISTERED".equals(firstStatus) || requiresReview(rows, true))) {
             return outcome(enrollmentId, "incomplete", "TERM_1_PENDING", current);
         }
@@ -25,6 +28,7 @@ final class ResultFinalization {
         }
         String scoreField = first ? "term1_score" : "term2_score";
         boolean empty = rows.stream().allMatch(row -> row.get(scoreField) == null);
+        boolean deprived = isDeprived(enrollment, first);
         if (enrollment.get("subject_id") == null || !empty && rows.stream().anyMatch(row ->
             (first || ((Number) enrollment.get("annual_exception")).intValue()==0) && row.get("term1_score") == null || (!first && row.get("term2_score") == null))) {
             return outcome(enrollmentId, "incomplete", "MISSING_GRADES", current);
@@ -62,29 +66,28 @@ final class ResultFinalization {
         }
 
         String calculated;
-        if (empty) calculated = "EXCUSED";
+        if (deprived) calculated = "DEPRIVED";
+        else if (empty) calculated = "EXCUSED";
         else if (first) {
             calculated = EnrollmentResult.calculateFirstTermDecision(rows).name();
         } else {
-            long threshold = ((Number) enrollment.get("deprivation_days")).longValue();
-            long firstAbsent = ((Number) enrollment.get("term1_absent")).longValue();
-            long secondAbsent = ((Number) enrollment.get("term2_absent")).longValue();
-            boolean deprived = firstAbsent >= threshold || secondAbsent >= threshold - firstAbsent;
-            calculated = EnrollmentResult.calculateAnnualDecision(enrollmentId, rows, deprived);
+            calculated = EnrollmentResult.calculateAnnualDecision(enrollmentId, rows, false);
         }
         String signature = signature(rows, first);
         if (calculated.equals(current) && signature.equals(enrollment.get(first ? "term1_result_signature" : "term2_result_signature"))
-            && (!first || enrollment.get("term2_status") != null)) {
+            && (!first || "DEPRIVED".equals(calculated) || enrollment.get("term2_status") != null)) {
             return outcome(enrollmentId, "already_finalized", null, calculated);
         }
 
         if (first) {
             Database.execute(conn, """
                 UPDATE enrollments
-                SET term1_status = ?, term1_result_signature = ?, term2_status = COALESCE(term2_status, 'REGISTERED'),
+                SET term1_status = ?, term1_result_signature = ?,
+                    term2_status = CASE WHEN ? = 'DEPRIVED' THEN NULL ELSE COALESCE(term2_status, 'REGISTERED') END,
+                    term2_result_signature = CASE WHEN ? = 'DEPRIVED' THEN NULL ELSE term2_result_signature END,
                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                 WHERE id = ?
-                """, calculated, signature, enrollmentId);
+                """, calculated, signature, calculated, calculated, enrollmentId);
         } else {
             Database.execute(conn, """
                 UPDATE enrollments
@@ -95,6 +98,13 @@ final class ResultFinalization {
         return outcome(enrollmentId, "finalized", null, calculated);
     }
 
+    private static boolean isDeprived(Map<String, Object> enrollment, boolean first) {
+        long threshold = ((Number) enrollment.get(first ? "term1_deprivation_days" : "deprivation_days")).longValue();
+        long firstAbsent = ((Number) enrollment.get("term1_absent")).longValue();
+        return firstAbsent >= threshold || !first
+            && ((Number) enrollment.get("term2_absent")).longValue() >= threshold - firstAbsent;
+    }
+
     static boolean requiresReview(List<Map<String, Object>> rows, boolean first) {
         String prefix = first ? "term1" : "term2";
         var enrollment = rows.getFirst();
@@ -102,6 +112,7 @@ final class ResultFinalization {
         if (status == null || List.of("REGISTERED", "ABSENT", "TRANSFERRED_OUT").contains(status)) {
             return false;
         }
+        if (isDeprived(enrollment, first) != "DEPRIVED".equals(status)) return true;
         Object saved = enrollment.get(prefix + "_result_signature");
         // Legacy decisions have no input snapshot. Preserve their saved status until an operator recalculates.
         return saved != null && !saved.equals(signature(rows, first));

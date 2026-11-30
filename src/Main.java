@@ -634,17 +634,18 @@ public class Main {
                 case "POST" -> {
                     var body = readJsonBody(ex);
                     long deprivationDays = optLong(body, "deprivation_days", 56L);
+                    long firstDeprivationDays = firstDeprivationDays(body, 28L);
                     long id = Database.insertAndReturnId("""
                         INSERT INTO classes (name, grade_level, section_group, academic_year_id, homeroom_teacher_id,
-                                             deprivation_days, term1_instructional_days, term2_instructional_days)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                                             deprivation_days, term1_deprivation_days, term1_instructional_days, term2_instructional_days)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                         reqStr(body, "name"),
                         reqStr(body, "grade_level"),
                         reqStr(body, "section_group"),
                         reqLong(body, "academic_year_id"),
                         optLong(body, "homeroom_teacher_id"),
-                        deprivationDays,
+                        deprivationDays, firstDeprivationDays,
                         instructionalDays(body, "term1_instructional_days"),
                         instructionalDays(body, "term2_instructional_days")
                     );
@@ -681,9 +682,10 @@ public class Main {
                     Database.execute("""
                         UPDATE classes
                         SET name = ?, grade_level = ?, section_group = ?, academic_year_id = ?, homeroom_teacher_id = ?,
-                            deprivation_days = ?, term1_instructional_days = ?, term2_instructional_days = ?
+                            deprivation_days = ?, term1_deprivation_days = ?, term1_instructional_days = ?, term2_instructional_days = ?
                         WHERE id = ?
                     """, name, gradeLevel, sectionGroup, ayId, hrId, deprivationDays,
+                        firstDeprivationDays(body, asLongDef(existing.get("term1_deprivation_days"), 28L)),
                         editedInstructionalDays(body, existing, "term1_instructional_days"),
                         editedInstructionalDays(body, existing, "term2_instructional_days"), id);
                     sendJson(ex, 200, Database.queryOne("SELECT * FROM classes WHERE id = ?", id));
@@ -694,6 +696,13 @@ public class Main {
         } else {
             notFound(ex);
         }
+    }
+
+    private static long firstDeprivationDays(Map<String, Object> body, long fallback) {
+        if (!body.containsKey("term1_deprivation_days")) return fallback;
+        Long value = instructionalDays(body, "term1_deprivation_days");
+        if (value == null) throw new IllegalArgumentException("ایام محرومی چهارونیم‌ماهه را تعیین کنید.");
+        return value;
     }
 
     private static Long editedInstructionalDays(Map<String, Object> body, Map<String, Object> existing, String key) {
@@ -1049,7 +1058,7 @@ public class Main {
 
                     validateManualFirstStatus(t1.name(), null);
                     validateManualAnnualStatus(t2 == null ? null : t2.name(), null);
-                    if (t1 == Enums.Term1Status.REGISTERED && t2 != null) {
+                    if (!annualAllowed(t1) && t2 != null) {
                         throw new IllegalArgumentException("تا زمانی که وضعیت ترم اول قطعی نشده، وضعیت ترم دوم باید خالی باشد");
                     }
 
@@ -1062,7 +1071,7 @@ public class Main {
                     long t2Sick = Objects.requireNonNullElse(attendancePatchValue(body, "term2_sick"), 0L);
                     long t2Leave = Objects.requireNonNullElse(attendancePatchValue(body, "term2_leave"), 0L);
 
-                    if (t1 == Enums.Term1Status.REGISTERED && attendanceMask(body, "term2") != 0) {
+                    if (!annualAllowed(t1) && attendanceMask(body, "term2") != 0) {
                         throw new IllegalArgumentException(ANNUAL_ATTENDANCE_LOCKED);
                     }
 
@@ -1083,7 +1092,7 @@ public class Main {
                         """, studentId, classId, t1.name(), t2 == null ? null : t2.name(),
                              t1Pres, t1Abs, t1Sick, t1Leave,
                              t2Pres, t2Abs, t2Sick, t2Leave, attendanceMask(body, "term1"),
-                             t1 == Enums.Term1Status.REGISTERED ? 0 : attendanceMask(body, "term2"),
+                             !annualAllowed(t1) ? 0 : attendanceMask(body, "term2"),
                              enrollmentRemark(body, "term1_remarks", ""), enrollmentRemark(body, "term2_remarks", ""));
                     });
 
@@ -1154,7 +1163,7 @@ public class Main {
 
                         validateManualFirstStatus(t1.name(), asStr(existing.get("term1_status")));
                         validateManualAnnualStatus(t2, asStr(existing.get("term2_status")));
-                        if (t1 == Enums.Term1Status.REGISTERED && t2 != null) {
+                        if (!annualAllowed(t1) && t2 != null) {
                             throw new IllegalArgumentException("تا زمانی که وضعیت ترم اول قطعی نشده، وضعیت ترم دوم باید خالی باشد");
                         }
 
@@ -1168,7 +1177,7 @@ public class Main {
                         Long t2Sick = attendancePatchValue(attendance, "term2_sick");
                         Long t2Leave = attendancePatchValue(attendance, "term2_leave");
 
-                        if (t1 == Enums.Term1Status.REGISTERED && (
+                        if (!annualAllowed(t1) && (
                             attendanceChanged(existing, "term2_present", t2Pres)
                             || attendanceChanged(existing, "term2_absent", t2Abs)
                             || attendanceChanged(existing, "term2_sick", t2Sick)
@@ -1177,7 +1186,7 @@ public class Main {
                         }
 
                         int firstMask = attendanceMask(attendance, "term1");
-                        int secondMask = t1 == Enums.Term1Status.REGISTERED ? 0 : attendanceMask(attendance, "term2");
+                        int secondMask = !annualAllowed(t1) ? 0 : attendanceMask(attendance, "term2");
                         int firstTouched = attendanceMask(attendance, "term1", true);
                         int secondTouched = attendanceMask(attendance, "term2", true);
                         boolean moved = classId != asLong(existing.get("class_id"));
@@ -1226,8 +1235,12 @@ public class Main {
         }
     }
 
+    private static boolean annualAllowed(Enums.Term1Status status) {
+        return status != Enums.Term1Status.REGISTERED && status != Enums.Term1Status.DEPRIVED;
+    }
+
     private static final String ANNUAL_ATTENDANCE_LOCKED =
-        "برای ثبت حاضری سالانه، ابتدا نتیجهٔ چهارونیم‌ماهه را در بخش ثبت‌نام قطعی کنید.";
+        "برای ثبت حاضری سالانه، ابتدا نتیجهٔ چهارونیم‌ماهه را در بخش ثبت‌نام قطعی کنید؛ شاگرد محروم مجاز به ثبت حاضری سالانه نیست.";
 
     private static Long attendancePatchValue(Map<String, Object> body, String key) {
         if (!body.containsKey(key)) return null;
@@ -1290,7 +1303,7 @@ public class Main {
             SET %1$s_present = ?, %1$s_absent = ?, %1$s_sick = ?, %1$s_leave = ?,
                 %1$s_attendance_mask = ?, %1$s_attendance_exception = ?,
                 updated_at = strftime('%%Y-%%m-%%dT%%H:%%M:%%fZ', 'now')
-            WHERE id = ? AND (? = 0 OR term1_status != 'REGISTERED')
+            WHERE id = ? AND (? = 0 OR term1_status NOT IN ('REGISTERED','DEPRIVED'))
         """.formatted(prefix);
         long present = attendanceDays(body, "present");
         long absent = attendanceDays(body, "absent");
@@ -1300,7 +1313,7 @@ public class Main {
             var rows = Database.queryList(conn, "SELECT * FROM enrollments WHERE id = ?", id);
             if (rows.isEmpty()) return -1;
             var enrollment = rows.getFirst();
-            if (annual && "REGISTERED".equals(enrollment.get("term1_status"))) return 0;
+            if (annual && !annualAllowed(Enums.Term1Status.valueOf((String) enrollment.get("term1_status")))) return 0;
             boolean exception = body.containsKey("exception") ? Boolean.TRUE.equals(body.get("exception")) : asLong(enrollment.get(prefix + "_attendance_exception")) == 1;
             if (!exception) AttendanceTotals.validate(conn, asLong(enrollment.get("class_id")), prefix, present, absent, sick, leave);
             return Database.execute(conn, sql, present, absent, sick, leave,

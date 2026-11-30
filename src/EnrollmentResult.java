@@ -25,7 +25,8 @@ public final class EnrollmentResult {
                                                   Enums.Term reportTerm, Boolean deprivationAtFinalization) {
         var enrollment = rows.get(0);
         var term1Status = Enums.Term1Status.valueOf((String) enrollment.get("term1_status"));
-        boolean term1Finalized = term1Status != Enums.Term1Status.REGISTERED;
+        boolean firstDeprived = term1Status == Enums.Term1Status.DEPRIVED;
+        boolean term1Finalized = term1Status != Enums.Term1Status.REGISTERED && !firstDeprived;
         var term2Status = Enums.parseEnum(
             Enums.Term2Status.class, (String) enrollment.get("term2_status"), Enums.Term2Status.REGISTERED
         );
@@ -35,7 +36,7 @@ public final class EnrollmentResult {
         var annual = new Scores(40);
         var subjects = new ArrayList<Map<String, Object>>();
 
-        boolean showExam = reportTerm == Enums.Term.TERM_2 || (reportTerm == null && term1Finalized);
+        boolean showExam = !firstDeprived && (reportTerm == Enums.Term.TERM_2 || (reportTerm == null && term1Finalized));
         for (var row : rows) {
             if (row.get("subject_id") == null) continue;
             BigDecimal firstScore = score(row, "term1_score");
@@ -60,9 +61,9 @@ public final class EnrollmentResult {
             || days(enrollment, "term2_sick") > 0 || days(enrollment, "term2_leave") > 0));
         int subjectCount = subjects.size();
         boolean needsEffort = needsMoreEffort(first);
-        var firstResult = term1Finalized ? term1Status : null;
+        var firstResult = term1Status != Enums.Term1Status.REGISTERED ? term1Status : null;
         var firstSummary = summary(first, 40, subjectCount, firstResult,
-            letterGrade(first, needsEffort, 36, 30, 24));
+            firstDeprived ? null : letterGrade(first, needsEffort, 36, 30, 24));
         Map<String, Object> summary;
         if (isAnnual) {
             Enums.Term2Status result = term1Finalized && term2Status != Enums.Term2Status.REGISTERED ? term2Status : null;

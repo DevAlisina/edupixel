@@ -695,7 +695,8 @@
       SUCCESSFUL: 'موفق',
       NEEDS_MORE_EFFORT: 'تلاش بیشتر',
       EXCUSED: 'معذرتی',
-      ABSENT: 'غایب'
+      ABSENT: 'غایب',
+      DEPRIVED: 'محروم'
     };
     const T2_LABELS = {
       REGISTERED: 'ثبت نام شده',
@@ -853,7 +854,8 @@
               ? esc(r.term1_instructional_days + r.term2_instructional_days) : '-' },
           { key: 'term1_instructional_days', label: 'ایام تعلیمی چهارونیم‌ماهه' },
           { key: 'term2_instructional_days', label: 'ایام تعلیمی ترم دوم' },
-          { key: 'deprivation_days', label: 'ایام محرومی (روز)', render: r => `<b>${r.deprivation_days ?? 56}</b>` },
+          { key: 'term1_deprivation_days', label: 'ایام محرومی چهارونیم‌ماهه' },
+          { key: 'deprivation_days', label: 'ایام محرومی سالانه (روز)', render: r => `<b>${r.deprivation_days ?? 56}</b>` },
           { key: 'homeroom_teacher_name', label: 'استاد نگران (هوم‌روم)' }
         ],
         fields: [
@@ -863,7 +865,8 @@
           { name: 'academic_year_id', label: 'سال درسی', type: 'select', required: true, options: () => cache['academic-years'].map(y => ({ value: y.id, label: y.name })) },
           { name: 'term1_instructional_days', label: 'ایام تعلیمی چهارونیم‌ماهه (روز)', type: 'number', min: 0, nullable: true },
           { name: 'term2_instructional_days', label: 'ایام تعلیمی ترم دوم (روز)', type: 'number', min: 0, nullable: true },
-          { name: 'deprivation_days', label: 'تعداد روزهای محرومی صنف (معیار ۵۶)', type: 'number', min: 0, defaultVal: 56, required: true },
+          { name: 'term1_deprivation_days', label: 'ایام محرومی چهارونیم‌ماهه (روز)', type: 'number', min: 0, defaultVal: 28, required: true },
+          { name: 'deprivation_days', label: 'ایام محرومی سالانه (روز)', type: 'number', min: 0, defaultVal: 56, required: true },
           { name: 'homeroom_teacher_id', label: 'استاد نگران (هوم‌روم)', type: 'select', nullable: true, options: () => cache.teachers.map(t => ({ value: t.id, label: t.full_name })) }
         ]
       },
@@ -1209,7 +1212,8 @@
     }
 
     function attendanceAccordion(enrollment, heading) {
-      const locked = enrollment.term1_status === 'REGISTERED';
+      const deprived = enrollment.term1_status === 'DEPRIVED';
+      const locked = deprived || enrollment.term1_status === 'REGISTERED';
       const classroom = cache.classes.find(row => row.id === enrollment.class_id);
       return `
         <details class="attendance-student" name="attendance-students" ${location.hash === '#attendance/' + enrollment.id ? 'open' : ''}>
@@ -1246,7 +1250,7 @@
                   </fieldset>
                   <p data-attendance-total aria-live="polite">${expected == null ? 'ایام تعلیمی این ترم باید در تنظیمات صنف تعیین شود.'
                     : `جمع ${esc(existingTotal)} از ${esc(expected)} روز${existingRecorded && existingTotal !== expected ? ' · جمع حاضری ثبت‌شده نیاز به اصلاح دارد.' : ''}`}</p>
-                  <p role="status">${annual && locked ? 'ثبت حاضری سالانه پس از قطعی‌شدن نتیجهٔ چهارونیم‌ماهه فعال می‌شود.' : ''}</p>
+                  <p role="status">${annual && locked ? (deprived ? 'شاگرد در چهارونیم‌ماهه محروم است.' : 'ثبت حاضری سالانه پس از قطعی‌شدن نتیجهٔ چهارونیم‌ماهه فعال می‌شود.') : ''}</p>
                 </form>`;
             }).join('')}
           </div>
@@ -1295,7 +1299,7 @@
         fields.querySelector('[data-exception]').defaultChecked = exception;
         for (const input of fields.querySelectorAll('input[type=number]')) input.defaultValue = input.value;
         status.textContent = 'حاضری ذخیره شد.';
-        if (current?.term1_status !== 'REGISTERED') {
+        if (current && !['REGISTERED', 'DEPRIVED'].includes(current.term1_status)) {
           const annual = form.closest('details').querySelector('form[data-term="TERM_2"]');
           if (annual !== form && attendanceTarget(annual) != null && annual.querySelector('fieldset').disabled) {
             annual.querySelector('fieldset').disabled = false;
@@ -1381,7 +1385,9 @@
     }
 
     function renderGradeForm(page, id, rows, eligible) {
-      const exceptional = !!cache.enrollments.find(e => e.id == id)?.annual_exception;
+      const enrollment = cache.enrollments.find(e => e.id == id);
+      const exceptional = !!enrollment?.annual_exception;
+      const deprived = enrollment?.term1_status === 'DEPRIVED';
       const terms = Object.keys(TERM_LABELS);
       page.innerHTML = `
         <form class="grade-form">
@@ -1397,21 +1403,21 @@
             const max = annual ? 60 : 40;
             return `
               <fieldset data-term="${term}" class="grade-period">
-                ${annual ? `<label><input data-exception type="checkbox" role="switch" ${exceptional ? 'checked' : ''} ${!eligible || exceptional && rows.some(r => r.TERM_2 !== undefined) ? 'disabled' : ''}> استثنا · امتحان سالانه از ۱۰۰</label>` : ''}
+                ${annual ? `<label><input data-exception type="checkbox" role="switch" ${exceptional ? 'checked' : ''} ${deprived || !eligible || exceptional && rows.some(r => r.TERM_2 !== undefined) ? 'disabled' : ''}> استثنا · امتحان سالانه از ۱۰۰</label>` : ''}
                 <div class="table-wrap">
                   <table>
                     <thead><tr><th scope="col">درس</th><th scope="col">نمره (از <span data-scale>${annual ? exceptional ? '۱۰۰' : '۶۰' : '۴۰'}</span>)</th></tr></thead>
                     <tbody>${rows.map(row => {
                       const value = row[term];
                       const blocked = annual && row.TERM_1 === undefined;
-                      const editable = !blocked || eligible;
+                      const editable = !(annual && deprived) && (!blocked || eligible);
                       return `<tr>
                         <th scope="row">${esc(row.subject_name)}</th>
                         <td>${editable
                           ? `<input class="input grade-input" type="number" min="0" max="${annual && exceptional ? 100 : max}" ${blocked && !exceptional ? "disabled" : ""} step="any"
                               aria-label="نمرهٔ ${esc(row.subject_name)}" data-subject="${row.id}"
                               inputmode="decimal" value="${esc(value ?? '')}">`
-                          : blocked ? '<small>ابتدا نمرهٔ چهارونیم‌ماهه را ثبت کنید.</small>'
+                          : annual && deprived ? '<small>محروم چهارونیم‌ماهه</small>' : blocked ? '<small>ابتدا نمرهٔ چهارونیم‌ماهه را ثبت کنید.</small>'
                             : displayResultNumber(value)}</td>
                       </tr>`;
                     }).join('')}</tbody>
@@ -2219,11 +2225,11 @@
       const sel2 = document.querySelector('#entityForm select[name="term2_status"]');
       if (!sel2) return;
       const emptyOpt = sel2.querySelector('option[value=""]');
-      if (t1Value === 'REGISTERED') {
+      if (['REGISTERED', 'DEPRIVED'].includes(t1Value)) {
         sel2.value = '';
         sel2.disabled = true;
-        if (emptyOpt) emptyOpt.textContent = '-- ابتدا وضعیت ترم اول را قطعی کنید --';
-        setFormHint('تا زمانی که وضعیت ترم اول در حالت «ثبت نام شده» است، وضعیت ترم دوم غیرفعال می‌ماند.');
+        if (emptyOpt) emptyOpt.textContent = t1Value === 'DEPRIVED' ? '-- محروم چهارونیم‌ماهه --' : '-- ابتدا وضعیت ترم اول را قطعی کنید --';
+        setFormHint(t1Value === 'DEPRIVED' ? 'شاگرد محروم چهارونیم‌ماهه نتیجهٔ سالانه ندارد.' : 'تا زمانی که وضعیت ترم اول در حالت «ثبت نام شده» است، وضعیت ترم دوم غیرفعال می‌ماند.');
       } else {
         sel2.disabled = false;
         if (emptyOpt) emptyOpt.textContent = '-- هنوز تعیین نشده --';

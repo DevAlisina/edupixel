@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -93,7 +94,11 @@ def run_cases(db, examples):
     })
     assert code == 201 and created["term1_instructional_days"] == 60 and "instructional_days" not in created
     class_path = f"classes/{created['id']}"
-    assert request(class_path, "PATCH", {"deprivation_days": 10})[1]["term1_instructional_days"] == 60
+    assert created["term1_deprivation_days"] == 28
+    assert request(class_path, "PATCH", {"deprivation_days": 10, "term1_deprivation_days": 12})[1]["term1_instructional_days"] == 60
+    assert request(class_path)[1]["term1_deprivation_days"] == 12
+    for invalid in (-1, 1.5, None):
+        assert request(class_path, "PATCH", {"term1_deprivation_days": invalid})[0] == 400
     for invalid in (-1, 1.5, "invalid"):
         assert request(class_path, "PATCH", {"term1_instructional_days": invalid})[0] == 400
     assert request(class_path, "PUT", {"term1_instructional_days": 0})[1]["term1_instructional_days"] == 0
@@ -342,7 +347,7 @@ def run_cases(db, examples):
     assert request(finalize, "POST", {"term": "TERM_2"})[1]["result_code"] == "DEPRIVED"
     db.execute("DELETE FROM grades WHERE enrollment_id=1 AND term='TERM_2'")
     db.commit()
-    assert request(finalize, "POST", {"term":"TERM_2"})[1]["result_code"] == "EXCUSED"
+    assert request(finalize, "POST", {"term":"TERM_2"})[1]["result_code"] == "DEPRIVED"
     assert save_batch("TERM_2", exams)[0] == 200
     assert request(finalize, "POST", {"term":"TERM_2"})[1]["result_code"] == "DEPRIVED"
     assert result()["summary"]["result_code"] == "DEPRIVED"
@@ -362,6 +367,31 @@ def run_cases(db, examples):
         assert request(finalize, "POST", {"term": "TERM_2"})[1]["result_code"] == expected
     assert save_batch("TERM_2", exams)[1]["enrollment"]["term2_status"] == "REPEAT_CLASS"
     assert request(finalize, "POST", {"term": "TERM_2"})[1]["result_code"] == "PROMOTED"
+
+    # A first-term threshold is independent of the annual threshold and blocks annual processing.
+    assert request(path, "PATCH", {**attendance, "present": 0, "absent": 3, "sick": 0, "leave": 0, "exception": True})[0] == 200
+    assert request("classes/1", "PATCH", {"term1_deprivation_days": 3})[0] == 200
+    assert result()["term_1_needs_review"]
+    assert request(finalize, "POST", {"term": "TERM_1"})[1]["result_code"] == "DEPRIVED"
+    assert request("enrollments/1")[1]["term2_status"] is None
+    assert request(finalize, "POST", {"term": "TERM_1"})[1]["status"] == "already_finalized"
+    assert request(finalize, "POST", {"term": "TERM_2"})[1]["status"] == "administrative"
+    assert request(bulk, "POST", {"term": "TERM_2"})[1]["outcomes"][0]["status"] == "administrative"
+    assert request("enrollments/1/status", "PATCH", {"term2_status": "REGISTERED"})[0] == 400
+    assert request(path, "PATCH", annual_attendance)[0] == 409
+    assert save_batch("TERM_2", exams)[0] >= 400
+    assert request("enrollments/1/result")[1]["summary"]["result_code"] == "DEPRIVED"
+    assert next(row for row in request("classes/1/reports?term=TERM_2")[1]["enrollments"] if row["id"] == 1)["report"]["summary"]["result_code"] is None
+    scores(())
+    db.commit()
+    assert request(finalize, "POST", {"term": "TERM_1"})[1]["result_code"] == "DEPRIVED"
+    assert request("classes/1", "PATCH", {"term1_deprivation_days": 28})[0] == 200
+    assert request(path, "PATCH", {**attendance, "present": 0, "absent": 0, "sick": 0, "leave": 0, "exception": False})[0] == 200
+    assert request(finalize, "POST", {"term": "TERM_1"})[1]["result_code"] == "EXCUSED"
+    assert request("enrollments/1")[1]["term2_status"] == "REGISTERED"
+    assert save_batch("TERM_1", all_subjects)[0] == 200
+    assert request(finalize, "POST", {"term": "TERM_1"})[1]["result_code"] == "SUCCESSFUL"
+    assert save_batch("TERM_2", exams)[0] == 200
 
     # Existing complete records can be finalized in bulk; an incomplete record stays untouched.
     enroll(term2_status=None, term1_status="REGISTERED")
@@ -554,6 +584,7 @@ def main():
         examples.mkdir(parents=True, exist_ok=True)
     classpath = os.pathsep.join((str(PROJECT / "out"), str(PROJECT / "lib" / "*")))
     with tempfile.TemporaryDirectory() as directory:
+        shutil.copytree(PROJECT / "public", Path(directory) / "public")
         with (Path(directory) / "server.log").open("w+") as log:
             server = subprocess.Popen(["java", "-cp", classpath, "Main"], cwd=directory,
                                       stdout=log, stderr=log)

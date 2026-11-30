@@ -123,7 +123,7 @@ function renderSummary(page, data, annual) {
     ['تلاش بیشتر', 'NEEDS_MORE_EFFORT', 'تکرار صنف', 'REPEAT_CLASS'],
     ['معذرتی', 'EXCUSED', 'مشروط', 'CONDITIONAL'],
     ['غایب', 'ABSENT', 'معذرتی', 'EXCUSED'],
-    ['', null, 'محروم', 'DEPRIVED']
+    ['محروم', 'DEPRIVED', 'محروم', 'DEPRIVED']
   ];
   for (const [label1, code1, label2, code2] of groups) {
     const row = summary.insertRow();
@@ -292,7 +292,7 @@ function periodStatistics(data) {
   const annual = data.term === 'TERM_2';
   const resultCodes = annual
     ? ['PROMOTED', 'REPEAT_CLASS', 'CONDITIONAL', 'EXCUSED', 'DEPRIVED', 'TRANSFERRED_OUT']
-    : ['SUCCESSFUL', 'NEEDS_MORE_EFFORT', 'EXCUSED', 'ABSENT'];
+    : ['SUCCESSFUL', 'NEEDS_MORE_EFFORT', 'EXCUSED', 'ABSENT', 'DEPRIVED'];
   const results = data.enrollments.map(student => student.report.summary.result_code);
   return [
     ['تعداد داخله', data.enrollments.length],
@@ -451,7 +451,7 @@ function renderResultLists(data) {
     ['شاگردان مشروط و معذرتی', [['CONDITIONAL'], ['EXCUSED']]],
     ['شاگردان کامیاب', [['PROMOTED', 'کامیاب']]]
   ] : [
-    ['شاگردان نیازمند تلاش بیشتر و غایب', [['NEEDS_MORE_EFFORT'], ['ABSENT']]],
+    ['شاگردان نیازمند تلاش بیشتر، غایب و محروم', [['NEEDS_MORE_EFFORT'], ['ABSENT'], ['DEPRIVED']]],
     ['شاگردان معذرتی', [['EXCUSED']]],
     ['شاگردان موفق', [['SUCCESSFUL']]]
   ];

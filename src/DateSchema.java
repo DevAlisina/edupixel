@@ -52,7 +52,9 @@ final class DateSchema {
             if (!rs.next()) return;
             schema = rs.getString(1);
         }
-        if (!LEGACY_DEFAULT.matcher(schema).find()) return;
+        boolean deprivationMigration = table.equals("enrollments")
+            && schema.contains("'EXCUSED','ABSENT')");
+        if (!LEGACY_DEFAULT.matcher(schema).find() && !deprivationMigration) return;
 
         List<String> objects = new ArrayList<>();
         try (ResultSet rs = st.executeQuery("""
@@ -83,6 +85,11 @@ final class DateSchema {
 
         String replacement = "date_schema_new_" + table;
         String ddl = LEGACY_DEFAULT.matcher(schema).replaceAll(UTC_NOW);
+        if (deprivationMigration) {
+            ddl = ddl.replace("'EXCUSED','ABSENT')", "'EXCUSED','ABSENT','DEPRIVED')")
+                .replace("term1_status != 'REGISTERED' OR term2_status IS NULL",
+                    "term1_status NOT IN ('REGISTERED','DEPRIVED') OR term2_status IS NULL");
+        }
         st.execute("CREATE TABLE " + replacement + " " + ddl.substring(ddl.indexOf('(')));
         st.execute("INSERT INTO " + replacement + " (" + String.join(", ", columns) + ") SELECT "
             + String.join(", ", values) + " FROM " + table);

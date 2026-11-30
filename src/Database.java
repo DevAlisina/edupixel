@@ -86,6 +86,7 @@ public final class Database {
                     academic_year_id INTEGER NOT NULL,
                     homeroom_teacher_id INTEGER,
                     deprivation_days INTEGER NOT NULL DEFAULT 56 CHECK (deprivation_days >= 0),
+                    term1_deprivation_days INTEGER NOT NULL DEFAULT 28 CHECK (typeof(term1_deprivation_days) = 'integer' AND term1_deprivation_days >= 0),
                     FOREIGN KEY (academic_year_id) REFERENCES academic_years(id) ON DELETE RESTRICT,
                     FOREIGN KEY (homeroom_teacher_id) REFERENCES teachers(id) ON DELETE SET NULL,
                     UNIQUE (grade_level, section_group, academic_year_id)
@@ -124,7 +125,7 @@ public final class Database {
                     student_id INTEGER NOT NULL,
                     class_id INTEGER NOT NULL,
                     term1_status TEXT NOT NULL DEFAULT 'REGISTERED'
-                        CHECK (term1_status IN ('REGISTERED','SUCCESSFUL','NEEDS_MORE_EFFORT','EXCUSED','ABSENT')),
+                        CHECK (term1_status IN ('REGISTERED','SUCCESSFUL','NEEDS_MORE_EFFORT','EXCUSED','ABSENT','DEPRIVED')),
                     term2_status TEXT DEFAULT NULL
                         CHECK (term2_status IS NULL OR term2_status IN ('REGISTERED','PROMOTED','CONDITIONAL','REPEAT_CLASS','DEPRIVED','EXCUSED','TRANSFERRED_OUT')),
                     term1_present INTEGER NOT NULL DEFAULT 0 CHECK (term1_present >= 0),
@@ -143,7 +144,7 @@ public final class Database {
                     FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
                     UNIQUE (student_id, class_id),
                     UNIQUE (id, class_id),
-                    CHECK (term1_status != 'REGISTERED' OR term2_status IS NULL)
+                    CHECK (term1_status NOT IN ('REGISTERED','DEPRIVED') OR term2_status IS NULL)
                 );
             """);
 
@@ -281,6 +282,7 @@ public final class Database {
 
             // ۱. اضافه کردن ضوابط ایام محرومی و ایام تعلیمی به صنف‌ها
             addColumnIfNotExists(conn, "classes", "deprivation_days INTEGER NOT NULL DEFAULT 56", "deprivation_days");
+            addColumnIfNotExists(conn, "classes", "term1_deprivation_days INTEGER NOT NULL DEFAULT 28 CHECK (typeof(term1_deprivation_days) = 'integer' AND term1_deprivation_days >= 0)", "term1_deprivation_days");
 
             if (tableHasColumn(conn, "classes", "instructional_days")) {
                 try (var statement = conn.createStatement()) {
@@ -321,6 +323,9 @@ public final class Database {
     private static void ensureGradeTriggers() throws SQLException {
         try (Connection conn = connect(); Statement st = conn.createStatement()) {
             for (String event : List.of("INSERT","UPDATE")) {
+                st.execute("CREATE TRIGGER IF NOT EXISTS grade_term1_deprived_" + event
+                    + " BEFORE " + event + " ON grades WHEN NEW.term='TERM_2' AND EXISTS (SELECT 1 FROM enrollments WHERE id=NEW.enrollment_id AND term1_status='DEPRIVED')"
+                    + " BEGIN SELECT RAISE(ABORT,'CHECK constraint failed: شاگرد در چهارونیم‌ماهه محروم است'); END");
                 st.execute("CREATE TRIGGER IF NOT EXISTS grade_scale_" + event + " BEFORE " + event + " ON grades WHEN EXISTS (SELECT 1 FROM enrollments WHERE id=NEW.enrollment_id AND ((annual_exception=1 AND NEW.term='TERM_1') OR (annual_exception=0 AND NEW.term='TERM_2' AND NEW.score>60))) BEGIN SELECT RAISE(ABORT,'CHECK constraint failed: مبنای نمره معتبر نیست'); END");
             }
             st.execute("""
@@ -434,7 +439,7 @@ public final class Database {
                    e.term1_attendance_mask, e.term2_attendance_mask,
                    e.term1_result_signature, e.term2_result_signature,
                    e.term1_present, e.term1_sick, e.term1_leave,
-                   e.term2_present, e.term2_sick, e.term2_leave, c.deprivation_days,
+                   e.term2_present, e.term2_sick, e.term2_leave, c.deprivation_days, c.term1_deprivation_days,
                    c.term1_instructional_days, c.term2_instructional_days,
                    s.id AS subject_id, s.name AS subject_name,
                    g1.score AS term1_score, g2.score AS term2_score
@@ -522,6 +527,10 @@ public final class Database {
             DO UPDATE SET score = excluded.score, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
         """;
         return writeTransaction(conn -> {
+            if (term == Enums.Term.TERM_2 && !queryList(conn,
+                    "SELECT id FROM enrollments WHERE id=? AND term1_status='DEPRIVED'", enrollmentId).isEmpty()) {
+                throw new IllegalArgumentException("شاگرد در چهارونیم‌ماهه محروم است.");
+            }
             if (exception != null) {
                 int changed = execute(conn, "UPDATE enrollments SET annual_exception=? WHERE id=? AND (annual_exception=? OR NOT EXISTS(SELECT 1 FROM grades WHERE enrollment_id=? AND term=?))",
                     exception ? 1 : 0,enrollmentId,exception ? 1 : 0,enrollmentId,exception ? "TERM_1" : "TERM_2");
