@@ -9,6 +9,10 @@ const resultNames = {
   PROMOTED: 'ارتقا صنف', REPEAT_CLASS: 'تکرار صنف', CONDITIONAL: 'مشروط',
   EXCUSED: 'معذرتی', DEPRIVED: 'محروم', TRANSFERRED_OUT: 'سه‌پارچه'
 };
+function resultName(code, gradeLevel) {
+  return code === 'PROMOTED' && String(gradeLevel) === '12' ? 'فارغ' : resultNames[code];
+}
+
 const letters = { A: 'الف', B: 'ب', C: 'ج', D: 'د', E: 'هـ' };
 
 function number(value) {
@@ -119,7 +123,7 @@ function renderSummary(page, data, annual) {
   const groups = [
     ['تعداد داخله', 'ENROLLED', 'تعداد داخله', 'ENROLLED'],
     ['شامل امتحان', 'EXAM', 'شامل امتحان', 'EXAM'],
-    ['موفق', 'SUCCESSFUL', 'ارتقا صنف', 'PROMOTED'],
+    ['موفق', 'SUCCESSFUL', resultName('PROMOTED', data.classroom.grade_level), 'PROMOTED'],
     ['تلاش بیشتر', 'NEEDS_MORE_EFFORT', 'تکرار صنف', 'REPEAT_CLASS'],
     ['معذرتی', 'EXCUSED', 'مشروط', 'CONDITIONAL'],
     ['غایب', 'ABSENT', 'معذرتی', 'EXCUSED'],
@@ -203,7 +207,7 @@ function fillLowerLedger(page, data, students, offset, subjects, annual) {
       cell(row, visible ? number(totals?.average_score) : '');
       if (index < 2) {
         const rowspan = index === 1 ? 2 : 1;
-        cell(row, visible ? resultNames[result?.result_code] : '', { rowspan });
+        cell(row, visible ? resultName(result?.result_code, data.classroom.grade_level) : '', { rowspan });
         cell(row, visible ? letters[result?.letter_grade_code] : '', { rowspan });
       }
       for (const value of [instructional, ...present]) cell(row, visible ? number(value) : '');
@@ -298,7 +302,7 @@ function periodStatistics(data) {
     ['تعداد داخله', data.enrollments.length],
     ['شامل امتحان', data.enrollments.filter(student =>
       (annual ? student.report.term_2 : student.report.term_1)?.graded_subject_count > 0).length],
-    ...resultCodes.map(code => [resultNames[code], results.filter(result => result === code).length])
+    ...resultCodes.map(code => [resultName(code, data.classroom.grade_level), results.filter(result => result === code).length])
   ];
 }
 
@@ -365,7 +369,7 @@ function renderSubjectList(data) {
           const grade = marks.get(subject.subject_id);
           return number(annual ? grade?.final_score : grade?.term1_score);
         }),
-        number(summary.total_score), number(summary.average_score), resultNames[summary.result_code],
+        number(summary.total_score), number(summary.average_score), resultName(summary.result_code, data.classroom.grade_level),
         letters[summary.letter_grade_code], number(instruction), ...days.map(number), ''
       ];
       for (const value of values) cell(row, value);
@@ -397,7 +401,7 @@ function renderResultsSummary(data) {
         student ? number(index * 25 + i + 1) : '', student?.first_name,
         student?.father_name, student?.grandfather_name, student?.asas_number,
         student?.national_id, number(summary?.total_score), number(summary?.average_score),
-        resultNames[summary?.result_code], letters[summary?.letter_grade_code]
+        resultName(summary?.result_code, classroom.grade_level), letters[summary?.letter_grade_code]
       ];
       values.forEach((value, column) => cell(row, value, { style: column >= 6 ? 'td-bold' : '' }));
     }
@@ -449,7 +453,9 @@ function renderResultLists(data) {
   const groups = annual ? [
     ['شاگردان ناکام و محروم', [['REPEAT_CLASS', 'ناکام'], ['DEPRIVED']]],
     ['شاگردان مشروط و معذرتی', [['CONDITIONAL'], ['EXCUSED']]],
-    ['شاگردان کامیاب', [['PROMOTED', 'کامیاب']]]
+    String(data.classroom.grade_level) === '12'
+      ? ['فارغان', [['PROMOTED', 'فارغ']]]
+      : ['شاگردان کامیاب', [['PROMOTED', 'کامیاب']]]
   ] : [
     ['شاگردان نیازمند تلاش بیشتر، غایب و محروم', [['NEEDS_MORE_EFFORT'], ['ABSENT'], ['DEPRIVED']]],
     ['شاگردان معذرتی', [['EXCUSED']]],
@@ -481,7 +487,7 @@ function renderResultLists(data) {
       const counts = page.querySelector('[data-counts]');
       for (const [code, label] of results) {
         const row = counts.insertRow();
-        cell(row, 'تعداد ' + (label ?? resultNames[code] ?? 'بدون نتیجه'));
+        cell(row, 'تعداد ' + (label ?? resultName(code, data.classroom.grade_level) ?? 'بدون نتیجه'));
         cell(row, number(members.filter(member => member.code === code).length), { style: 'count-val' });
       }
 
@@ -497,7 +503,7 @@ function renderResultLists(data) {
         cell(row, student?.asas_number, { style: 'td-asas' });
         cell(row, student?.national_id, { style: 'td-tazkira' });
         row.lastElementChild.dir = 'ltr';
-        cell(row, entry ? (resultNames[entry.code] ?? 'بدون نتیجه') : '');
+        cell(row, entry ? (resultName(entry.code, data.classroom.grade_level) ?? 'بدون نتیجه') : '');
         cell(row, '');
       }
       pages.append(page);
@@ -521,6 +527,7 @@ async function getCoverData(id) {
 }
 
 let requiresReview = false;
+let incompleteGraduates = 0;
 
 function blockStalePrint(selector) {
   const notice = document.createElement('p');
@@ -544,6 +551,8 @@ function checkOverflow() {
     || [...page.querySelectorAll('.shaga-table, .list-table')].some(table =>
       table.getBoundingClientRect().bottom > table.parentElement.getBoundingClientRect().bottom + 1));
   feedback.textContent = overflow ? 'محتوا از کادر A4 بیرون زده است.' : 'قالب A4 آمادهٔ چاپ است.';
+  if (incompleteGraduates) feedback.textContent +=
+    ' سوابق سه‌سالهٔ ' + number(incompleteGraduates) + ' فارغ ناقص است؛ مجموعه و اوسط سه‌ساله درج نشده است.';
   feedback.classList.toggle('error', overflow);
 }
 
@@ -584,6 +593,10 @@ async function load() {
   else if (kind === 'results' && ['10', '11'].includes(grade)) await renderGrade10And11(data);
   else await render[kind](data);
 
+  if (grade12 && term === 'TERM_2' && ['results', 'summary'].includes(kind)) {
+    incompleteGraduates = data.enrollments.filter(student =>
+      student.report.summary.result_code === 'PROMOTED' && !completeThreeYearSummaries(student)).length;
+  }
   requiresReview = ['results', 'summary', 'review', 'result-lists'].includes(kind) && data.enrollments.some(({report}) =>
     report.term_1_needs_review || (term === 'TERM_2' && report.term_2_needs_review));
   if (grade12) requiresReview ||= data.enrollments.some(student => Object.values(student.history).some(({report}) => report.term_1_needs_review || report.term_2_needs_review));

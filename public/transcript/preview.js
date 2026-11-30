@@ -120,7 +120,8 @@ async function load() {
   appendRow(summaryRows, ['اوسط نمرات', ...summaries.map(row => number(row?.average_score))], true);
   const term1 = summaries[0];
   const final = summaries[2];
-  appendRow(summaryRows, ['نتیجه', resultNames[term1?.result_code], resultNames[final?.result_code]], true, 2);
+  appendRow(summaryRows, ['نتیجه', resultNames[term1?.result_code], final?.result_code === 'PROMOTED' && String(classroom.grade_level) === '12'
+    ? 'فارغ' : resultNames[final?.result_code]], true, 2);
   appendRow(summaryRows, ['درجه', letterNames[term1?.letter_grade_code], letterNames[final?.letter_grade_code]], true, 2);
 
   const attendance = document.getElementById('attendanceRows');

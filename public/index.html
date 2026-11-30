@@ -708,6 +708,11 @@
       TRANSFERRED_OUT: 'سه پارچه'
     };
 
+    function annualResultLabels(classId) {
+      const grade = cache.classes.find(row => String(row.id) === String(classId))?.grade_level;
+      return String(grade) === '12' ? { ...T2_LABELS, PROMOTED: 'فارغ' } : T2_LABELS;
+    }
+
     function statusBadge(code, map, emptyText = '-') {
       if (!code) return `<span class="badge badge-muted">${esc(emptyText)}</span>`;
       const text = map[code] || code;
@@ -783,7 +788,7 @@
           { key: 'readiness', label: 'آمادگی نتیجه', render: r => `<span data-readiness-for="${r.id}">—</span>` },
           { key: 'term1_status', label: 'وضعیت ترم اول', render: r => statusBadge(r.term1_status, T1_LABELS) },
           { key: 'term1_att', label: 'حاضری ترم ۱ (ح / غ / م / ر)', render: r => renderAttTag(r.term1_present, r.term1_absent, r.term1_sick, r.term1_leave) },
-          { key: 'term2_status', label: 'وضعیت ترم دوم', render: r => statusBadge(r.term2_status, T2_LABELS, 'تعیین نشده') },
+          { key: 'term2_status', label: 'وضعیت ترم دوم', render: r => statusBadge(r.term2_status, annualResultLabels(r.class_id), 'تعیین نشده') },
           { key: 'term2_att', label: 'حاضری ترم ۲ (ح / غ / م / ر)', render: r => renderAttTag(r.term2_present, r.term2_absent, r.term2_sick, r.term2_leave) }
         ],
         fields: [
@@ -807,7 +812,7 @@
             required: false,
             nullable: true,
             defaultVal: '',
-            options: row => Object.entries(T2_LABELS)
+            options: row => Object.entries(annualResultLabels(row.class_id))
               .filter(([key]) => ['REGISTERED', 'TRANSFERRED_OUT'].includes(key) || key === row.term2_status)
               .map(([value, label]) => ({ value, label }))
           },
@@ -1712,7 +1717,7 @@
           const needsReview = result.term_1_needs_review || result.term_2_needs_review;
           body.innerHTML = (needsReview
             ? '<p class="entry-error" role="status">ورودی‌های نتیجه تغییر کرده‌اند. نتیجهٔ رسمی نیازمند بررسی مجدد است.</p>' : '')
-            + enrollmentResultTables(result);
+            + enrollmentResultTables(result, enrollment?.class_id);
           document.getElementById('transcriptPreview').hidden = false;
         }
       } catch (e) {
@@ -1730,7 +1735,7 @@
       return value == null ? '—' : esc(resultNumber.format(value));
     }
 
-    function enrollmentResultTables({ period, summary, term_2, subjects }) {
+    function enrollmentResultTables({ period, summary, term_2, subjects }, classId) {
       const annual = period === 'ANNUAL';
       const periodLabel = annual ? 'نتیجهٔ سالانه' : 'نتیجهٔ چهارونیم‌ماهه';
       const examRow = term_2 ? `
@@ -1754,7 +1759,7 @@
                 <td>${displayResultNumber(summary.total_score)}</td>
                 <td>${displayResultNumber(summary.average_score)}</td>
                 <td>${displayResultNumber(summary.graded_subject_count)} از ${displayResultNumber(summary.subject_count)}</td>
-                <td>${statusBadge(summary.result_code, annual ? T2_LABELS : T1_LABELS, 'نامشخص')}</td>
+                <td>${statusBadge(summary.result_code, annual ? annualResultLabels(classId) : T1_LABELS, 'نامشخص')}</td>
                 <td><bdi>${esc(summary.letter_grade_code ?? '—')}</bdi></td>
               </tr>
               ${examRow}
@@ -1918,7 +1923,7 @@
                 <p class="student-meta">سال تحصیلی: ${esc(enrollment.yearName ?? '—')}</p>
                 <div class="enrollment-results">
                   <div class="enrollment-term"><small>چهارونیم‌ماهه</small>${statusBadge(enrollment.term1_status, T1_LABELS, 'تعیین نشده')}</div>
-                  <div class="enrollment-term"><small>سالانه</small>${statusBadge(enrollment.term2_status, T2_LABELS, 'تعیین نشده')}</div>
+                  <div class="enrollment-term"><small>سالانه</small>${statusBadge(enrollment.term2_status, annualResultLabels(enrollment.class_id), 'تعیین نشده')}</div>
                 </div>
               </article>`).join('')}
             </div>` : '<p class="card empty-state">هنوز ثبت‌نامی برای این دانش‌آموز وجود ندارد.</p>'}
@@ -2005,7 +2010,8 @@
         const finalized = outcomes.filter(row => row.status === 'finalized').length;
         const unchanged = outcomes.filter(row => row.status === 'already_finalized').length;
         const skipped = outcomes.filter(row => row.status === 'incomplete' || row.status === 'administrative');
-        const resultLabels = term === 'TERM_1' ? T1_LABELS : T2_LABELS;
+        const classId = classScope ? id : cache.enrollments.find(row => String(row.id) === String(id))?.class_id;
+        const resultLabels = term === 'TERM_1' ? T1_LABELS : annualResultLabels(classId);
         feedback.innerHTML = `
           <div class="copy-box">
             <span>${esc(TERM_LABELS[term])} · ${finalized} قطعی شد · ${unchanged} قبلاً قطعی شده بود · ${skipped.length} بدون تغییر</span>

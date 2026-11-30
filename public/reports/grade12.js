@@ -65,7 +65,7 @@ function fillGrade12Ledger(section, student, slots, index, classroom, annual) {
     fillUpperCell(row.cells[start + 21], number(stats?.average_score));
     if (decision) {
       const outcome = i === 3 ? annualSummary : stats;
-      fillUpperCell(row.cells[start + 22], resultNames[outcome?.result_code]);
+      fillUpperCell(row.cells[start + 22], resultName(outcome?.result_code, i === 3 ? classroom.grade_level : undefined));
       fillUpperCell(row.cells[start + 23], letters[outcome?.letter_grade_code]);
     }
     const attendanceStart = start + (i === 0 ? 26 : decision ? 24 : 22);
@@ -145,12 +145,20 @@ function fillUpperIdentity(row, student, index) {
 
 }
 
+function completeThreeYearSummaries(student) {
+  const reports = [student?.history?.['10']?.report, student?.history?.['11']?.report, student?.report];
+  const summaries = reports.map(report => report?.summary);
+  return summaries.every(stats => stats?.result_code && stats.graded_subject_count > 0
+    && stats.graded_subject_count === stats.subject_count) ? summaries : null;
+}
+
 function threeYearTotals(student) {
-  const reports = [student?.history['10']?.report, student?.history['11']?.report, student?.report];
-  const totals = reports.map(report => report?.summary).filter(stats => stats?.graded_subject_count > 0);
+  if (student?.report?.summary?.result_code !== 'PROMOTED') return ['', ''];
+  const totals = completeThreeYearSummaries(student);
+  if (!totals) return ['', ''];
   const total = totals.reduce((sum, stats) => sum + stats.total_score, 0);
   const count = totals.reduce((sum, stats) => sum + stats.graded_subject_count, 0);
-  return count ? [number(total), number(total / count)] : ['', ''];
+  return [number(total), number(total / count)];
 }
 
 async function renderUpperSummary(data, threeYears) {
@@ -180,7 +188,7 @@ async function renderUpperSummary(data, threeYears) {
       const birthFields = ['day', 'month', 'year'].map(type => birth.find(part => part.type === type)?.value);
       const fields = [number(pageIndex * capacity + index + 1), student.first_name, student.father_name,
         student.grandfather_name, student.asas_number, student.national_id, ...(!threeYears ? birthFields : []), student.permanent_residence,
-        number(stats.total_score), number(stats.average_score), resultNames[stats.result_code],
+        number(stats.total_score), number(stats.average_score), resultName(stats.result_code, data.classroom.grade_level),
         letters[stats.letter_grade_code], ...(threeYears ? annual ? threeYearTotals(student) : ['', ''] : [])];
       fields.forEach((value, column) => fillUpperCell(rows[index].cells[column], value));
     });
@@ -218,7 +226,7 @@ async function renderGrade10And11(data) {
           fillUpperCell(row.cells[start + 21], number(stats[period]?.average_score));
           if (period < 2) {
             const result = period === 0 ? stats[0] : stats[2];
-            fillUpperCell(row.cells[start + 22], resultNames[result?.result_code]);
+            fillUpperCell(row.cells[start + 22], resultName(result?.result_code, data.classroom.grade_level));
             fillUpperCell(row.cells[start + 23], letters[result?.letter_grade_code]);
           }
           const attendanceStart = start + (period < 2 ? 24 : 22);
@@ -302,7 +310,7 @@ async function renderUpperReview(data, threeYears) {
       }
       if (expert && !['سال تعلیمی','تعداد داخله','صفحات فهرست','صفحات جدول'].includes(name)) continue;
       const value = values.get(name);
-      const resultCount = stats.get(name === 'فارغ' ? 'ارتقا صنف' : name);
+      const resultCount = stats.get(name);
       target.textContent = value ?? (!restricted && resultCount != null ? number(resultCount) : '');
     }
     const signatures = section.querySelectorAll('.sig-name');
