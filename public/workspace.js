@@ -277,7 +277,7 @@ function wireBulkEntry(form, {grades, expected, selected, term, picker}) {
     let firstInvalid;
     for (const row of changed) {
       const inputs = [...row.querySelectorAll('input[type=number]')];
-      const invalid = inputs.find(input => !input.validity.valid || input.value === '');
+      const invalid = inputs.find(input => !input.validity.valid || (!grades && input.value === ''));
       const mismatch = !grades && !row.querySelector('[data-exception]')?.checked && inputs.reduce((sum, input) => sum + Number(input.value), 0) !== expected;
       if (invalid || mismatch) {
         const target = invalid || inputs[0];
@@ -305,7 +305,8 @@ function wireBulkEntry(form, {grades, expected, selected, term, picker}) {
         status.textContent = `در حال ذخیرهٔ ${numberFormat.format(index + 1)} از ${numberFormat.format(valid.length)}…`;
         const id = Number(row.dataset.enrollment);
         const inputs = [...row.querySelectorAll('input[type=number]')];
-        const values = Object.fromEntries(inputs.map(input => [input.name, input.valueAsNumber]));
+        const values = Object.fromEntries(inputs.map(input => [input.name,
+          grades && input.value === '' ? null : input.valueAsNumber]));
         const feedback = row.querySelector('[data-row-status]');
         try {
           const saved = grades

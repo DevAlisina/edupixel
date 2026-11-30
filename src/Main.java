@@ -1539,12 +1539,15 @@ public class Main {
             if (classSubjectId <= 0 || scores.containsKey(classSubjectId)) {
                 throw new IllegalArgumentException("شناسهٔ درس نامعتبر یا تکراری است");
             }
-            if (!(entry.getValue() instanceof Number number)) {
-                throw new IllegalArgumentException("نمره باید عدد باشد");
-            }
-            double score = number.doubleValue();
-            if (!(term == Enums.Term.TERM_2 && Boolean.TRUE.equals(body.get("annual_exception")) && score >= 0 && score <= 100)) validateScoreForTerm(term, score, enrollmentId);
             Access.grade(ACCOUNT.get(), enrollmentId, classSubjectId);
+            Double score = null;
+            if (entry.getValue() != null) {
+                if (!(entry.getValue() instanceof Number number)) {
+                    throw new IllegalArgumentException("نمره باید عدد باشد");
+                }
+                score = number.doubleValue();
+                if (!(term == Enums.Term.TERM_2 && Boolean.TRUE.equals(body.get("annual_exception")) && score >= 0 && score <= 100)) validateScoreForTerm(term, score, enrollmentId);
+            }
             scores.put(classSubjectId, score);
         }
 
