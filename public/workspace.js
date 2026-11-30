@@ -74,7 +74,7 @@ function renderPrintHub(area) {
   }
   const reports = Object.entries(PRINT_REPORTS).map(([key, report]) =>
     [report, SECTIONS.find(section => section.key === key).title, workspaceTerm]);
-  if (String(classroom.grade_level) === '12') {
+  if (String(classroom.grade_level) === '12' && workspaceTerm === 'TERM_2') {
     reports.push(['grade12-statistics', 'خلاصه آماری نتایج تکی', 'TERM_2']);
     if (account.is_admin) reports.push(['grade12-statistics-all', 'خلاصه آماری نتایج همه', 'TERM_2']);
   }

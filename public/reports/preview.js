@@ -583,7 +583,7 @@ async function load() {
   else await render[kind](data);
 
   requiresReview = ['results', 'summary', 'review', 'result-lists'].includes(kind) && data.enrollments.some(({report}) =>
-    report.term_1_needs_review || ((grade12 || term === 'TERM_2') && report.term_2_needs_review));
+    report.term_1_needs_review || (term === 'TERM_2' && report.term_2_needs_review));
   if (grade12) requiresReview ||= data.enrollments.some(student => Object.values(student.history).some(({report}) => report.term_1_needs_review || report.term_2_needs_review));
   printButton.disabled = requiresReview;
   if (requiresReview) blockStalePrint('#reportPages');

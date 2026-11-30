@@ -85,7 +85,7 @@ final class ClassReport {
                 """, classId);
             for (var enrollment : enrollments) {
                 long id = ((Number) enrollment.get("id")).longValue();
-                enrollment.put("report", EnrollmentResult.calculate(id, Database.enrollmentResultRows(conn, id), history ? Enums.Term.TERM_2 : term));
+                enrollment.put("report", EnrollmentResult.calculate(id, Database.enrollmentResultRows(conn, id), term));
                 if ("review".equals(layout) && java.util.Set.of("10","11").contains(gradeLevel)) {
                     var previous = Database.queryList(conn, """
                         SELECT c.name FROM enrollments e JOIN classes c ON c.id=e.class_id

@@ -1,5 +1,6 @@
 async function renderGrade12(data) {
   const pageTemplate = await loadUpperTemplate('grade12');
+  const annual = data.term === 'TERM_2';
   // Use the order of the earliest grade in which each subject appears.
   const subjects = new Map();
   for (const grade of ['10', '11', '12']) {
@@ -18,19 +19,19 @@ async function renderGrade12(data) {
   for (const [offset, group] of chunks(data.enrollments, 2).entries()) {
     for (const slots of columns) {
       const page = pageTemplate.content.firstElementChild.cloneNode(true);
-      fillUpperHeader(page, data, true);
+      fillUpperHeader(page, data, annual);
 
       const ledger = page.querySelector('.ledger-wrap');
       if (group.length !== 1) ledger.after(ledger.cloneNode(true));
       page.querySelectorAll('.ledger-wrap').forEach((section, index) => {
-        fillGrade12Ledger(section, group[index], slots, offset * 2 + index + 1, data.classroom, data.term === 'TERM_2');
+        fillGrade12Ledger(section, group[index], slots, offset * 2 + index + 1, data.classroom, annual);
       });
       pages.append(page);
     }
   }
 }
 
-function fillGrade12Ledger(section, student, slots, index, classroom, annualNotes) {
+function fillGrade12Ledger(section, student, slots, index, classroom, annual) {
   const table = section.querySelector('table');
   const heads = table.querySelectorAll('.row-h-top .v-text-sm');
   for (let i = 0; i < 20; i++) heads[i].textContent = slots[i]?.[1] ?? '';
@@ -39,28 +40,31 @@ function fillGrade12Ledger(section, student, slots, index, classroom, annualNote
 
   const tenth = student?.history['10'];
   const eleventh = student?.history['11'];
-  const annual = student?.report.summary;
+  const annualSummary = annual ? student?.report.summary : null;
   const first = student?.report.term_1;
-  const exam = student?.report.term_2;
-  const [total, average] = threeYearTotals(student);
-  fillUpperCell(rows[0].cells[39], total);
-  fillUpperCell(rows[0].cells[40], average);
+  const exam = annual ? student?.report.term_2 : null;
+  if (annual) {
+    const [total, average] = threeYearTotals(student);
+    fillUpperCell(rows[0].cells[39], total);
+    fillUpperCell(rows[0].cells[40], average);
+  }
 
   const periods = [
     [tenth, tenth?.report.summary, 'final_score', 15, 'combined', true],
     [eleventh, eleventh?.report.summary, 'final_score', 2, 'combined', true],
     [student, first, 'term1_score', 3, 'term1', true],
     [student, exam, 'term2_score', 1, 'term2', true],
-    [student, annual, 'final_score', 1, 'combined', false]
+    [student, annualSummary, 'final_score', 1, 'combined', false]
   ];
   periods.forEach(([record, stats, field, start, attendanceTerm, decision], i) => {
+    if (!annual && i > 2) return;
     const row = rows[i];
     const bySubject = new Map(record?.report.subjects.map(subject => [subject.subject_id, subject[field]]));
     for (let j = 0; j < 20; j++) fillUpperCell(row.cells[start + j], number(bySubject.get(slots[j]?.[0])));
     fillUpperCell(row.cells[start + 20], number(stats?.total_score));
     fillUpperCell(row.cells[start + 21], number(stats?.average_score));
     if (decision) {
-      const outcome = i === 3 ? annual : stats;
+      const outcome = i === 3 ? annualSummary : stats;
       fillUpperCell(row.cells[start + 22], resultNames[outcome?.result_code]);
       fillUpperCell(row.cells[start + 23], letters[outcome?.letter_grade_code]);
     }
@@ -80,7 +84,7 @@ function fillGrade12Ledger(section, student, slots, index, classroom, annualNote
   fillUpperCell(rows[0].cells[13], tenth?.academic_year_name);
   fillUpperCell(rows[1].cells[0], eleventh?.academic_year_name);
   fillUpperCell(rows[2].cells[0], student && classroom.academic_year_name);
-  fillLedgerRemarks(table.querySelector('.row-note td'), student, annualNotes);
+  fillLedgerRemarks(table.querySelector('.row-note td'), student, annual);
 }
 
 async function loadUpperTemplate(file) {
@@ -151,11 +155,12 @@ function threeYearTotals(student) {
 
 async function renderUpperSummary(data, threeYears) {
   const template = await loadUpperTemplate(threeYears ? 'grade12-summary' : 'grade10-11-summary');
+  const annual = data.term === 'TERM_2';
   const capacity = template.content.querySelector('.ledger-wrap tbody').rows.length;
   const groups = chunks(data.enrollments, capacity);
   for (const [pageIndex, students] of groups.entries()) {
     const page = template.content.firstElementChild.cloneNode(true);
-    fillUpperHeader(page, data, threeYears || data.term === 'TERM_2');
+    fillUpperHeader(page, data, annual);
     const footer = {
       class: data.classroom.name,
       count: number(data.enrollments.length),
@@ -176,7 +181,7 @@ async function renderUpperSummary(data, threeYears) {
       const fields = [number(pageIndex * capacity + index + 1), student.first_name, student.father_name,
         student.grandfather_name, student.asas_number, student.national_id, ...(!threeYears ? birthFields : []), student.permanent_residence,
         number(stats.total_score), number(stats.average_score), resultNames[stats.result_code],
-        letters[stats.letter_grade_code], ...(threeYears ? threeYearTotals(student) : [])];
+        letters[stats.letter_grade_code], ...(threeYears ? annual ? threeYearTotals(student) : ['', ''] : [])];
       fields.forEach((value, column) => fillUpperCell(rows[index].cells[column], value));
     });
     pages.append(page);
@@ -256,7 +261,12 @@ async function renderUpperReview(data, threeYears) {
     }
   }
   const year = formatAcademicYear(data.classroom.start_date, data.classroom.end_date);
-  const stats = new Map(periodStatistics(threeYears ? {...data, term: 'TERM_2'} : data));
+  const annual = data.term === 'TERM_2';
+  const stats = new Map(periodStatistics(data));
+  const firstTermLabels = new Map([
+    ['فارغ', 'موفق'], ['ارتقا صنف', 'موفق'], ['مشروط', 'تلاش بیشتر'],
+    ['تکرار صنف', 'غایب'], ['محروم', '']
+  ]);
   const values = new Map([
     ['تعداد داخله', number(count)], ['سال تعلیمی', year],
     ['صفحات فهرست', number(chunks(data.enrollments, capacity).length)],
@@ -283,9 +293,13 @@ async function renderUpperReview(data, threeYears) {
     const previousSlot = section.querySelector('.opinion-text .blank-slot');
     if (previousSlot && !threeYears && !restricted) previousSlot.textContent = previous;
     for (const label of section.querySelectorAll('td.lbl')) {
-      const name = label.textContent.trim().replace(/:$/, '');
+      let name = label.textContent.trim().replace(/:$/, '');
       const target = label.nextElementSibling;
       if (!target?.classList.contains('num')) continue;
+      if (!annual && firstTermLabels.has(name)) {
+        name = firstTermLabels.get(name);
+        label.textContent = name ? name + ':' : '';
+      }
       if (expert && !['سال تعلیمی','تعداد داخله','صفحات فهرست','صفحات جدول'].includes(name)) continue;
       const value = values.get(name);
       const resultCount = stats.get(name === 'فارغ' ? 'ارتقا صنف' : name);

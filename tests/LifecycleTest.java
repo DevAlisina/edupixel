@@ -20,6 +20,7 @@ public class LifecycleTest {
                         throw new AssertionError("Existing enrollment remarks were not migrated");
                     }
                     testGradeBatch(port, client);
+                    testReportTerms();
                 }
                 try { Main.start(root.toString(), "public", 0); throw new AssertionError(); } catch (IllegalStateException expected) {}
                 Main.stop(); Main.stop();
@@ -165,5 +166,44 @@ public class LifecycleTest {
         var row = Database.queryOne("SELECT score FROM grades WHERE enrollment_id = 1 AND class_subject_id = ? AND term = ?", subject, term);
         Double actual = row == null ? null : ((Number) row.get("score")).doubleValue();
         if (!java.util.Objects.equals(expected, actual)) throw new AssertionError("Expected " + expected + " but got " + actual);
+    }
+
+    private static void testReportTerms() throws Exception {
+        Database.execute("UPDATE enrollments SET annual_exception = 0, term1_status = 'SUCCESSFUL', term2_status = 'PROMOTED' WHERE id = 1");
+        Database.execute("INSERT INTO academic_years (id, name, start_date, end_date) VALUES (2, 'First', '2024-03-21', '2024-12-20'), (3, 'Second', '2025-03-21', '2025-12-20')");
+        Database.execute("INSERT INTO classes (id, name, grade_level, section_group, academic_year_id) VALUES (3, 'First', '10', 'A', 2), (4, 'Second', '11', 'A', 3)");
+        Database.execute("INSERT INTO class_subjects (id, class_id, subject_id) VALUES (4, 3, 1), (5, 4, 1)");
+        Database.execute("INSERT INTO enrollments (id, student_id, class_id, term1_status, term2_status) VALUES (2, 1, 3, 'SUCCESSFUL', 'PROMOTED'), (3, 1, 4, 'SUCCESSFUL', 'PROMOTED')");
+        Database.saveGrades(1, 1, Enums.Term.TERM_1, java.util.Map.of(1L, 30.0));
+        Database.saveGrades(1, 1, Enums.Term.TERM_2, java.util.Map.of(1L, 50.0));
+        Database.saveGrades(2, 3, Enums.Term.TERM_1, java.util.Map.of(4L, 20.0));
+        Database.saveGrades(2, 3, Enums.Term.TERM_2, java.util.Map.of(4L, 40.0));
+        Database.saveGrades(3, 4, Enums.Term.TERM_1, java.util.Map.of(5L, 25.0));
+        Database.saveGrades(3, 4, Enums.Term.TERM_2, java.util.Map.of(5L, 45.0));
+
+        for (String layout : java.util.List.of("three-years", "review")) {
+            for (Enums.Term term : Enums.Term.values()) {
+                boolean annual = term == Enums.Term.TERM_2;
+                var data = ClassReport.load(1, term, layout);
+                var student = (java.util.Map<?, ?>) ((java.util.List<?>) data.get("enrollments")).getFirst();
+                var report = (java.util.Map<?, ?>) student.get("report");
+                expectReport(report, annual ? "ANNUAL" : "TERM_1", annual ? 80.0 : 30.0, annual ? 50.0 : null);
+                var history = (java.util.Map<?, ?>) student.get("history");
+                expectReport((java.util.Map<?, ?>) ((java.util.Map<?, ?>) history.get("10")).get("report"), "ANNUAL", 60.0, 40.0);
+                expectReport((java.util.Map<?, ?>) ((java.util.Map<?, ?>) history.get("11")).get("report"), "ANNUAL", 70.0, 45.0);
+            }
+        }
+        System.out.println("Three-year report term tests passed");
+    }
+
+    private static void expectReport(java.util.Map<?, ?> report, String period, double total, Double exam) {
+        var summary = (java.util.Map<?, ?>) report.get("summary");
+        var subject = (java.util.Map<?, ?>) ((java.util.List<?>) report.get("subjects")).getFirst();
+        var score = (Number) subject.get("term2_score");
+        if (!period.equals(report.get("period")) || ((Number) summary.get("total_score")).doubleValue() != total
+                || !java.util.Objects.equals(exam, score == null ? null : score.doubleValue())
+                || (exam == null && (report.get("term_2") != null || subject.get("final_score") != null))) {
+            throw new AssertionError(report);
+        }
     }
 }
