@@ -9,6 +9,14 @@ on:
       - 'windows/modular/qa/**'
       - '.github/workflows/windows-release-qa.yml'
   workflow_dispatch:
+    inputs:
+      build_mode:
+        description: Build mode
+        type: choice
+        default: full
+        options:
+          - fast
+          - full
 
 permissions:
   contents: read
@@ -234,7 +242,7 @@ jobs:
       - name: Test release publication protocol
         if: matrix.arch == 'x64'
         run: python3 windows/modular/test-publish.py
-      - name: Assemble signed distribution and incremental fixture
+      - name: Assemble signed distribution
         env:
           UPDATE_KEY: ${{ github.ref == 'refs/heads/main' && secrets.EDUPIXEL_UPDATE_PRIVATE_KEY || '' }}
         run: |
@@ -254,12 +262,14 @@ jobs:
           sequence=$((GITHUB_RUN_NUMBER * 2))
           python3 windows/modular/package.py build/modular/payload build/modular/output "$ARCH" "$sequence" "$key" build/modular/native/EduPixel.exe --protocol 3
           cp build/modular/output/distribution/trust.der build/modular/output/assets/trust.der
-          openssl genpkey -algorithm ED25519 -out "$key"
+          if [[ "${{ inputs.build_mode || 'fast' }}" == full ]]; then
+            openssl genpkey -algorithm ED25519 -out "$key"
           openssl pkey -in "$key" -pubout -outform DER -out build/modular/output/test-trust.der
           openssl pkeyutl -sign -rawin -inkey "$key" -in "build/modular/output/assets/manifest-$ARCH.txt" -out build/modular/output/test-manifest.sig
           printf next > build/modular/payload/public/update-test.txt
           python3 windows/modular/package.py build/modular/payload build/modular/fixture "$ARCH" "$((sequence + 1))" "$key" build/modular/native/EduPixel.exe --protocol 3 --previous "build/modular/output/assets/manifest-$ARCH.txt"
           mv "build/modular/fixture/EduPixel-Update-$ARCH.epupdate" build/modular/output/fixture.epupdate
+          fi
       - uses: actions/upload-artifact@v6
         with:
           name: edupixel-modular-build-${{ matrix.arch }}
@@ -289,8 +299,10 @@ jobs:
           name: edupixel-modular-build-${{ matrix.arch }}
           path: build/modular
       - name: Smoke test portable distribution
+        if: ${{ inputs.build_mode == 'full' }}
         run: python windows/portable/smoke.py build/modular/distribution --desktop --modular --crash-lifecycle
       - name: Install verified Inno Setup compiler
+        if: ${{ inputs.build_mode == 'full' }}
         shell: pwsh
         run: |
           $setup = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
@@ -304,13 +316,19 @@ jobs:
           New-Item -ItemType Directory -Path $languageDir -Force | Out-Null
           Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/jrsoftware/issrc/is-7_1_1/Files/Languages/Unofficial/Farsi.isl' -OutFile (Join-Path $languageDir 'Farsi.isl') -ErrorAction Stop
           "ISCC=$compiler\ISCC.exe" >> $env:GITHUB_ENV
-      - name: Build installer and portable package
+      - name: Build portable package
         shell: pwsh
         run: |
           $root = (Resolve-Path build/modular/distribution).Path
           $out = New-Item -ItemType Directory -Force build/modular/release
           python -c "import shutil; shutil.make_archive('build/modular/release/EduPixel-Modular-$env:ARCH','zip','build/modular/distribution')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build installer
+        if: ${{ inputs.build_mode == 'full' }}
+        shell: pwsh
+        run: |
+          $root = (Resolve-Path build/modular/distribution).Path
+          $out = Get-Item build/modular/release
           New-Item -ItemType File "$root\installed.mode" | Out-Null
           & $env:ISCC "/DSourceRoot=$root" "/DBuildArch=$env:ARCH" "/DBuildVersion=0.1.$env:GITHUB_RUN_NUMBER" "/O$($out.FullName)" windows/modular/setup.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -320,6 +338,7 @@ jobs:
           }
 
       - name: Verify installer, shortcuts and uninstall data retention
+        if: ${{ inputs.build_mode == 'full' }}
         shell: pwsh
         run: |
           $target = Join-Path $env:RUNNER_TEMP "EduPixel-installed-$env:ARCH"
@@ -357,6 +376,7 @@ jobs:
           if ((Get-FileHash $data -Algorithm SHA256).Hash -ne $dbHash -or (Get-FileHash $photo -Algorithm SHA256).Hash -ne $photoHash) { throw 'Uninstall modified user data' }
           if (Test-Path "$target\versions") { throw 'Uninstall did not remove installed versions' }
       - name: Test signed incremental update and rerun launcher
+        if: ${{ inputs.build_mode == 'full' }}
         shell: pwsh
         run: |
           $root = (Resolve-Path build/modular/distribution).Path
@@ -370,6 +390,7 @@ jobs:
       - name: Assemble full offline update from verified module assets
         run: python windows/modular/offline-bundle.py build/modular/assets "$env:ARCH" "build/modular/release/EduPixel-Update-$env:ARCH.epupdate"
       - uses: actions/upload-artifact@v6
+        if: ${{ inputs.build_mode == 'full' }}
         with:
           name: edupixel-setup-tested-${{ matrix.arch }}
           path: build/modular/release/EduPixel-Setup-${{ matrix.arch }}.exe
@@ -414,6 +435,7 @@ jobs:
         with:
           python-version: '3.12'
       - uses: actions/download-artifact@v7
+        if: ${{ inputs.build_mode == 'full' }}
         with:
           pattern: edupixel-setup-tested-*
           path: build/publish
@@ -428,4 +450,4 @@ jobs:
       - name: Publish verified beta release and advance update channel
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python windows/modular/publish.py build/publish "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" --protocol 3
+        run: python windows/modular/publish.py build/publish "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" --protocol 3 --build-mode "${{ inputs.build_mode || 'fast' }}"

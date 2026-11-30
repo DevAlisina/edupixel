@@ -141,7 +141,9 @@ def verify_release(tag, release, commit, assets):
             raise ValueError(f"Release {tag} has different bytes: {name}")
 
 
-def publish(root, number, commit, protocol=2):
+def publish(root, number, commit, protocol=2, build_mode="full"):
+    if build_mode not in ("fast", "full"):
+        raise ValueError("Invalid build mode")
     channel_name = CHANNEL_V3 if protocol == 3 else CHANNEL
     if number <= 0 or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Invalid release identity")
@@ -211,7 +213,8 @@ def publish(root, number, commit, protocol=2):
                 zip_asset(metadata, signature, signature.name)
                 add(manifest)
                 add(signature)
-                add(root / f"edupixel-setup-tested-{arch}" / f"EduPixel-Setup-{arch}.exe")
+                if build_mode == "full":
+                    add(root / f"edupixel-setup-tested-{arch}" / f"EduPixel-Setup-{arch}.exe")
                 add(root / f"edupixel-offline-update-{arch}" / f"EduPixel-Update-{arch}.epupdate")
                 if arch in previous:
                     old_sequence, old_modules = previous[arch]
@@ -226,7 +229,9 @@ def publish(root, number, commit, protocol=2):
                 raise ValueError(f"Tag {tag} points to a different commit")
             gh("release", "create", tag, "--target", commit, "--prerelease", "--latest=false",
                "--title", f"EduPixel Windows {version}",
-               "--notes", "Experimental Windows beta. Installers and full offline updates are available for x86 and x64. Incremental patches, when available, target the previous beta. Windows 7 testing remains required.",
+               "--notes", ("Experimental Windows beta. Installers and full offline updates are available for x86 and x64. " if build_mode == "full" else
+                "Fast development beta without installers or full runtime validation. Full offline updates are available for x86 and x64. ") +
+               "Incremental patches, when available, target the previous beta. Windows 7 testing remains required.",
                *[str(path) for path in assets.values()])
             existing = release_info(tag)
         else:
@@ -246,8 +251,9 @@ def main():
     parser.add_argument("number", type=int)
     parser.add_argument("commit")
     parser.add_argument("--protocol", type=int, choices=(2, 3), default=2)
+    parser.add_argument("--build-mode", choices=("fast", "full"), default="full")
     args = parser.parse_args()
-    publish(args.artifacts, args.number, args.commit, args.protocol)
+    publish(args.artifacts, args.number, args.commit, args.protocol, args.build_mode)
 
 
 if __name__ == "__main__":
