@@ -31,7 +31,12 @@
     @media print {
       body { background: white; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
       .toolbar { display: none; }
-      .report-page { margin: 0; break-inside: avoid; }
+      .report-page {
+        /* Leave a 1 mm tolerance for print-engine page rounding. */
+        height: 209mm;
+        margin: 0;
+        break-inside: avoid;
+      }
       .report-page + .report-page { break-before: page; }
     }
     .print-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }

@@ -301,7 +301,8 @@
 
       .a4-page {
         width: var(--a4-width);
-        height: var(--a4-height);
+        /* Leave a 1 mm tolerance for print-engine page rounding. */
+        height: calc(var(--a4-height) - 1mm);
         margin: 0 !important;
         box-shadow: none !important;
         page-break-inside: avoid;

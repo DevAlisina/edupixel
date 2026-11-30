@@ -482,7 +482,7 @@
     @media print {
       html, body {
         width: var(--a5-width);
-        height: var(--a5-height);
+        height: auto;
         margin: 0 !important;
         padding: 0 !important;
         background: #ffffff !important;
@@ -498,7 +498,8 @@
 
       .a5-page {
         width: var(--a5-width);
-        height: var(--a5-height);
+        /* Leave a 1 mm tolerance for print-engine page rounding. */
+        height: calc(var(--a5-height) - 1mm);
         margin: 0 !important;
         box-shadow: none !important;
         page-break-after: avoid;
