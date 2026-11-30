@@ -42,7 +42,7 @@ public final class Updater {
 
     record FileEntry(String path, String hash, long size) {}
     record Module(String name, String hash, long size, List<FileEntry> files) {}
-    record Manifest(String arch, long sequence, List<Module> modules, byte[] bytes, byte[] signature) {}
+    record Manifest(int protocol, String arch, long sequence, List<Module> modules, byte[] bytes, byte[] signature) {}
     interface Source extends AutoCloseable {
         byte[] manifest() throws Exception;
         byte[] signature() throws Exception;
@@ -107,36 +107,61 @@ public final class Updater {
         verifier.update(bytes);
         if (!verifier.verify(sig)) throw new SignatureException("Update signature is invalid");
         String[] lines = new String(bytes, StandardCharsets.UTF_8).split("\n", -1);
-        if (lines.length <= MODULES.size() + 4 || !lines[0].equals("EDUPIXEL-MODULAR-2")
-                || !lines[1].matches("x86|x64") || !lines[2].matches("[1-9][0-9]{0,17}")
+        if (lines.length < 6 || !lines[1].matches("x86|x64")
+                || !lines[2].matches("[1-9][0-9]{0,17}")
                 || !lines[lines.length - 1].isEmpty()) throw new IOException("Unsupported manifest");
+        int protocol;
+        int header;
+        int count;
+        if (lines[0].equals("EDUPIXEL-MODULAR-2")) {
+            protocol = 2;
+            header = 3;
+            count = MODULES.size();
+        } else if (lines[0].equals("EDUPIXEL-MODULAR-3") && lines[3].matches("[1-9][0-9]{0,2}")) {
+            protocol = 3;
+            header = 4;
+            count = Integer.parseInt(lines[3]);
+            if (count > 128) throw new IOException("Too many modules");
+        } else throw new IOException("Unsupported manifest");
+        if (lines.length <= header + count + 1) throw new IOException("Incomplete manifest");
         Map<String, List<FileEntry>> inventory = new LinkedHashMap<>();
-        for (String name : MODULES) inventory.put(name, new ArrayList<>());
+        Map<String, String[]> headers = new LinkedHashMap<>();
+        for (int i = 0; i < count; i++) {
+            String[] fields = lines[header + i].split(" ", -1);
+            if (fields.length != 3 || !fields[0].matches("[a-z][a-z0-9-]{0,47}")
+                    || (protocol == 2 && !fields[0].equals(MODULES.get(i)))
+                    || !fields[1].matches("[0-9a-f]{64}") || !fields[2].matches("[1-9][0-9]{0,9}")
+                    || inventory.putIfAbsent(fields[0], new ArrayList<>()) != null)
+                throw new IOException("Invalid module declaration");
+            headers.put(fields[0], fields);
+        }
         Set<String> seen = new HashSet<>();
-        for (int i = MODULES.size() + 3; i < lines.length - 1; i++) {
+        for (int i = header + count; i < lines.length - 1; i++) {
             String[] fields = lines[i].split("\t", -1);
             if (fields.length != 4 || !inventory.containsKey(fields[0])
                     || !fields[1].matches("[0-9a-f]{64}") || !fields[2].matches("0|[1-9][0-9]{0,9}")
-                    || !safePath(fields[3]) || !belongs(fields[0], fields[3])
+                    || !safePath(fields[3])
+                    || !(protocol == 2 ? belongs(fields[0], fields[3]) : distributionPath(fields[3]))
                     || !seen.add(fields[3].toLowerCase(Locale.ROOT)))
                 throw new IOException("Invalid file inventory");
             long size = Long.parseLong(fields[2]);
             if (size > 8L * MAX_MODULE) throw new IOException("File exceeds size limit");
             inventory.get(fields[0]).add(new FileEntry(fields[3], fields[1], size));
         }
+        for (String path : seen) {
+            for (int slash = path.indexOf('/'); slash >= 0; slash = path.indexOf('/', slash + 1))
+                if (seen.contains(path.substring(0, slash))) throw new IOException("Conflicting file paths");
+        }
         List<Module> modules = new ArrayList<>();
-        for (int i = 0; i < MODULES.size(); i++) {
-            String[] fields = lines[i + 3].split(" ", -1);
-            if (fields.length != 3 || !fields[0].equals(MODULES.get(i))
-                    || !fields[1].matches("[0-9a-f]{64}") || !fields[2].matches("[1-9][0-9]{0,9}"))
-                throw new IOException("Invalid module: " + MODULES.get(i));
+        for (var declaration : headers.entrySet()) {
+            String[] fields = declaration.getValue();
             long size = Long.parseLong(fields[2]);
             List<FileEntry> files = inventory.get(fields[0]);
             if (size > MAX_MODULE || files.isEmpty() || files.stream().mapToLong(FileEntry::size).sum() > 8L * MAX_MODULE)
                 throw new IOException("Invalid module size or inventory");
             modules.add(new Module(fields[0], fields[1], size, List.copyOf(files)));
         }
-        return new Manifest(lines[1], Long.parseLong(lines[2]), List.copyOf(modules), bytes, sig);
+        return new Manifest(protocol, lines[1], Long.parseLong(lines[2]), List.copyOf(modules), bytes, sig);
     }
     Manifest current() throws Exception {
         return installedManifest(Files.readString(root.resolve("current.txt"), StandardCharsets.US_ASCII));
@@ -163,6 +188,10 @@ public final class Updater {
             public void close() throws IOException { zip.close(); }
         };
     }
+    static final class FeedNotFound extends IOException {
+        FeedNotFound() { super("Update feed not found"); }
+    }
+
     Download download(String name, long offset, long expectedSize) throws IOException {
         URI uri = URI.create(FEED + name);
         for (int redirects = 0; redirects <= 5; redirects++) {
@@ -189,6 +218,8 @@ public final class Updater {
                     if (!expected.equals(connection.getHeaderField("Content-Range")))
                         throw new IOException("Invalid partial response");
                     start = offset;
+                } else if (code == 404) {
+                    throw new FeedNotFound();
                 } else if (code != 200) {
                     throw new IOException("Download failed: HTTP " + code);
                 }
@@ -208,14 +239,25 @@ public final class Updater {
     InputStream download(String name) throws IOException {
         return download(name, 0, 0).stream;
     }
-    Source online(String arch) {
+    Source online(Manifest installed) {
+        String arch = installed.arch;
         return new Source() {
             private Manifest target;
 
             private Manifest target() throws Exception {
                 if (target != null) return target;
+                try {
+                    target = readChannel("desktop-experimental-v3", 3);
+                } catch (FeedNotFound missing) {
+                    if (installed.protocol == 3) throw missing;
+                    target = readChannel("desktop-experimental", 2);
+                }
+                return target;
+            }
+
+            private Manifest readChannel(String channel, int protocol) throws Exception {
                 Map<String, byte[]> entries = new HashMap<>();
-                try (var zip = new ZipInputStream(download("desktop-experimental/channel.epmeta"))) {
+                try (var zip = new ZipInputStream(download(channel + "/channel.epmeta"))) {
                     for (ZipEntry entry; (entry = zip.getNextEntry()) != null;) {
                         String name = entry.getName();
                         if (entry.isDirectory() || !name.matches("manifest-(x86|x64)\\.(txt|sig)")
@@ -227,10 +269,10 @@ public final class Updater {
                     }
                 }
                 if (entries.size() != 4) throw new IOException("Incomplete channel metadata");
-                target = verify(entries.get("manifest-" + arch + ".txt"), entries.get("manifest-" + arch + ".sig"));
-                if (!target.arch.equals(arch) || target.sequence % 2 != 0)
+                Manifest result = verify(entries.get("manifest-" + arch + ".txt"), entries.get("manifest-" + arch + ".sig"));
+                if (!result.arch.equals(arch) || result.protocol != protocol || result.sequence % 2 != 0)
                     throw new IOException("Invalid beta release");
-                return target;
+                return result;
             }
 
             public byte[] manifest() throws Exception { return target().bytes; }
@@ -267,6 +309,12 @@ public final class Updater {
             default -> false;
         };
     }
+    static boolean distributionPath(String name) {
+        return name.equals("EduPixelLauncher.exe") || name.equals("edupixel.jar")
+                || name.equals("updater.jar") || name.startsWith("public/")
+                || name.startsWith("desktop/") || name.startsWith("runtime/")
+                || name.matches("lib/[a-zA-Z0-9._-]+\\.jar");
+    }
     static boolean valid(Path path, long size, String hash) throws Exception {
         return Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
                 && Files.size(path) == size && digest(path).equals(hash);
@@ -287,7 +335,7 @@ public final class Updater {
         for (FileEntry entry : module.files) {
             Path from = active.resolve(entry.path), to = stage.resolve(entry.path);
             Files.createDirectories(to.getParent());
-            if (module.name.equals("runtime") || module.name.equals("updater")) {
+            if (entry.path.startsWith("runtime/") || entry.path.equals("updater.jar")) {
                 Files.copy(from, to);
                 forceFile(to);
             } else {
@@ -418,6 +466,7 @@ public final class Updater {
     Manifest target(Source source, Manifest old) throws Exception {
         Manifest next = verify(source.manifest(), source.signature());
         if (!old.arch.equals(next.arch)) throw new IOException("Update architecture mismatch");
+        if (next.protocol < old.protocol) throw new IOException("Update protocol downgrade");
         return next;
     }
 
@@ -586,7 +635,7 @@ public final class Updater {
 
     int checkOnly() throws Exception {
         Manifest old = current();
-        try (Source source = online(old.arch)) {
+        try (Source source = online(old)) {
             Manifest next = target(source, old);
             LOG.info("Installed " + version(old) + "; channel " + version(next));
             return next.sequence > old.sequence ? CHECK_AVAILABLE : 0;
@@ -627,7 +676,9 @@ public final class Updater {
     String offlineRequest(Observer observer) throws Exception {
         Manifest installed = current();
         Path active = root.resolve("versions").resolve(digest(installed.bytes));
-        StringBuilder json = new StringBuilder("{\n  \"schema\": \"edupixel.offline-request.v1\",\n"
+        StringBuilder json = new StringBuilder("{\n  \"schema\": \"edupixel.offline-request.v"
+                + (installed.protocol == 2 ? "1" : "2") + "\",\n"
+                + "  \"max_protocol\": 3,\n"
                 + "  \"architecture\": \"" + installed.arch + "\",\n"
                 + "  \"sequence\": \"" + installed.sequence + "\",\n  \"modules\": {\n");
         for (int i = 0; i < installed.modules.size(); i++) {
@@ -742,7 +793,7 @@ public final class Updater {
             private String updateSelectedSource(Observer observer, Path selectedFile, JDialog dialog,
                                                 AtomicBoolean cancelled) throws Exception {
                 Manifest old = current();
-                try (Source source = selectedFile == null ? online(old.arch) : offline(selectedFile)) {
+                try (Source source = selectedFile == null ? online(old) : offline(selectedFile)) {
                     Manifest next = target(source, old);
                     if (next.sequence == old.sequence) return "EduPixel is up to date (" + version(old) + ").";
                     if (next.sequence < old.sequence) return "No newer version is available.";

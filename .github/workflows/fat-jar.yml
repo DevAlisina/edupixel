@@ -31,7 +31,7 @@ jobs:
           path: |
             build/jvm/output
             build/jvm/provenance.json
-          key: fat-jar-v1-${{ steps.jvm-key.outputs.fingerprint }}-${{ hashFiles('src/**', 'lib/**', 'scripts/restore-dependencies.sh', 'scripts/build-cache.py', 'packaging/jvm/PortableMain.java', 'packaging/jvm/DataSession.java', 'packaging/jvm/build_jar.py', '.github/workflows/fat-jar.yml') }}
+          key: fat-jar-v2-${{ steps.jvm-key.outputs.fingerprint }}-${{ hashFiles('src/**', 'lib/**', 'scripts/restore-dependencies.sh', 'scripts/build-cache.py', 'packaging/jvm/PortableMain.java', 'packaging/jvm/DataSession.java', 'packaging/jvm/build_jar.py', '.github/workflows/fat-jar.yml') }}
       - name: Compile and build executable JAR
         if: steps.jar-cache.outputs.cache-hit != 'true'
         env:
@@ -40,10 +40,11 @@ jobs:
           set -euo pipefail
           mkdir -p build/jvm/classes build/jvm/output
           javac --release 21 -encoding UTF-8 -cp 'lib/*' -d build/jvm/classes src/*.java packaging/jvm/PortableMain.java packaging/jvm/DataSession.java
-          TZ=UTC python3 packaging/jvm/build_jar.py build/jvm/classes lib build/jvm/output/edupixel.jar
-          TZ=Pacific/Honolulu python3 packaging/jvm/build_jar.py build/jvm/classes lib build/jvm/reproducibility.jar
+          TZ=UTC python3 packaging/jvm/build_jar.py build/jvm/classes lib build/jvm/output/edupixel.jar --thin-output build/jvm/output/edupixel-thin.zip
+          TZ=Pacific/Honolulu python3 packaging/jvm/build_jar.py build/jvm/classes lib build/jvm/reproducibility.jar --thin-output build/jvm/reproducibility-thin.zip
           cmp build/jvm/output/edupixel.jar build/jvm/reproducibility.jar
-          rm build/jvm/reproducibility.jar
+          cmp build/jvm/output/edupixel-thin.zip build/jvm/reproducibility-thin.zip
+          rm build/jvm/reproducibility.jar build/jvm/reproducibility-thin.zip
           python3 scripts/build-cache.py record build/jvm/output build/jvm/provenance.json "$BUILD_KEY"
       - name: Verify and assemble current JVM payload
         env:
@@ -62,6 +63,15 @@ jobs:
         run: node --test tests/pdf_export.test.js
       - name: Test the packaged application
         run: python3 packaging/jvm/smoke.py dist/jvm/edupixel.jar dist/jvm/edupixel-public.zip
+      - name: Test and stage the thin JVM artifact
+        run: |
+          set -euo pipefail
+          mkdir -p dist/jvm-thin build/jvm/thin-smoke
+          unzip -q build/jvm/output/edupixel-thin.zip -d build/jvm/thin-smoke
+          python3 packaging/jvm/smoke.py build/jvm/thin-smoke/edupixel.jar dist/jvm/edupixel-public.zip
+          cp build/jvm/output/edupixel-thin.zip dist/jvm-thin/
+          cp dist/jvm/{SOURCE_COMMIT,edupixel-public.zip,BUILD_PROVENANCE.json} dist/jvm-thin/
+          (cd dist/jvm-thin && sha256sum edupixel-thin.zip edupixel-public.zip BUILD_PROVENANCE.json > SHA256SUMS)
       - name: Save compiled fat JAR
         if: steps.jar-cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/windows-cef' || github.ref == 'refs/heads/test/windows-modular') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         uses: actions/cache/save@v5
@@ -74,5 +84,11 @@ jobs:
         with:
           name: edupixel-jvm
           path: dist/jvm/
+          if-no-files-found: error
+          overwrite: true
+      - uses: actions/upload-artifact@v6
+        with:
+          name: edupixel-jvm-thin
+          path: dist/jvm-thin/
           if-no-files-found: error
           overwrite: true

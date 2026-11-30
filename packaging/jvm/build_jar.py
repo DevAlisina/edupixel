@@ -53,10 +53,39 @@ def fat_jar(classes, lib, output):
             raise ValueError("Corrupt fat JAR")
     print(f"Packaged {len(entries)} JAR entries")
 
+def thin_bundle(classes, lib, output):
+    """Package the same compiled classes with unmodified dependency JARs."""
+    dependencies = sorted(lib.glob("*.jar"))
+    if not dependencies or any(not re.fullmatch(r"[a-zA-Z0-9._-]+\.jar", p.name) for p in dependencies):
+        raise ValueError("Invalid dependency names or missing dependencies")
+    # Manifest continuation lines start with a space; keep the line length <= 72 bytes.
+    class_path = "Class-Path: " + " ".join("lib/" + p.name for p in dependencies)
+    chunks = [class_path[:70]]
+    rest = class_path[70:]
+    while rest:
+        chunks.append(" " + rest[:69])
+        rest = rest[69:]
+    manifest = "Manifest-Version: 1.0\r\nMain-Class: PortableMain\r\n" + "\r\n".join(chunks) + "\r\n\r\n"
+    import io
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as jar:
+        write_entry(jar, "META-INF/MANIFEST.MF", manifest.encode("ascii"))
+        for path in sorted(classes.rglob("*.class")):
+            write_entry(jar, path.relative_to(classes).as_posix(), path.read_bytes())
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(output, "w") as bundle:
+        write_entry(bundle, "edupixel.jar", buffer.getvalue())
+        for dependency in dependencies:
+            write_entry(bundle, "lib/" + dependency.name, dependency.read_bytes())
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("classes", type=Path)
     parser.add_argument("lib", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--thin-output", type=Path)
     args = parser.parse_args()
     fat_jar(args.classes, args.lib, args.output)
+    if args.thin_output:
+        thin_bundle(args.classes, args.lib, args.thin_output)

@@ -82,7 +82,8 @@ final class Recovery {
             String executable = Path.of(System.getProperty("java.home"), "bin", "java.exe").toString();
             String updater = Path.of(Recovery.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
             Process process = new ProcessBuilder(executable, "-cp",
-                    updater + java.io.File.pathSeparator + staged.resolve("edupixel.jar"),
+                    updater + java.io.File.pathSeparator + staged.resolve("edupixel.jar")
+                            + java.io.File.pathSeparator + staged.resolve("lib").resolve("*"),
                     Recovery.class.getName(), database.toString(), copy.toString())
                     .redirectErrorStream(true)
                     .redirectOutput(temporary.resolve("snapshot.log").toFile()).start();

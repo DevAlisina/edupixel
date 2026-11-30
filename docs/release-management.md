@@ -42,6 +42,33 @@ against existing assets.
   but does not protect a repository-scoped secret from an edited workflow.
 - Release notes must distinguish tested Windows editions from supported targets.
 
+## Protocol 3 migration (bridge phase)
+
+The bridge still publishes the seven-module protocol 2 inventory to
+`desktop-experimental`. Its updater verifies both protocol 2 and protocol 3.
+It checks `desktop-experimental-v3/channel.epmeta` first and falls back to the
+old feed only on HTTP 404 while the installed manifest is protocol 2. A
+signature failure must never trigger a fallback. Once protocol 3 is installed,
+updates cannot downgrade the protocol. Explicit recovery remains separate.
+
+Protocol 3 adds a decimal module count on the fourth line, followed by that
+many module declarations and the existing tab-separated file inventory. Names
+are unique, bounded ASCII identifiers; destination paths are validated
+independently of module names. Existing execution-dependency copy rules apply
+by path, even when modules are regrouped.
+
+The bridge exports compatible v1 offline requests with an extra
+`max_protocol: 3` capability field. Installed protocol 3 exports v2 requests.
+Do not publish the new feed until an old updater has installed the signed bridge
+on both architectures, and the new release builder, online updater and offline
+page have passed migration tests. Freeze and retain the old channel at the
+bridge release; keep its signed metadata and all required assets available.
+
+The shared JVM build now produces an additional `edupixel-jvm-thin` artifact
+from the same compiled classes. Existing portable and standalone consumers
+continue to receive `edupixel-jvm` unchanged. The bridge still stages the fat
+JAR; the first protocol 3 modular release will stage the thin artifact instead.
+
 ## Stable channel (not yet enabled)
 
 A stable release is a deliberately qualified release, not an automatic

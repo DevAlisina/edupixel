@@ -141,8 +141,52 @@ public final class UpdaterTest {
         }
     }
 
+    static void testProtocolMigration() throws Exception {
+        Path root = Files.createTempDirectory("edupixel-protocol-migration-");
+        try {
+            var key = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+            Files.write(root.resolve("trust.der"), key.getPublic().getEncoded());
+            Updater updater = new Updater(root);
+            String hash = "a".repeat(64);
+            String first = "EDUPIXEL-MODULAR-3\nx64\n22\n2\n"
+                    + "core " + hash + " 3\n"
+                    + "libraries " + hash + " 3\n"
+                    + "core\t" + hash + "\t3\tedupixel.jar\n"
+                    + "libraries\t" + hash + "\t3\tlib/sqlite.jar\n";
+            var manifest = verifySigned(updater, key, first);
+            require(manifest.protocol() == 3 && manifest.modules().size() == 2, "Dynamic manifest rejected");
+            String merged = "EDUPIXEL-MODULAR-3\nx64\n24\n1\n"
+                    + "all " + hash + " 3\n"
+                    + "all\t" + hash + "\t3\tedupixel.jar\n"
+                    + "all\t" + hash + "\t3\tlib/sqlite.jar\n";
+            require(verifySigned(updater, key, merged).modules().size() == 1, "Merged modules rejected");
+            for (String invalid : List.of(
+                    first.replace("libraries " + hash, "core " + hash),
+                    first.replace("lib/sqlite.jar", "trust.der"),
+                    first.replace("lib/sqlite.jar", "lib/../bad.jar"),
+                    first.replace("lib/sqlite.jar", "edupixel.jar"),
+                    first.replace("\n2\n", "\n3\n"))) {
+                try {
+                    verifySigned(updater, key, invalid);
+                    throw new AssertionError("Invalid protocol 3 manifest accepted");
+                } catch (IOException expected) {}
+            }
+        } finally {
+            Updater.deleteTree(root);
+        }
+    }
+
+    static Updater.Manifest verifySigned(Updater updater, java.security.KeyPair key, String manifest) throws Exception {
+        byte[] bytes = manifest.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var signer = java.security.Signature.getInstance("Ed25519");
+        signer.initSign(key.getPrivate());
+        signer.update(bytes);
+        return updater.verify(bytes, signer.sign());
+    }
+
     public static void main(String[] args) throws Exception {
         testOfflineRequest();
+        testProtocolMigration();
         testTransfer(true);
         testTransfer(false);
         testActivationCleanup();
