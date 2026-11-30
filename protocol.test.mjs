@@ -20,7 +20,9 @@ test("signed manifest, skipped releases and corrupt modules", async () => {
 test("ZIP uses standard STORE entry and central directory",async()=>{
   const zip=new ZipStore();
   await zip.add("manifest.txt",new Blob(["test"]));
-  const bytes=new Uint8Array(await zip.finish().arrayBuffer());
+  const bundle=zip.finish();
+  assert.equal(bundle.type,"application/octet-stream");
+  const bytes=new Uint8Array(await bundle.arrayBuffer());
   const view=new DataView(bytes.buffer);
   assert.equal(view.getUint32(0,true),0x04034b50);
   assert.equal(view.getUint32(14,true),0xd87f7e0c);
