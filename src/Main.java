@@ -926,7 +926,10 @@ public class Main {
     private static void bulkStudents(HttpExchange ex) throws Exception {
         if (!ACCOUNT.get().admin()) throw new Access.Denied();
         if (!"POST".equals(ex.getRequestMethod())) { methodNotAllowed(ex); return; }
-        Object input = readJsonBody(ex).get("students");
+        var request = readJsonBody(ex);
+        Long classId = optLong(request, "class_id");
+        if (classId != null && classId <= 0) throw new IllegalArgumentException("صنف نامعتبر است.");
+        Object input = request.get("students");
         if (!(input instanceof List<?> rows) || rows.isEmpty() || rows.size() > 1000)
             throw new IllegalArgumentException("بین ۱ تا ۱۰۰۰ دانش‌آموز وارد کنید.");
         var values = new ArrayList<Object[]>();
@@ -947,15 +950,20 @@ public class Main {
             }
         }
         Database.writeTransaction(conn -> {
+            if (classId != null && Database.queryList(conn, "SELECT id FROM classes WHERE id = ?", classId).isEmpty())
+                throw new IllegalArgumentException("صنف انتخاب‌شده یافت نشد.");
             for (int i = 0; i < values.size(); i++) {
                 var row = values.get(i);
                 if (!Database.queryList(conn, "SELECT id FROM students WHERE asas_number = ?", row[9]).isEmpty())
                     throw new IllegalArgumentException("ردیف " + (i + 1) + ": نمبر اساس قبلاً ثبت شده است.");
-                Database.execute(conn, STUDENT_INSERT, row);
+                long studentId = Database.insertAndReturnId(conn, STUDENT_INSERT, row);
+                if (classId != null) {
+                    Database.execute(conn, "INSERT INTO enrollments (student_id, class_id) VALUES (?, ?)", studentId, classId);
+                }
             }
             return null;
         });
-        sendJson(ex, 201, Map.of("count", values.size()));
+        sendJson(ex, 201, Map.of("count", values.size(), "enrolled_count", classId == null ? 0 : values.size()));
     }
 
     private static void students(HttpExchange ex) throws Exception {

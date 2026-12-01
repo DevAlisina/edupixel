@@ -534,11 +534,20 @@ function renderBulkStudents(area) {
         <li>ستون‌هایی را که اطلاعات آن‌ها در دسترس نیست، خالی بگذارید و حذف نکنید.</li>
         <li>تمام ۱۵ ستون اطلاعات را بدون عنوان ستون‌ها انتخاب و کپی کنید.</li>
         <li>روی یکی از خانه‌های جدول زیر کلیک کرده و اطلاعات را جای‌گذاری کنید.</li>
-        <li>اطلاعات واردشده را بررسی و در صورت نیاز اصلاح کنید؛ سپس دکمه «ذخیره» را فشار دهید.</li>
+        <li>اطلاعات واردشده را بررسی و در صورت نیاز اصلاح کنید. اگر همه شاگردان متعلق به یک صنف هستند، صنف مقصد را انتخاب کنید؛ سپس دکمه «ذخیره» را فشار دهید.</li>
       </ol>
       <p>تکمیل نام، نام پدر و نمبر اساس برای هر دانش‌آموز الزامی است. تاریخ تولد را به شمسی، مانند ۱۳۹۰/۰۲/۱۵ وارد کنید. برای حفظ صفرهای ابتدایی نمبر اساس و تذکره، قالب ستون‌های مربوط را در اکسل روی متن قرار دهید.</p>
     </details>
     <form class="data-entry" novalidate>
+      <div class="toolbar">
+        <label>صنف مقصد (اختیاری)
+          <select class="select" name="class_id">
+            <option value="">بدون ثبت‌نام در صنف</option>
+            ${cache.classes.map(c => `<option value="${c.id}">${esc(c.name)} · ${esc(c.academic_year_name)}</option>`).join('')}
+          </select>
+        </label>
+        <span>همه دانش‌آموزان این جدول در صنف انتخاب‌شده ثبت‌نام می‌شوند.</span>
+      </div>
       <div class="entry-scroll" tabindex="0" aria-label="جدول اطلاعات هویتی">
         <table class="entry-table entry-table-students">
           <thead><tr>${fields.map(f => '<th scope="col">'+esc(f.label)+(f.required?' *':'')+'</th>').join('')}</tr></thead>
@@ -635,12 +644,19 @@ function renderBulkStudents(area) {
     form.dataset.saving = 'true';
     [...form.elements].forEach(el => el.disabled = true);
     try {
-      const result = await api('/api/students/bulk', {method:'POST', body:JSON.stringify({students:records})});
+      const classId = form.elements.namedItem('class_id').value;
+      const result = await api('/api/students/bulk', {method:'POST', body:JSON.stringify({students:records, class_id:classId ? Number(classId) : null})});
       tbody.replaceChildren();
       append();
-      status.textContent = result.count + ' دانش‌آموز ثبت شد.';
+      status.textContent = result.count + ' دانش‌آموز ثبت شد.' + (result.enrolled_count ? ' همه در صنف مقصد ثبت‌نام شدند.' : '');
+      form.elements.namedItem('class_id').value = '';
       showToast(status.textContent);
-      try { cache.students = await api('/api/students'); renderNav(); }
+      try {
+        const [students, enrollments] = await Promise.all([api('/api/students'), api('/api/enrollments')]);
+        cache.students = students;
+        cache.enrollments = enrollments;
+        renderNav();
+      }
       catch (error) { status.textContent += ' فهرست را بروزرسانی کنید.'; }
     } catch (error) { status.textContent = error.message; }
     finally {
