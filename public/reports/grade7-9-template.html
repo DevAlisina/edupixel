@@ -67,7 +67,7 @@
       max-height: var(--a4-l-height);
       flex: none;
       margin: 0 auto 20px;
-      padding: 4mm 5mm;
+      padding: 4mm 30mm 4mm 5mm;
       background: #ffffff;
       box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
       display: flex;
@@ -307,6 +307,25 @@
       height: 15.8mm;
     }
 
+    .v-result {
+      writing-mode: vertical-rl;
+      display: inline-block;
+      vertical-align: middle;
+      white-space: nowrap;
+      line-height: 1.05;
+    }
+
+    .v-result.decision-value {
+      font-size: 5.3pt;
+      max-height: 6.2mm;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    .row-exam td[rowspan="2"] > .decision-value {
+      max-height: 13mm;
+    }
+
     .row-exam,
     .row-exam td {
       height: 6.8mm;
@@ -474,20 +493,20 @@
     <main class="ledger-wrap">
       <table class="ledger-table">
         <colgroup>
-          <!-- مجموع عرض‌ها = 286.4mm -->
+          <!-- مجموع عرض‌ها = 261.4mm -->
           <col style="width: 5.5mm;" />  <!-- شماره -->
           <col style="width: 8.0mm;" />  <!-- اسم -->
           <col style="width: 8.0mm;" />  <!-- نام پدر -->
           <col style="width: 8.0mm;" />  <!-- نام پدر کلان -->
           <col style="width: 7.0mm;" />  <!-- نمبر اساس -->
           <col style="width: 8.5mm;" />  <!-- نمبر تذکره -->
-          <col style="width: 21.4mm;" /> <!-- امتحانات / مضامین -->
-          <!-- ۲۰ مضمون × 7.4mm = 148.0mm -->
-          <col style="width: 7.4mm;" /><col style="width: 7.4mm;" /><col style="width: 7.4mm;" /><col style="width: 7.4mm;" />
-          <col style="width: 7.4mm;" /><col style="width: 7.4mm;" /><col style="width: 7.4mm;" /><col style="width: 7.4mm;" />
-          <col style="width: 7.4mm;" /><col style="width: 7.4mm;" /><col style="width: 7.4mm;" /><col style="width: 7.4mm;" />
-          <col style="width: 7.4mm;" /><col style="width: 7.4mm;" /><col style="width: 7.4mm;" /><col style="width: 7.4mm;" />
-          <col style="width: 7.4mm;" /><col style="width: 7.4mm;" /><col style="width: 7.4mm;" /><col style="width: 7.4mm;" />
+          <col style="width: 16.4mm;" /> <!-- امتحانات / مضامین -->
+          <!-- ۲۰ مضمون × 6.4mm = 128.0mm -->
+          <col style="width: 6.4mm;" /><col style="width: 6.4mm;" /><col style="width: 6.4mm;" /><col style="width: 6.4mm;" />
+          <col style="width: 6.4mm;" /><col style="width: 6.4mm;" /><col style="width: 6.4mm;" /><col style="width: 6.4mm;" />
+          <col style="width: 6.4mm;" /><col style="width: 6.4mm;" /><col style="width: 6.4mm;" /><col style="width: 6.4mm;" />
+          <col style="width: 6.4mm;" /><col style="width: 6.4mm;" /><col style="width: 6.4mm;" /><col style="width: 6.4mm;" />
+          <col style="width: 6.4mm;" /><col style="width: 6.4mm;" /><col style="width: 6.4mm;" /><col style="width: 6.4mm;" />
           <!-- بخش سمت چپ از خط «مجموعه نمرات» به بعد = دقیقاً 72.0mm (هم‌تراز با جدول احصائیه بالا) -->
           <col style="width: 8.5mm;" />  <!-- مجموعه نمرات -->
           <col style="width: 8.5mm;" />  <!-- اوسط نمرات -->

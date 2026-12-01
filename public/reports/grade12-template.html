@@ -67,7 +67,7 @@
       max-height: var(--a4-l-height);
       flex: none;
       margin: 0 auto 20px;
-      padding: 4mm 5mm;
+      padding: 4mm 30mm 4mm 5mm;
       background: #ffffff;
       box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
       display: flex;
@@ -312,6 +312,25 @@
       height: 16.3mm;
     }
 
+    .v-result {
+      writing-mode: vertical-rl;
+      display: inline-block;
+      vertical-align: middle;
+      white-space: nowrap;
+      line-height: 1.05;
+    }
+
+    .v-result.decision-value {
+      font-size: 5.3pt;
+      max-height: 6.7mm;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    .row-exam td[rowspan="2"] > .decision-value {
+      max-height: 14mm;
+    }
+
     .row-exam,
     .row-exam td {
       height: 7.3mm;
@@ -554,13 +573,13 @@
           <col style="width: 5.5mm;" />  
           <col style="width: 5.8mm;" />  
           <col style="width: 4.8mm;" />  
-          <col style="width: 16.1mm;" /> 
+          <col style="width: 13.1mm;" /> 
           
-          <col style="width: 4.9mm;" /><col style="width: 4.9mm;" /><col style="width: 4.9mm;" /><col style="width: 4.9mm;" />
-          <col style="width: 4.9mm;" /><col style="width: 4.9mm;" /><col style="width: 4.9mm;" /><col style="width: 4.9mm;" />
-          <col style="width: 4.9mm;" /><col style="width: 4.9mm;" /><col style="width: 4.9mm;" /><col style="width: 4.9mm;" />
-          <col style="width: 4.9mm;" /><col style="width: 4.9mm;" /><col style="width: 4.9mm;" /><col style="width: 4.9mm;" />
-          <col style="width: 4.9mm;" /><col style="width: 4.9mm;" /><col style="width: 4.9mm;" /><col style="width: 4.9mm;" />
+          <col style="width: 3.8mm;" /><col style="width: 3.8mm;" /><col style="width: 3.8mm;" /><col style="width: 3.8mm;" />
+          <col style="width: 3.8mm;" /><col style="width: 3.8mm;" /><col style="width: 3.8mm;" /><col style="width: 3.8mm;" />
+          <col style="width: 3.8mm;" /><col style="width: 3.8mm;" /><col style="width: 3.8mm;" /><col style="width: 3.8mm;" />
+          <col style="width: 3.8mm;" /><col style="width: 3.8mm;" /><col style="width: 3.8mm;" /><col style="width: 3.8mm;" />
+          <col style="width: 3.8mm;" /><col style="width: 3.8mm;" /><col style="width: 3.8mm;" /><col style="width: 3.8mm;" />
           
           <col style="width: 6.5mm;" />  
           <col style="width: 6.5mm;" />  
@@ -647,12 +666,12 @@
             <td rowspan="5"><span class="v-data"></span></td>
             <td><span class="v-text-sm"></span></td>
             <td colspan="2" class="row-exam-label">نمرات صنف دهم</td>
-            <td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>
-            <td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>
-            <td></td><td></td><td><span class="v-text-sm"></span></td><td></td>
+            <td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td>
+            <td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td>
+            <td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result decision-value"></span></td><td><span class="v-result"></span></td>
             <td rowspan="5"><span class="v-data"></span></td>
             <td rowspan="5"><span class="v-data"></span></td>
-            <td></td><td></td><td></td><td></td><td></td>
+            <td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td>
             <td rowspan="5" class="photo-cell">
               <div class="photo-placeholder">
                 <svg viewBox="0 0 24 24"><path d="M12 12c2.7 0 4.8-2.1 4.8-4.8S14.7 2.4 12 2.4 7.2 4.5 7.2 7.2 9.3 12 12 12zm0 2.4c-3.2 0-9.6 1.6-9.6 4.8v2.4h19.2v-2.4c0-3.2-6.4-4.8-9.6-4.8z"/></svg>
@@ -663,33 +682,33 @@
           <tr class="row-exam">
             <td><span class="v-text-sm"></span></td>
             <td colspan="2" class="row-exam-label">نمرات صنف یازدهم</td>
-            <td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>
-            <td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>
-            <td></td><td></td><td><span class="v-text-sm"></span></td><td></td>
-            <td></td><td></td><td></td><td></td><td></td>
+            <td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td>
+            <td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td>
+            <td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result decision-value"></span></td><td><span class="v-result"></span></td>
+            <td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td>
           </tr>
           <tr class="row-exam">
             <td rowspan="3"><span class="v-data"></span></td>
             <td rowspan="3"><span class="v-text-sm"></span></td>
             <td class="row-exam-label">چهارونیم ماهه</td>
-            <td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>
-            <td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>
-            <td></td><td></td><td><span class="v-text-sm"></span></td><td></td>
-            <td></td><td></td><td></td><td></td><td></td>
+            <td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td>
+            <td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td>
+            <td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result decision-value"></span></td><td><span class="v-result"></span></td>
+            <td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td>
           </tr>
           <tr class="row-exam">
             <td class="row-exam-label">سالانه</td>
-            <td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>
-            <td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>
-            <td></td><td></td><td rowspan="2"><span class="v-text-sm"></span></td><td rowspan="2"></td>
-            <td></td><td></td><td></td><td></td><td></td>
+            <td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td>
+            <td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td>
+            <td><span class="v-result"></span></td><td><span class="v-result"></span></td><td rowspan="2"><span class="v-result decision-value"></span></td><td rowspan="2"><span class="v-result"></span></td>
+            <td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td>
           </tr>
           <tr class="row-exam">
             <td class="row-exam-label">نتیجه نهایی</td>
-            <td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>
-            <td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>
-            <td></td><td></td>
-            <td></td><td></td><td></td><td></td><td></td>
+            <td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td>
+            <td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td>
+            <td><span class="v-result"></span></td><td><span class="v-result"></span></td>
+            <td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td><td><span class="v-result"></span></td>
           </tr>
           <tr class="row-cert">
             <td colspan="14">تاریخ اخذ شهادتنامه</td>

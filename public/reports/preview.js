@@ -170,6 +170,11 @@ function fillLedgerRemarks(target, student, annual) {
   target.replaceChildren(...lines);
 }
 
+function verticalResultCell(row, value, options = {}, decision = false) {
+  cell(row, value, { ...options, vertical: true });
+  row.lastElementChild.firstElementChild.className = decision ? 'v-result decision-value' : 'v-result';
+}
+
 function fillLowerLedger(page, data, students, offset, subjects, annual) {
   const body = page.querySelector('[data-ledger]');
   const headings = page.querySelectorAll('.row-h-top th');
@@ -205,15 +210,15 @@ function fillLowerLedger(page, data, students, offset, subjects, annual) {
       }
       cell(row, label, { style: 'row-exam-label' });
       const visible = Boolean(student) && (index === 0 || annual);
-      subjects.forEach(subject => cell(row, visible ? number(marks.get(subject?.subject_id)?.[key]) : ''));
-      cell(row, visible ? number(totals?.total_score) : '');
-      cell(row, visible ? number(totals?.average_score) : '');
+      subjects.forEach(subject => verticalResultCell(row, visible ? number(marks.get(subject?.subject_id)?.[key]) : ''));
+      verticalResultCell(row, visible ? number(totals?.total_score) : '');
+      verticalResultCell(row, visible ? number(totals?.average_score) : '');
       if (index < 2) {
         const rowspan = index === 1 ? 2 : 1;
-        cell(row, visible ? resultName(result?.result_code, data.classroom.grade_level) : '', { rowspan });
-        cell(row, visible ? letters[result?.letter_grade_code] : '', { rowspan });
+        verticalResultCell(row, visible ? resultName(result?.result_code, data.classroom.grade_level) : '', { rowspan }, true);
+        verticalResultCell(row, visible ? letters[result?.letter_grade_code] : '', { rowspan });
       }
-      for (const value of [instructional, ...present]) cell(row, visible ? number(value) : '');
+      for (const value of [instructional, ...present]) verticalResultCell(row, visible ? number(value) : '');
     });
 
     const note = body.insertRow();
