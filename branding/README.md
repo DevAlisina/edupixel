@@ -3,6 +3,8 @@
 The PNG exports are shared, platform-independent assets. The original
 transparent and blue-background variants are retained in `png/transparent`
 and `png/blue`, respectively, at widths 48, 192, 256, 512 and 1024 pixels.
+The blue 192-pixel export is stored once at `public/branding/edupixel.png`
+for the shared web interface and is included in the runtime public tree.
 Transparent exports retain the intrinsic aspect ratio of the mark.
 
 Use the smallest appropriate PNG for raster interfaces, the SVG in

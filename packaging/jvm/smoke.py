@@ -102,6 +102,17 @@ def main():
                 assert json.load(response) == {"status": "ok", "db": "sqlite"}
             with urlopen(base + "/login.html", timeout=10) as response:
                 assert response.status == 200 and len(response.read()) > 100
+            with urlopen(base + "/branding/edupixel.png", timeout=10) as response:
+                assert response.headers.get_content_type() == "image/png"
+                assert response.read(8) == b"\x89PNG\r\n\x1a\n"
+            with urlopen(base + "/api/auth/school-name", timeout=10) as response:
+                school = json.load(response)
+                assert set(school) == {"school_name"} and school["school_name"]
+            try:
+                urlopen(base + "/api/school-settings", timeout=10)
+                raise AssertionError("School settings must remain authenticated")
+            except HTTPError as error:
+                assert error.code == 401
             test_enrollment_remarks(base)
             process.stdin.close()
             if process.wait(timeout=40) != 0:

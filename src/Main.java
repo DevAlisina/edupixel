@@ -120,7 +120,8 @@ public class Main {
             if (path.equals("/login.html") || path.equals("/login.js")
                     || path.equals("/theme.css") || path.equals("/icons/hugeicons.svg")
                     || path.equals("/transcript/Vazirmatn.ttf") || path.equals("/api/auth/login")
-                    || path.equals("/api/health")) {
+                    || path.equals("/api/health") || path.equals("/branding/edupixel.png")
+                    || (read && path.equals("/api/auth/school-name"))) {
                 fn.accept(ex);
                 return;
             }
@@ -214,6 +215,10 @@ public class Main {
         String method = ex.getRequestMethod();
         var account = ACCOUNT.get();
         switch (path) {
+            case "/api/auth/school-name" -> {
+                if (!"GET".equals(method)) { methodNotAllowed(ex); return; }
+                sendJson(ex, 200, Database.queryOne("SELECT school_name FROM school_settings WHERE id = 1"));
+            }
             case "/api/auth/login" -> {
                 if (!"POST".equals(method)) { methodNotAllowed(ex); return; }
                 if (!Auth.allowAttempt(ex)) {
@@ -1970,7 +1975,7 @@ public class Main {
         String path = ex.getRequestURI().getPath();
         String asset = switch (path) {
             case "/", "/index.html" -> "index.html";
-            case "/login.html", "/login.js", "/theme.css", "/workspace.js", "/workspace.css", "/excel-import.js", "/excel-import.css", "/excel-import-worker.js", "/vendor/sheetjs-0.20.3.min.js", "/icons/hugeicons.svg" -> path.substring(1);
+            case "/login.html", "/login.js", "/theme.css", "/branding/edupixel.png", "/workspace.js", "/workspace.css", "/excel-import.js", "/excel-import.css", "/excel-import-worker.js", "/vendor/sheetjs-0.20.3.min.js", "/icons/hugeicons.svg" -> path.substring(1);
             case "/transcript/", "/transcript/index.html" -> "transcript/index.html";
             case "/reports/grades.html", "/reports/results.html", "/reports/subjects.html", "/reports/summary.html",
                  "/reports/cover.html", "/reports/review.html", "/reports/result-lists.html", "/reports/preview.js", "/reports/grade12-template.html", "/reports/grade10-11-template.html", "/reports/grade12-summary-template.html", "/reports/grade10-11-summary-template.html", "/reports/grade12.js", "/reports/grade10-11-review-template.html", "/reports/grade12-review-template.html",
@@ -1987,6 +1992,7 @@ public class Main {
         java.nio.file.Path file = publicRoot.resolve(asset);
         if (!java.nio.file.Files.isRegularFile(file)) { notFound(ex); return; }
         String contentType = asset.endsWith(".svg") ? "image/svg+xml"
+            : asset.endsWith(".png") ? "image/png"
             : asset.endsWith(".ttf") ? "font/ttf"
             : asset.endsWith(".css") ? "text/css; charset=utf-8"
             : asset.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8";

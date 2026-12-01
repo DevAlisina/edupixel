@@ -1,5 +1,6 @@
 // Standalone CEF host; no dependency on the Java server or launcher ABI.
 #include <windows.h>
+#include <shellapi.h>
 #include <string>
 #include <vector>
 #include <utility>
@@ -19,6 +20,7 @@
 namespace {
 constexpr wchar_t kTitle[] = L"EduPixel Desktop";
 constexpr wchar_t kReadyTitle[] = L"EduPixel Desktop - Ready";
+constexpr wchar_t kProjectUrl[] = L"https://devalisina.github.io/edupixel/";
 
 class ParentWatch {
 public:
@@ -115,17 +117,25 @@ public:
     bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
         const CefString& target_url, const CefString&,
         CefLifeSpanHandler::WindowOpenDisposition,
-        bool, const CefPopupFeatures&, CefWindowInfo&, CefRefPtr<CefClient>& client,
+        bool user_gesture, const CefPopupFeatures&, CefWindowInfo&, CefRefPtr<CefClient>& client,
         CefBrowserSettings&, CefRefPtr<CefDictionaryValue>& extra_info, bool*) override {
         // Same-origin report and transcript windows are part of EduPixel.
-        if (!allowed(target_url)) return true;
+        if (!allowed(target_url)) {
+            if (user_gesture && target_url.ToWString() == kProjectUrl)
+                ShellExecuteW(nullptr, L"open", kProjectUrl, nullptr, nullptr, SW_SHOWNORMAL);
+            return true;
+        }
         client = this;
         extra_info = edupixel::BridgeExtraInfo(origin_);
         return false;
     }
     bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
-                        CefRefPtr<CefRequest> request, bool, bool) override {
-        if (!allowed(request->GetURL())) return true;
+                        CefRefPtr<CefRequest> request, bool user_gesture, bool) override {
+        if (!allowed(request->GetURL())) {
+            if (user_gesture && frame->IsMain() && request->GetURL().ToWString() == kProjectUrl)
+                ShellExecuteW(nullptr, L"open", kProjectUrl, nullptr, nullptr, SW_SHOWNORMAL);
+            return true;
+        }
         bridge_.BeforeBrowse(browser, frame);
         return false;
     }

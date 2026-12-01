@@ -3,6 +3,8 @@ package com.example
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.ContextWrapper
 import android.net.Uri
 import android.os.Bundle
@@ -753,6 +755,16 @@ private fun EduPixelWebView(
               request: WebResourceRequest,
             ): Boolean {
               val uri = request.url
+              if (request.isForMainFrame && request.hasGesture() &&
+                uri.toString() == "https://devalisina.github.io/edupixel/"
+              ) {
+                try {
+                  view.context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                } catch (_: ActivityNotFoundException) {
+                  android.widget.Toast.makeText(view.context, "مرورگر در دسترس نیست.", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                return true
+              }
               return uri.scheme != "http" || uri.host != "127.0.0.1" || uri.port != port
             }
 
