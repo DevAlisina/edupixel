@@ -493,8 +493,10 @@ document.addEventListener('keydown', event => {
 
 /* Fixed-column identity import. Clipboard input replaces the entire draft. */
 const studentBulkKeys = ['asas_number','first_name','father_name','grandfather_name','last_name',
-  'first_name_en','father_name_en','grandfather_name_en','national_id','mother_tongue',
-  'birth_date','enrollment_year','registration_group','current_residence','permanent_residence'];
+  'first_name_en','father_name_en','grandfather_name_en','electronic_tazkira_number','mother_tongue',
+  'birth_date','admission_year','admission_section','current_residence','permanent_residence',
+  'admission_type','admission_date','admission_grade','admission_letter_number','admission_authority',
+  'last_name_en','father_occupation','paper_tazkira_number','paper_tazkira_volume','paper_tazkira_page','paper_tazkira_record','brother_name','paternal_uncle_name','maternal_uncle_name','paternal_cousin_name','maternal_cousin_name','relative_phone','blood_group','disability_type','orphan_type','father_tongue','father_tazkira_number','father_education_level','guardian_name','guardian_phone'];
 
 function parseStudentClipboard(text) {
   const rows = [];
@@ -532,7 +534,7 @@ function renderBulkStudents(area) {
         <li>یک صفحه جدید در اکسل ایجاد کنید.</li>
         <li>اطلاعات دانش‌آموزان را مطابق ترتیب ستون‌های جدول زیر وارد کنید.</li>
         <li>ستون‌هایی را که اطلاعات آن‌ها در دسترس نیست، خالی بگذارید و حذف نکنید.</li>
-        <li>تمام ۱۵ ستون اطلاعات را بدون عنوان ستون‌ها انتخاب و کپی کنید.</li>
+        <li>تمام ${fields.length} ستون اطلاعات را بدون عنوان ستون‌ها انتخاب و کپی کنید.</li>
         <li>روی یکی از خانه‌های جدول زیر کلیک کرده و اطلاعات را جای‌گذاری کنید.</li>
         <li>اطلاعات واردشده را بررسی و در صورت نیاز اصلاح کنید. اگر همه شاگردان متعلق به یک صنف هستند، صنف مقصد را انتخاب کنید؛ سپس دکمه «ذخیره» را فشار دهید.</li>
       </ol>
@@ -578,7 +580,7 @@ function renderBulkStudents(area) {
       input.required = !!f.required;
       input.dir = f.dir || 'auto';
       input.setAttribute('aria-label', f.label + '، ردیف ' + tbody.rows.length);
-      if (f.name === 'enrollment_year') input.inputMode = 'numeric';
+      if (f.name === 'admission_year') input.inputMode = 'numeric';
       input.value = values[i] || '';
       cell.append(input);
     });
@@ -595,7 +597,7 @@ function renderBulkStudents(area) {
     try {
       const rows = parseStudentClipboard(event.clipboardData.getData('text/plain'));
       if (!rows.length || rows.length > 1000 || rows.some(r => r.length !== fields.length))
-        throw new Error('تمام ۱۵ ستون و حداکثر ۱۰۰۰ ردیف را از اکسل کپی کنید.');
+        throw new Error(`تمام ${fields.length} ستون و حداکثر ۱۰۰۰ ردیف را از اکسل کپی کنید.`);
       if (rows.some(r => r.some(v => /[\r\n\t]/.test(v))))
         throw new Error('اطلاعات هر خانه باید در یک خط باشد.');
       if (hasEntryChanges(form) && !confirm('اطلاعات فعلی جدول جایگزین شوند؟')) return;
@@ -624,18 +626,22 @@ function renderBulkStudents(area) {
       for (const input of inputs) {
         let value = input.value.trim();
         if (input.required && !value) return fail(input, 'ردیف '+(index+1)+': '+input.getAttribute('aria-label')+' الزامی است.');
-        if (value && input.name === 'birth_date') {
+        if (value && ['birth_date','admission_date'].includes(input.name)) {
           value = solarDatePicker.parseNumeric(value);
           if (!value) return fail(input, 'ردیف '+(index+1)+': تاریخ شمسی معتبر وارد کنید.');
         }
-        if (value && input.name === 'enrollment_year') {
+        if (value && input.name === 'admission_year') {
           value = value.replace(/[۰-۹٠-٩]/g, d => String(d.charCodeAt(0) & 15));
           if (!/^[0-9]{4}$/.test(value)) return fail(input, 'ردیف '+(index+1)+': سال ثبت‌نام معتبر وارد کنید.');
           value = Number(value);
         }
+        if (value && input.name === 'admission_type') {
+          value = Object.entries(ADMISSION_LABELS).find(([key,label]) => key === value || label === value)?.[0];
+          if (!value) return fail(input, 'نوع شمولیت نامعتبر است.');
+        }
         record[input.name] = value === '' ? null : value;
       }
-      if (seen.has(record.asas_number) || cache.students.some(s => s.asas_number === record.asas_number))
+      if (seen.has(record.asas_number) || cache.students.some(s => (s.memberships ?? []).some(m => m.asas_number === record.asas_number)))
         return fail(inputs[0], 'ردیف '+(index+1)+': نمبر اساس تکراری است.');
       seen.add(record.asas_number);
       records.push(record);

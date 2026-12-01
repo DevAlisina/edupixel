@@ -78,9 +78,9 @@ final class ClassReport {
                 """, classId);
             var enrollments = Database.queryList(conn, """
                 SELECT e.*, s.first_name, s.last_name, s.father_name, s.grandfather_name,
-                       s.asas_number, s.national_id, s.first_name_en, s.father_name_en,
+                       m.student_id, m.asas_number, s.electronic_tazkira_number, s.last_name_en, s.paper_tazkira_number, s.paper_tazkira_volume, s.paper_tazkira_page, s.paper_tazkira_record, s.first_name_en, s.father_name_en,
                        s.photo_path, s.birth_date, s.permanent_residence
-                FROM enrollments e JOIN students s ON s.id = e.student_id
+                FROM enrollments e JOIN student_memberships m ON m.id = e.membership_id JOIN students s ON s.id = m.student_id
                 WHERE e.class_id = ? ORDER BY s.first_name, s.last_name, e.id
                 """, classId);
             for (var enrollment : enrollments) {
@@ -90,9 +90,9 @@ final class ClassReport {
                     var previous = Database.queryList(conn, """
                         SELECT c.name FROM enrollments e JOIN classes c ON c.id=e.class_id
                         JOIN academic_years ay ON ay.id=c.academic_year_id
-                        WHERE e.student_id=? AND ay.start_date<?
+                        WHERE e.membership_id=? AND ay.start_date<?
                         ORDER BY ay.start_date DESC, e.id DESC LIMIT 1
-                        """, enrollment.get("student_id"), classroom.get("start_date"));
+                        """, enrollment.get("membership_id"), classroom.get("start_date"));
                     if (!previous.isEmpty()) enrollment.put("previous_class", previous.getFirst().get("name"));
                 }
                 if (history) {
@@ -104,9 +104,9 @@ final class ClassReport {
                                    c.term1_instructional_days, c.term2_instructional_days
                             FROM enrollments e JOIN classes c ON c.id=e.class_id
                             JOIN academic_years ay ON ay.id=c.academic_year_id
-                            WHERE e.student_id=? AND c.grade_level=? AND ay.start_date<?
+                            WHERE e.membership_id=? AND c.grade_level=? AND ay.start_date<?
                             ORDER BY ay.start_date DESC, e.id DESC LIMIT 1
-                            """, enrollment.get("student_id"), grade, before);
+                            """, enrollment.get("membership_id"), grade, before);
                         if (records.isEmpty()) continue;
                         var record = records.getFirst();
                         long previousId = ((Number) record.get("id")).longValue();

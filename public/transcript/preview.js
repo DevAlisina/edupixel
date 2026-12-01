@@ -112,7 +112,7 @@ async function load() {
   document.title = title;
   document.getElementById('transcriptTitle').textContent = title;
   document.querySelectorAll('[data-student]').forEach(field => {
-    field.textContent = student[field.dataset.student] ?? '';
+    field.textContent = (field.dataset.student === "asas_number" ? enrollment.asas_number : field.dataset.student === "electronic_tazkira_number" ? student.electronic_tazkira_number || student.paper_tazkira_number : student[field.dataset.student]) ?? '';
   });
 
   const annual = result.period === 'ANNUAL';

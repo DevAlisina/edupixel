@@ -637,8 +637,8 @@ public class Main {
                     long firstDeprivationDays = firstDeprivationDays(body, 28L);
                     long id = Database.insertAndReturnId("""
                         INSERT INTO classes (name, grade_level, section_group, academic_year_id, homeroom_teacher_id,
-                                             deprivation_days, term1_deprivation_days, term1_instructional_days, term2_instructional_days)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                             deprivation_days, term1_deprivation_days, term1_instructional_days, term2_instructional_days, shift)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                         reqStr(body, "name"),
                         reqStr(body, "grade_level"),
@@ -647,7 +647,7 @@ public class Main {
                         optLong(body, "homeroom_teacher_id"),
                         deprivationDays, firstDeprivationDays,
                         instructionalDays(body, "term1_instructional_days"),
-                        instructionalDays(body, "term2_instructional_days")
+                        instructionalDays(body, "term2_instructional_days"), optStr(body,"shift")
                     );
                     sendJson(ex, 201, Database.queryOne("SELECT * FROM classes WHERE id = ?", id));
                 }
@@ -682,12 +682,12 @@ public class Main {
                     Database.execute("""
                         UPDATE classes
                         SET name = ?, grade_level = ?, section_group = ?, academic_year_id = ?, homeroom_teacher_id = ?,
-                            deprivation_days = ?, term1_deprivation_days = ?, term1_instructional_days = ?, term2_instructional_days = ?
+                            deprivation_days = ?, term1_deprivation_days = ?, term1_instructional_days = ?, term2_instructional_days = ?, shift = ?
                         WHERE id = ?
                     """, name, gradeLevel, sectionGroup, ayId, hrId, deprivationDays,
                         firstDeprivationDays(body, asLongDef(existing.get("term1_deprivation_days"), 28L)),
                         editedInstructionalDays(body, existing, "term1_instructional_days"),
-                        editedInstructionalDays(body, existing, "term2_instructional_days"), id);
+                        editedInstructionalDays(body, existing, "term2_instructional_days"), body.containsKey("shift") ? optStr(body,"shift") : existing.get("shift"), id);
                     sendJson(ex, 200, Database.queryOne("SELECT * FROM classes WHERE id = ?", id));
                 }
                 case "DELETE" -> deleteById(ex, "classes", id);
@@ -894,33 +894,145 @@ public class Main {
         }
     }
 
-    private static final String STUDENT_INSERT = """
-                        INSERT INTO students (
-                            first_name, father_name, grandfather_name, last_name,
-                            first_name_en, father_name_en, grandfather_name_en,
-                            mother_tongue, national_id, asas_number, birth_date,
-                            current_residence, permanent_residence, enrollment_year, registration_group
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """;
+    private static final List<String> STUDENT_FIELDS = List.of(
+        "first_name", "father_name", "grandfather_name", "last_name", "first_name_en",
+        "father_name_en", "grandfather_name_en", "mother_tongue", "electronic_tazkira_number", "birth_date",
+        "current_residence", "permanent_residence", "last_name_en", "father_occupation", "paper_tazkira_number",
+        "paper_tazkira_volume", "paper_tazkira_page", "paper_tazkira_record", "brother_name", "paternal_uncle_name",
+        "maternal_uncle_name", "paternal_cousin_name", "maternal_cousin_name", "relative_phone", "blood_group",
+        "disability_type", "orphan_type", "father_tongue", "father_tazkira_number", "father_education_level",
+        "guardian_name", "guardian_phone");
+    private static final List<String> MEMBERSHIP_FIELDS = List.of(
+        "admission_type", "admission_year", "admission_date", "admission_grade", "admission_section",
+        "admission_letter_number", "admission_authority");
+    private static final Set<String> ADMISSION_TYPES = Set.of(
+        "NEW_ADMISSION", "PLACEMENT", "IMMIGRANT", "READMISSION", "TRANSFER_IN");
 
-    private static Object[] studentValues(Map<String, Object> body) {
-        return new Object[] {
-            reqStr(body, "first_name"),
-                        reqStr(body, "father_name"),
-                        optStr(body, "grandfather_name"),
-                        optStr(body, "last_name"),
-                        optStr(body, "first_name_en"),
-                        optStr(body, "father_name_en"),
-                        optStr(body, "grandfather_name_en"),
-                        optStr(body, "mother_tongue"),
-                        optStr(body, "national_id"),
-                        reqStr(body, "asas_number"),
-                        civilDate(body, "birth_date", null, false),
-                        optStr(body, "current_residence"),
-                        optStr(body, "permanent_residence"),
-                        optLong(body, "enrollment_year"),
-                        optStr(body, "registration_group")
+    private static Object studentValue(Map<String, Object> body, String field) {
+        return switch (field) {
+            case "first_name", "father_name" -> reqStr(body, field);
+            case "birth_date" -> civilDate(body, field, null, false);
+            default -> optStr(body, field);
         };
+    }
+
+    private static Object membershipValue(Map<String, Object> body, String field) {
+        return switch (field) {
+            case "admission_type" -> {
+                String value = optStr(body, field);
+                if (value != null && !ADMISSION_TYPES.contains(value))
+                    throw new IllegalArgumentException("نوع شمولیت نامعتبر است.");
+                yield value;
+            }
+            case "admission_year" -> {
+                Long year = optLong(body, field);
+                if (year != null && (year < 1 || year > 9999))
+                    throw new IllegalArgumentException("سال شمولیت نامعتبر است.");
+                yield year;
+            }
+            case "admission_date" -> civilDate(body, field, null, false);
+            default -> optStr(body, field);
+        };
+    }
+
+    private static long insertRecord(java.sql.Connection conn, String table, Map<String, Object> values) throws SQLException {
+        return Database.insertAndReturnId(conn, "INSERT INTO " + table + " (" + String.join(",", values.keySet())
+            + ") VALUES (" + String.join(",", Collections.nCopies(values.size(), "?")) + ")", values.values().toArray());
+    }
+
+    private static void updateRecord(java.sql.Connection conn, String table, long id, Map<String, Object> values) throws SQLException {
+        if (values.isEmpty()) return;
+        var args = new ArrayList<>(values.values());
+        args.add(id);
+        Database.execute(conn, "UPDATE " + table + " SET "
+            + String.join(",", values.keySet().stream().map(key -> key + "=?").toList())
+            + ", updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?", args.toArray());
+    }
+
+    private static long insertMembership(java.sql.Connection conn, long studentId, Map<String, Object> body, boolean readmission) throws SQLException {
+        var values = new LinkedHashMap<String, Object>();
+        values.put("student_id", studentId);
+        values.put("asas_number", reqStr(body, "asas_number").strip());
+        for (String field : MEMBERSHIP_FIELDS) values.put(field, membershipValue(body, field));
+        if (readmission) values.put("admission_type", "READMISSION");
+        return insertRecord(conn, "student_memberships", values);
+    }
+
+    private static long createStudent(java.sql.Connection conn, Map<String, Object> body, Long classId) throws SQLException {
+        var values = new LinkedHashMap<String, Object>();
+        for (String field : STUDENT_FIELDS) values.put(field, studentValue(body, field));
+        long studentId = insertRecord(conn, "students", values);
+        long membershipId = insertMembership(conn, studentId, body, false);
+        if (classId != null) Database.execute(conn, "INSERT INTO enrollments (membership_id,class_id) VALUES (?,?)", membershipId, classId);
+        return studentId;
+    }
+
+    private static String membershipScope() {
+        return ACCOUNT.get().admin() ? "1=1" : "m.id IN (" + Access.memberships(ACCOUNT.get()) + ")";
+    }
+
+    private static List<Map<String, Object>> studentRows(Map<String, String> query, Long studentId) throws SQLException {
+        String scope = membershipScope();
+        StringBuilder sql = new StringBuilder("SELECT s.* FROM students s WHERE EXISTS (SELECT 1 FROM student_memberships m WHERE m.student_id=s.id AND " + scope + ")");
+        var args = new ArrayList<Object>();
+        if (studentId != null) { sql.append(" AND s.id=?"); args.add(studentId); }
+        if (query.containsKey("asas_number")) {
+            sql.append(" AND EXISTS (SELECT 1 FROM student_memberships m WHERE m.student_id=s.id AND " + scope + " AND m.asas_number=?)");
+            args.add(query.get("asas_number"));
+        } else if (query.containsKey("q") && !query.get("q").isBlank()) {
+            String like = "%" + query.get("q").strip() + "%";
+            sql.append(" AND (s.first_name LIKE ? OR s.father_name LIKE ? OR s.last_name LIKE ? OR EXISTS (SELECT 1 FROM student_memberships m WHERE m.student_id=s.id AND " + scope + " AND m.asas_number LIKE ?))");
+            Collections.addAll(args, like, like, like, like);
+        }
+        try (var conn = Database.connect()) {
+            conn.setAutoCommit(false);
+            var students = Database.queryList(conn, sql + " ORDER BY s.id", args.toArray());
+            var memberships = Database.queryList(conn, "SELECT m.* FROM student_memberships m WHERE " + scope + " ORDER BY m.id DESC");
+            var byStudent = new HashMap<Object, List<Map<String, Object>>>();
+            for (var membership : memberships) byStudent.computeIfAbsent(membership.get("student_id"), key -> new ArrayList<>()).add(membership);
+            for (var student : students) {
+                var history = byStudent.get(student.get("id"));
+                var current = history.getFirst();
+                student.put("membership_id", current.get("id"));
+                for (String field : MEMBERSHIP_FIELDS) student.put(field, current.get(field));
+                for (String field : List.of("asas_number","is_dismissed","dismissed_at","superseded_at")) student.put(field, current.get(field));
+                student.put("memberships", history);
+            }
+            conn.commit();
+            return students;
+        }
+    }
+
+    private static Map<String, Object> studentRow(long id) throws SQLException {
+        var rows = studentRows(Map.of(), id);
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+
+    private static void studentMembershipAction(HttpExchange ex, long studentId, String action) throws Exception {
+        if (!ACCOUNT.get().admin()) throw new Access.Denied();
+        if (!"POST".equals(ex.getRequestMethod())) { methodNotAllowed(ex); return; }
+        var body = readJsonBody(ex);
+        boolean found = Database.writeTransaction(conn -> {
+            var rows = Database.queryList(conn, "SELECT * FROM student_memberships WHERE student_id=? AND superseded_at IS NULL", studentId);
+            if (rows.isEmpty()) return false;
+            long membershipId = asLong(rows.getFirst().get("id"));
+            if (body.containsKey("membership_id") && reqLong(body, "membership_id") != membershipId)
+                throw new IllegalArgumentException("عضویت جاری تغییر کرده است؛ اطلاعات را تازه کنید.");
+            if (action.equals("readmit")) {
+                Database.execute(conn, "UPDATE student_memberships SET superseded_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?", membershipId);
+                insertMembership(conn, studentId, body, true);
+            } else {
+                var changes = new LinkedHashMap<String,Object>();
+                changes.put("is_dismissed", 1);
+                changes.put("dismissed_at", Objects.requireNonNullElse(civilDate(body,"dismissed_at",null,false),
+                    java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kabul")).toString()));
+                changes.put("dismissal_letter_number", optStr(body,"dismissal_letter_number"));
+                changes.put("dismissal_authority", optStr(body,"dismissal_authority"));
+                if (asLong(rows.getFirst().get("is_dismissed")) == 0) updateRecord(conn,"student_memberships",membershipId,changes);
+            }
+            return true;
+        });
+        if (!found) notFound(ex); else sendJson(ex, 200, studentRow(studentId));
     }
 
     private static void bulkStudents(HttpExchange ex) throws Exception {
@@ -932,7 +1044,7 @@ public class Main {
         Object input = request.get("students");
         if (!(input instanceof List<?> rows) || rows.isEmpty() || rows.size() > 1000)
             throw new IllegalArgumentException("بین ۱ تا ۱۰۰۰ دانش‌آموز وارد کنید.");
-        var values = new ArrayList<Object[]>();
+        var values = new ArrayList<Map<String, Object>>();
         var numbers = new HashSet<String>();
         for (int i = 0; i < rows.size(); i++) {
             try {
@@ -942,9 +1054,10 @@ public class Main {
                     if (!(entry.getKey() instanceof String key)) throw new IllegalArgumentException("عنوان نامعتبر است.");
                     body.put(key, entry.getValue());
                 }
-                var row = studentValues(body);
-                if (!numbers.add((String) row[9])) throw new IllegalArgumentException("نمبر اساس تکراری است.");
-                values.add(row);
+                for (String field : STUDENT_FIELDS) studentValue(body, field);
+                for (String field : MEMBERSHIP_FIELDS) membershipValue(body, field);
+                if (!numbers.add(reqStr(body, "asas_number").strip())) throw new IllegalArgumentException("نمبر اساس تکراری است.");
+                values.add(body);
             } catch (IllegalArgumentException error) {
                 throw new IllegalArgumentException("ردیف " + (i + 1) + ": " + error.getMessage());
             }
@@ -954,12 +1067,9 @@ public class Main {
                 throw new IllegalArgumentException("صنف انتخاب‌شده یافت نشد.");
             for (int i = 0; i < values.size(); i++) {
                 var row = values.get(i);
-                if (!Database.queryList(conn, "SELECT id FROM students WHERE asas_number = ?", row[9]).isEmpty())
+                if (!Database.queryList(conn, "SELECT id FROM student_memberships WHERE asas_number = ?", reqStr(row, "asas_number").strip()).isEmpty())
                     throw new IllegalArgumentException("ردیف " + (i + 1) + ": نمبر اساس قبلاً ثبت شده است.");
-                long studentId = Database.insertAndReturnId(conn, STUDENT_INSERT, row);
-                if (classId != null) {
-                    Database.execute(conn, "INSERT INTO enrollments (student_id, class_id) VALUES (?, ?)", studentId, classId);
-                }
+                createStudent(conn, row, classId);
             }
             return null;
         });
@@ -972,6 +1082,12 @@ public class Main {
         String method = ex.getRequestMethod();
 
         if (sub.equals("/bulk")) { bulkStudents(ex); return; }
+        if (sub.matches("/\\d+/(readmit|dismiss)")) {
+            int slash = sub.lastIndexOf('/');
+            studentMembershipAction(ex, parseId(sub.substring(0, slash)), sub.substring(slash + 1));
+            return;
+        }
+
 
         if (sub.matches("/\\d+/photo")) {
             studentPhoto(ex, parseId(sub.substring(0, sub.lastIndexOf('/'))));
@@ -980,25 +1096,11 @@ public class Main {
 
         if (sub.isEmpty()) {
             switch (method) {
-                case "GET" -> {
-                    var q = parseQuery(ex);
-                    String sql = "SELECT * FROM students WHERE 1=1";
-                    if (!ACCOUNT.get().admin()) sql += " AND id IN (" + Access.students(ACCOUNT.get()) + ")";
-                    if (q.containsKey("asas_number")) {
-                        sendJson(ex, 200, Database.queryList(sql + " AND asas_number = ? ORDER BY id", q.get("asas_number")));
-                    } else if (q.containsKey("q") && !q.get("q").isBlank()) {
-                        String like = "%" + q.get("q").trim() + "%";
-                        sendJson(ex, 200, Database.queryList(sql
-                            + " AND (first_name LIKE ? OR father_name LIKE ? OR last_name LIKE ? OR asas_number LIKE ?) ORDER BY id",
-                            like, like, like, like));
-                    } else {
-                        sendJson(ex, 200, Database.queryList(sql + " ORDER BY id"));
-                    }
-                }
+                case "GET" -> sendJson(ex, 200, studentRows(parseQuery(ex), null));
                 case "POST" -> {
                     var body = readJsonBody(ex);
-                    long id = Database.insertAndReturnId(STUDENT_INSERT, studentValues(body));
-                    sendJson(ex, 201, Database.queryOne("SELECT * FROM students WHERE id = ?", id));
+                    long id = Database.writeTransaction(conn -> createStudent(conn, body, null));
+                    sendJson(ex, 201, studentRow(id));
                 }
                 default -> methodNotAllowed(ex);
             }
@@ -1006,48 +1108,27 @@ public class Main {
             long id = parseId(sub);
             switch (method) {
                 case "GET" -> {
-                    var row = Database.queryOne("SELECT * FROM students WHERE id = ?", id);
+                    var row = studentRow(id);
                     if (row == null) notFound(ex); else sendJson(ex, 200, row);
                 }
                 case "PUT", "PATCH" -> {
-                    var existing = Database.queryOne("SELECT * FROM students WHERE id = ?", id);
+                    var existing = studentRow(id);
                     if (existing == null) { notFound(ex); return; }
                     var body = readJsonBody(ex);
-
-                    String firstName = body.containsKey("first_name") ? reqStr(body, "first_name") : asStr(existing.get("first_name"));
-                    String fatherName = body.containsKey("father_name") ? reqStr(body, "father_name") : asStr(existing.get("father_name"));
-                    String grandfatherName = body.containsKey("grandfather_name") ? optStr(body, "grandfather_name") : asStr(existing.get("grandfather_name"));
-                    String lastName = body.containsKey("last_name") ? optStr(body, "last_name") : asStr(existing.get("last_name"));
-                    String firstNameEn = body.containsKey("first_name_en")
-                        ? optStr(body, "first_name_en") : asStr(existing.get("first_name_en"));
-                    String fatherNameEn = body.containsKey("father_name_en")
-                        ? optStr(body, "father_name_en") : asStr(existing.get("father_name_en"));
-                    String grandfatherNameEn = body.containsKey("grandfather_name_en")
-                        ? optStr(body, "grandfather_name_en") : asStr(existing.get("grandfather_name_en"));
-                    String motherTongue = body.containsKey("mother_tongue") ? optStr(body, "mother_tongue") : asStr(existing.get("mother_tongue"));
-                    String nationalId = body.containsKey("national_id") ? optStr(body, "national_id") : asStr(existing.get("national_id"));
-                    String asasNumber = body.containsKey("asas_number") ? reqStr(body, "asas_number") : asStr(existing.get("asas_number"));
-                    String birthDate = civilDate(body, "birth_date", asStr(existing.get("birth_date")), false);
-                    String currentRes = body.containsKey("current_residence") ? optStr(body, "current_residence") : asStr(existing.get("current_residence"));
-                    String permRes = body.containsKey("permanent_residence") ? optStr(body, "permanent_residence") : asStr(existing.get("permanent_residence"));
-                    Long enrollYear = body.containsKey("enrollment_year") ? optLong(body, "enrollment_year") : asLong(existing.get("enrollment_year"));
-                    String regGroup = body.containsKey("registration_group") ? optStr(body, "registration_group") : asStr(existing.get("registration_group"));
-
-                    Database.execute("""
-                        UPDATE students SET
-                            first_name = ?, father_name = ?, grandfather_name = ?, last_name = ?,
-                            first_name_en = ?, father_name_en = ?, grandfather_name_en = ?,
-                            mother_tongue = ?, national_id = ?, asas_number = ?, birth_date = CASE WHEN ? THEN ? ELSE birth_date END,
-                            current_residence = ?, permanent_residence = ?, enrollment_year = ?, registration_group = ?,
-                            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                        WHERE id = ?
-                    """,
-                        firstName, fatherName, grandfatherName, lastName,
-                        firstNameEn, fatherNameEn, grandfatherNameEn,
-                        motherTongue, nationalId, asasNumber, body.containsKey("birth_date"), birthDate,
-                        currentRes, permRes, enrollYear, regGroup, id
-                    );
-                    sendJson(ex, 200, Database.queryOne("SELECT * FROM students WHERE id = ?", id));
+                    if (body.containsKey("asas_number") && !Objects.equals(reqStr(body,"asas_number").strip(), existing.get("asas_number")))
+                        throw new IllegalArgumentException("برای نمبر اساس جدید از شمولیت مجدد استفاده کنید.");
+                    Database.writeTransaction(conn -> {
+                        var identity = new LinkedHashMap<String,Object>();
+                        var membership = new LinkedHashMap<String,Object>();
+                        for (String field : STUDENT_FIELDS)
+                            if (body.containsKey(field)) identity.put(field, studentValue(body, field));
+                        for (String field : MEMBERSHIP_FIELDS)
+                            if (body.containsKey(field)) membership.put(field, membershipValue(body, field));
+                        updateRecord(conn, "students", id, identity);
+                        updateRecord(conn, "student_memberships", asLong(existing.get("membership_id")), membership);
+                        return null;
+                    });
+                    sendJson(ex, 200, studentRow(id));
                 }
                 case "DELETE" -> {
                     synchronized (StudentPhoto.class) {
@@ -1079,9 +1160,10 @@ public class Main {
                 case "GET" -> {
                     var q = parseQuery(ex);
                     StringBuilder sql = new StringBuilder("""
-                        SELECT e.*, s.first_name, s.father_name, s.asas_number, c.name AS class_name, c.deprivation_days
+                        SELECT e.*, m.student_id, s.first_name, s.last_name, s.father_name, m.asas_number, c.name AS class_name, c.deprivation_days
                         FROM enrollments e
-                        JOIN students s ON s.id = e.student_id
+                        JOIN student_memberships m ON m.id = e.membership_id
+                        JOIN students s ON s.id = m.student_id
                         JOIN classes c ON c.id = e.class_id
                         WHERE 1=1
                     """);
@@ -1092,15 +1174,19 @@ public class Main {
                         params.add(parseParamLong(q.get("class_id"), "class_id"));
                     }
                     if (q.containsKey("student_id")) {
-                        sql.append(" AND e.student_id = ?");
+                        sql.append(" AND m.student_id = ?");
                         params.add(parseParamLong(q.get("student_id"), "student_id"));
+                    }
+                    if (q.containsKey("membership_id")) {
+                        sql.append(" AND e.membership_id = ?");
+                        params.add(parseParamLong(q.get("membership_id"), "membership_id"));
                     }
                     sql.append(" ORDER BY e.id");
                     sendJson(ex, 200, Database.queryList(sql.toString(), params.toArray()));
                 }
                 case "POST" -> {
                     var body = readJsonBody(ex);
-                    long studentId = reqLong(body, "student_id");
+                    long membershipId = reqLong(body, "membership_id");
                     long classId = reqLong(body, "class_id");
                     Enums.Term1Status t1 = Enums.parseEnum(Enums.Term1Status.class, optStr(body, "term1_status"), Enums.Term1Status.REGISTERED);
                     String t2Raw = optStr(body, "term2_status");
@@ -1127,6 +1213,8 @@ public class Main {
                     }
 
                     long id = Database.writeTransaction(conn -> {
+                        if (Database.queryList(conn,"SELECT id FROM student_memberships WHERE id=? AND superseded_at IS NULL",membershipId).isEmpty())
+                            throw new IllegalArgumentException("عضویت جاری یافت نشد.");
                         if (attendanceMask(body, "term1") != 0) {
                             AttendanceTotals.validate(conn, classId, "term1", t1Pres, t1Abs, t1Sick, t1Leave);
                         }
@@ -1135,12 +1223,12 @@ public class Main {
                         }
                         return Database.insertAndReturnId(conn, """
                             INSERT INTO enrollments (
-                                student_id, class_id, term1_status, term2_status,
+                                membership_id, class_id, term1_status, term2_status,
                                 term1_present, term1_absent, term1_sick, term1_leave,
                                 term2_present, term2_absent, term2_sick, term2_leave,
                                 term1_attendance_mask, term2_attendance_mask, term1_remarks, term2_remarks
                             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """, studentId, classId, t1.name(), t2 == null ? null : t2.name(),
+                        """, membershipId, classId, t1.name(), t2 == null ? null : t2.name(),
                              t1Pres, t1Abs, t1Sick, t1Leave,
                              t2Pres, t2Abs, t2Sick, t2Leave, attendanceMask(body, "term1"),
                              !annualAllowed(t1) ? 0 : attendanceMask(body, "term2"),
@@ -1179,9 +1267,10 @@ public class Main {
             switch (method) {
                 case "GET" -> {
                     var row = Database.queryOne("""
-                        SELECT e.*, s.first_name, s.father_name, s.asas_number, c.name AS class_name, c.deprivation_days
+                        SELECT e.*, m.student_id, s.first_name, s.last_name, s.father_name, m.asas_number, c.name AS class_name, c.deprivation_days
                         FROM enrollments e
-                        JOIN students s ON s.id = e.student_id
+                        JOIN student_memberships m ON m.id = e.membership_id
+                        JOIN students s ON s.id = m.student_id
                         JOIN classes c ON c.id = e.class_id
                         WHERE e.id = ?
                     """, id);
@@ -1194,8 +1283,9 @@ public class Main {
                         if (rows.isEmpty()) return null;
                         var existing = rows.getFirst();
 
-                        long studentId = (!statusOnly && body.containsKey("student_id"))
-                            ? reqLong(body, "student_id") : asLong(existing.get("student_id"));
+                        long membershipId = asLong(existing.get("membership_id"));
+                        if (!statusOnly && body.containsKey("membership_id") && reqLong(body,"membership_id") != membershipId)
+                            throw new IllegalArgumentException("عضویت ثبت‌نام قابل تغییر نیست.");
                         long classId = (!statusOnly && body.containsKey("class_id"))
                             ? reqLong(body, "class_id") : asLong(existing.get("class_id"));
 
@@ -1247,7 +1337,7 @@ public class Main {
                             t2Pres, t2Abs, t2Sick, t2Leave);
                         Database.execute(conn, """
                             UPDATE enrollments
-                            SET student_id = ?, class_id = ?, term1_status = ?, term2_status = ?,
+                            SET membership_id = ?, class_id = ?, term1_status = ?, term2_status = ?,
                                 term1_present = COALESCE(?, term1_present), term1_absent = COALESCE(?, term1_absent),
                                 term1_sick = COALESCE(?, term1_sick), term1_leave = COALESCE(?, term1_leave),
                                 term2_present = COALESCE(?, term2_present), term2_absent = COALESCE(?, term2_absent),
@@ -1257,7 +1347,7 @@ public class Main {
                                 term1_remarks = ?, term2_remarks = ?,
                                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                             WHERE id = ?
-                        """, studentId, classId, t1.name(), t2,
+                        """, membershipId, classId, t1.name(), t2,
                              t1Pres, t1Abs, t1Sick, t1Leave, t2Pres, t2Abs, t2Sick, t2Leave, firstTouched, firstMask, secondTouched, secondMask,
                              enrollmentRemark(attendance, "term1_remarks", asStr(existing.get("term1_remarks"))),
                              enrollmentRemark(attendance, "term2_remarks", asStr(existing.get("term2_remarks"))), id);
@@ -1413,17 +1503,18 @@ public class Main {
                                t.full_name AS teacher_name,
                                cs.sort_order,
                                c.name AS class_name,
-                               e.student_id,
+                               m.student_id, e.membership_id,
                                st.first_name,
                                st.father_name,
-                               st.asas_number
+                               m.asas_number
                         FROM grades g
                         JOIN class_subjects cs ON cs.id = g.class_subject_id
                         JOIN subjects sub ON sub.id = cs.subject_id
                         LEFT JOIN teachers t ON t.id = cs.teacher_id
                         JOIN enrollments e ON e.id = g.enrollment_id
                         JOIN classes c ON c.id = g.class_id
-                        JOIN students st ON st.id = e.student_id
+                        JOIN student_memberships m ON m.id = e.membership_id
+                        JOIN students st ON st.id = m.student_id
                         WHERE 1=1
                     """);
                     if (!ACCOUNT.get().admin()) sql.append(" AND g.class_id IN (").append(Access.classes(ACCOUNT.get())).append(")");

@@ -36,8 +36,9 @@ def run_cases(db, examples):
         INSERT INTO academic_years(id,name,start_date,end_date) VALUES (1,'Test','2025-01-01','2025-12-31');
         INSERT INTO classes(id,name,grade_level,section_group,academic_year_id,deprivation_days)
             VALUES (1,'Test','3','A',1,7), (2,'Empty','3','B',1,56);
-        INSERT INTO students(id,first_name,father_name,asas_number) VALUES (1,'Test','Test','1');
-        INSERT INTO enrollments(id,student_id,class_id) VALUES (1,1,1), (2,1,2);
+        INSERT INTO students(id,first_name,father_name) VALUES (1,'Test','Test');
+        INSERT INTO student_memberships(id,student_id,asas_number) VALUES (1,1,'1');
+        INSERT INTO enrollments(id,membership_id,class_id) VALUES (1,1,1), (2,1,2);
     """)
     for subject_id, name in enumerate(("ریاضی", "دری", "علوم", "هنر", "تاریخ", "ورزش"), 1):
         db.execute("INSERT INTO subjects(id,name) VALUES (?,?)", (subject_id, name))
@@ -105,7 +106,7 @@ def run_cases(db, examples):
     assert request(class_path, "PATCH", {"term1_instructional_days": None})[1]["term1_instructional_days"] is None
     assert request(class_path, "PATCH", {"term1_instructional_days": 2.5})[0] == 400
     assert request(class_path, "PATCH", {"term1_instructional_days": 60, "term2_instructional_days": 0})[0] == 200
-    registration = {"class_id": created["id"], "student_id": 1, "term1_present": 61}
+    registration = {"class_id": created["id"], "membership_id": 1, "term1_present": 61}
     assert request("enrollments", "POST", registration)[0] == 400
     code, recorded = request("enrollments", "POST", {**registration, "term1_present": 60})
     assert code == 201 and recorded["term1_present"] == 60
@@ -289,8 +290,9 @@ def run_cases(db, examples):
             term1_sick=0, term1_leave=0, term2_present=0, term2_absent=0, term2_sick=0, term2_leave=0 WHERE id=1
     """)
     db.execute("UPDATE classes SET term1_instructional_days=0 WHERE id=1")
-    db.execute("INSERT INTO students(id, first_name, father_name, asas_number) VALUES(2,'Second','Test','2')")
-    db.execute("INSERT INTO enrollments(id,student_id,class_id) VALUES (3,2,1)")
+    db.execute("INSERT INTO students(id, first_name, father_name) VALUES(2,'Second','Test')")
+    db.execute("INSERT INTO student_memberships(id,student_id,asas_number) VALUES (2,2,'2')")
+    db.execute("INSERT INTO enrollments(id,membership_id,class_id) VALUES (3,2,1)")
     db.commit()
     all_subjects = {str(i): 40 for i in range(1, 7)}
     finalize = "enrollments/1/result/finalize"
@@ -416,7 +418,7 @@ def run_cases(db, examples):
     db.commit()
     status, incomplete = request(finalize, "POST", {"term": "TERM_1"})
     assert status == 409 and incomplete["reason"] == "MISSING_ATTENDANCE"
-    assert "چهارونیم‌ماهه (رخصت)" in incomplete["error"] and "سالانه" not in incomplete["error"]
+    assert "چهار و نیم ماهه (رخصت)" in incomplete["error"] and "سالانه" not in incomplete["error"]
     enroll(term1_leave=1)
     db.commit()
     status, finalized = request(finalize, "POST", {"term": "TERM_1"})
@@ -499,8 +501,9 @@ def run_access_cases(db):
     code, linked = request("teachers", "POST", {"full_name": "Teacher Test", "user_id": user["id"]})
     assert code == 201
     db.execute("UPDATE class_subjects SET teacher_id = ? WHERE id = 1", (linked["id"],))
-    db.execute("INSERT INTO students(id,first_name,father_name,asas_number) VALUES (999,'Outside','Test','999')")
-    db.execute("INSERT INTO enrollments(id,student_id,class_id) VALUES (999,999,2)")
+    db.execute("INSERT INTO students(id,first_name,father_name) VALUES (999,'Outside','Test')")
+    db.execute("INSERT INTO student_memberships(id,student_id,asas_number) VALUES (999,999,'999')")
+    db.execute("INSERT INTO enrollments(id,membership_id,class_id) VALUES (999,999,2)")
     db.execute("INSERT INTO academic_years(id,name,start_date,end_date) VALUES (2,'Other year','2026-01-01','2026-12-31')")
     db.execute("UPDATE classes SET academic_year_id = 2 WHERE id = 2")
     db.commit()
@@ -578,6 +581,56 @@ def run_access_cases(db):
     assert teacher("classes")[0] == 401
 
 
+def run_membership_cases(db):
+    person = {"first_name": "Archive", "father_name": "Test", "asas_number": "000-old",
+              "admission_type": "TRANSFER_IN", "admission_year": 1400,
+              "paper_tazkira_number": "00123", "last_name_en": "Archive"}
+    code, student = request("students", "POST", person)
+    assert code == 201, student
+    sid, old = student["id"], student["membership_id"]
+    assert student["paper_tazkira_number"] == "00123"
+    assert request(f"students/{sid}", "PATCH", {"asas_number": "silent-rewrite"})[0] == 400
+    code, old_enrollment = request("enrollments", "POST", {"membership_id": old, "class_id": 1})
+    assert code == 201, old_enrollment
+    eid = old_enrollment["id"]
+    assert request(f"students/{sid}/dismiss", "POST", {"membership_id": old})[1]["is_dismissed"] == 1
+    assert request(f"enrollments/{eid}")[1]["asas_number"] == "000-old"
+    assert request(f"students/{sid}/readmit", "POST", {"asas_number": "1"})[0] == 409
+    assert request(f"students/{sid}")[1]["membership_id"] == old
+    code, restored = request(f"students/{sid}/readmit", "POST", {
+        "membership_id": old, "asas_number": "000-new", "admission_year": 1405
+    })
+    assert code == 200, restored
+    new = restored["membership_id"]
+    assert new != old and restored["id"] == sid and restored["admission_type"] == "READMISSION"
+    assert restored["is_dismissed"] == 0 and len(restored["memberships"]) == 2
+    assert restored["memberships"][1]["asas_number"] == "000-old"
+    assert restored["memberships"][1]["is_dismissed"] == 1
+    assert restored["memberships"][1]["superseded_at"]
+    assert request("students?asas_number=000-old")[1][0]["id"] == sid
+    assert request("enrollments", "POST", {"membership_id": old, "class_id": 2})[0] == 400
+    code, fresh = request("enrollments", "POST", {"membership_id": new, "class_id": 1})
+    assert code == 201, fresh
+    assert request(f"enrollments/{eid}", "PATCH", {"membership_id": new})[0] == 400
+    assert request(f"enrollments/{eid}")[1]["asas_number"] == "000-old"
+    assert request(f"enrollments/{fresh['id']}")[1]["asas_number"] == "000-new"
+    report = request("classes/1/reports?term=TERM_1")[1]["enrollments"]
+    assert {row["id"]: row["asas_number"] for row in report}[eid] == "000-old"
+    assert {row["id"]: row["asas_number"] for row in report}[fresh["id"]] == "000-new"
+    assert request("students/bulk", "POST", {"students": [
+        {"first_name": "Bulk", "father_name": "Test", "asas_number": "000-old"}
+    ], "class_id": 2})[0] == 400
+    code, bulk = request("students/bulk", "POST", {"students": [
+        {"first_name": "Bulk", "father_name": "Test", "asas_number": "000-bulk",
+         "admission_type": "PLACEMENT", "admission_grade": "3"}
+    ], "class_id": 2})
+    assert code == 201 and bulk["enrolled_count"] == 1
+    bulk_student = request("students?asas_number=000-bulk")[1][0]
+    assert request(f"enrollments?membership_id={bulk_student['membership_id']}")[1][0]["class_id"] == 2
+    assert not db.execute("PRAGMA foreign_key_check").fetchall()
+    print("PASS: membership history, dismissal, atomic readmission, historical reports, and bulk import")
+
+
 def main():
     examples = Path(sys.argv[1]).resolve() if len(sys.argv) == 2 else None
     if examples:
@@ -607,6 +660,7 @@ def main():
                     authenticate_admin()
                     run_cases(db, examples)
                     run_access_cases(db)
+                    run_membership_cases(db)
             finally:
                 server.terminate()
                 server.wait(timeout=5)

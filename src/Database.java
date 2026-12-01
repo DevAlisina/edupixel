@@ -83,6 +83,7 @@ public final class Database {
                     name TEXT NOT NULL,
                     grade_level TEXT NOT NULL,
                     section_group TEXT NOT NULL,
+                    shift TEXT,
                     academic_year_id INTEGER NOT NULL,
                     homeroom_teacher_id INTEGER,
                     deprivation_days INTEGER NOT NULL DEFAULT 56 CHECK (deprivation_days >= 0),
@@ -106,23 +107,63 @@ public final class Database {
                     photo_path TEXT,
                     last_name TEXT,
                     mother_tongue TEXT,
-                    national_id TEXT,
-                    asas_number TEXT NOT NULL UNIQUE,
+                    electronic_tazkira_number TEXT,
+                    last_name_en TEXT,
+                    father_occupation TEXT,
+                    paper_tazkira_number TEXT,
+                    paper_tazkira_volume TEXT,
+                    paper_tazkira_page TEXT,
+                    paper_tazkira_record TEXT,
+                    brother_name TEXT,
+                    paternal_uncle_name TEXT,
+                    maternal_uncle_name TEXT,
+                    paternal_cousin_name TEXT,
+                    maternal_cousin_name TEXT,
+                    relative_phone TEXT,
+                    blood_group TEXT,
+                    disability_type TEXT,
+                    orphan_type TEXT,
+                    father_tongue TEXT,
+                    father_tazkira_number TEXT,
+                    father_education_level TEXT,
+                    guardian_name TEXT,
+                    guardian_phone TEXT,
                     birth_date TEXT,
                     current_residence TEXT,
                     permanent_residence TEXT,
-                    enrollment_year INTEGER,
-                    registration_group TEXT,
                     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
                     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
                 );
             """);
 
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS student_memberships (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+                    asas_number TEXT NOT NULL UNIQUE CHECK (length(trim(asas_number)) > 0),
+                    admission_type TEXT CHECK (admission_type IN ('NEW_ADMISSION','PLACEMENT','IMMIGRANT','READMISSION','TRANSFER_IN')),
+                    admission_year INTEGER CHECK (admission_year BETWEEN 1 AND 9999),
+                    admission_date TEXT,
+                    admission_grade TEXT,
+                    admission_section TEXT,
+                    admission_letter_number TEXT,
+                    admission_authority TEXT,
+                    is_dismissed INTEGER NOT NULL DEFAULT 0 CHECK (is_dismissed IN (0,1)),
+                    dismissed_at TEXT,
+                    dismissal_letter_number TEXT,
+                    dismissal_authority TEXT,
+                    superseded_at TEXT,
+                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                );
+            """);
+            st.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_current_membership ON student_memberships(student_id) WHERE superseded_at IS NULL");
+
             // ۷. جدول ثبت‌نام (+ تفکیک روزهای حاضر، غیرحاضر، مریض و رخصت در ترم ۱ و ۲)
             st.execute("""
                 CREATE TABLE IF NOT EXISTS enrollments (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    student_id INTEGER NOT NULL,
+                    membership_id INTEGER NOT NULL,
                     class_id INTEGER NOT NULL,
                     term1_status TEXT NOT NULL DEFAULT 'REGISTERED'
                         CHECK (term1_status IN ('REGISTERED','SUCCESSFUL','NEEDS_MORE_EFFORT','EXCUSED','ABSENT','DEPRIVED')),
@@ -140,9 +181,9 @@ public final class Database {
                     term2_remarks TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
                     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-                    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE,
+                    FOREIGN KEY (membership_id) REFERENCES student_memberships(id) ON DELETE CASCADE,
                     FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE CASCADE,
-                    UNIQUE (student_id, class_id),
+                    UNIQUE (membership_id, class_id),
                     UNIQUE (id, class_id),
                     CHECK (term1_status NOT IN ('REGISTERED','DEPRIVED') OR term2_status IS NULL)
                 );
@@ -190,6 +231,7 @@ public final class Database {
         }
 
         // بررسی و اضافه کردن خودکار ستون‌های جدید به دیتابیس موجود بدون حذف داده‌ها
+        migrateMemberships();
         migrateSchemaIfNeeded();
         try (Connection conn = connect()) {
             DateSchema.migrate(conn);
@@ -210,6 +252,59 @@ public final class Database {
         });
         ensureGradeTriggers();
         Auth.init();
+    }
+
+    private static void migrateMemberships() throws SQLException {
+        try (Connection conn = connect(); Statement st = conn.createStatement()) {
+            if (!tableHasColumn(conn, "students", "asas_number")) return;
+            st.execute("PRAGMA foreign_keys = OFF");
+            st.execute("PRAGMA legacy_alter_table = ON");
+            st.execute("BEGIN IMMEDIATE");
+            try {
+                st.execute("""
+                    INSERT INTO student_memberships(id, student_id, asas_number, admission_year, admission_section, created_at, updated_at)
+                    SELECT id, id, asas_number, enrollment_year, registration_group, created_at, updated_at FROM students
+                    """);
+                String enrollmentDDL = (String) queryList(conn, "SELECT sql FROM sqlite_schema WHERE name='enrollments'").getFirst().get("sql");
+                var enrollmentObjects = queryList(conn, "SELECT sql FROM sqlite_schema WHERE tbl_name='enrollments' AND type IN ('trigger','index') AND sql IS NOT NULL");
+                var enrollmentColumns = queryList(conn, "PRAGMA table_info(enrollments)").stream()
+                    .map(row -> (String) row.get("name")).toList();
+                String newDDL = enrollmentDDL.substring(enrollmentDDL.indexOf('('))
+                    .replace("student_id", "membership_id").replace("REFERENCES students", "REFERENCES student_memberships");
+                st.execute("CREATE TABLE memberships_new_enrollments " + newDDL);
+                st.execute("INSERT INTO memberships_new_enrollments (" + String.join(",", enrollmentColumns).replace("student_id", "membership_id")
+                    + ") SELECT " + String.join(",", enrollmentColumns) + " FROM enrollments");
+                st.execute("DROP TABLE enrollments");
+                st.execute("ALTER TABLE memberships_new_enrollments RENAME TO enrollments");
+                for (var object : enrollmentObjects) st.execute(((String) object.get("sql")).replace("student_id", "membership_id"));
+
+                String studentDDL = (String) queryList(conn, "SELECT sql FROM sqlite_schema WHERE name='students'").getFirst().get("sql");
+                var studentObjects = queryList(conn, "SELECT sql FROM sqlite_schema WHERE tbl_name='students' AND type IN ('trigger','index') AND sql IS NOT NULL");
+                var studentColumns = queryList(conn, "PRAGMA table_info(students)").stream()
+                    .map(row -> (String) row.get("name"))
+                    .filter(name -> !Set.of("asas_number","enrollment_year","registration_group").contains(name)).toList();
+                String newStudentDDL = studentDDL.substring(studentDDL.indexOf('('))
+                    .replaceAll("(?m)^\\s*(asas_number|enrollment_year|registration_group)\\s+[^\\n]*,\\s*$", "")
+                    .replace("national_id", "electronic_tazkira_number");
+                st.execute("CREATE TABLE memberships_new_students " + newStudentDDL);
+                st.execute("INSERT INTO memberships_new_students (" + String.join(",", studentColumns).replace("national_id","electronic_tazkira_number")
+                    + ") SELECT " + String.join(",", studentColumns) + " FROM students");
+                st.execute("DROP TABLE students");
+                st.execute("ALTER TABLE memberships_new_students RENAME TO students");
+                for (var object : studentObjects) {
+                    String sql = (String) object.get("sql");
+                    if (!sql.contains("asas_number") && !sql.contains("enrollment_year") && !sql.contains("registration_group"))
+                        st.execute(sql.replace("national_id", "electronic_tazkira_number"));
+                }
+                if (!queryList(conn, "PRAGMA foreign_key_check").isEmpty()) throw new SQLException("Membership migration violated foreign keys");
+                st.execute("COMMIT");
+            } catch (SQLException | RuntimeException e) {
+                st.execute("ROLLBACK");
+                throw e;
+            }
+            st.execute("PRAGMA legacy_alter_table = OFF");
+            st.execute("PRAGMA foreign_keys = ON");
+        }
     }
 
     private static void migrateStudentPhotos() throws SQLException {
@@ -272,6 +367,10 @@ public final class Database {
 
     private static void migrateSchemaIfNeeded() throws SQLException {
         try (Connection conn = connect()) {
+            addColumnIfNotExists(conn, "classes", "shift TEXT", "shift");
+            for (String field : List.of("last_name_en", "father_occupation", "paper_tazkira_number", "paper_tazkira_volume", "paper_tazkira_page", "paper_tazkira_record", "brother_name", "paternal_uncle_name", "maternal_uncle_name", "paternal_cousin_name", "maternal_cousin_name", "relative_phone", "blood_group", "disability_type", "orphan_type", "father_tongue", "father_tazkira_number", "father_education_level", "guardian_name", "guardian_phone")) {
+                addColumnIfNotExists(conn, "students", field + " TEXT", field);
+            }
             for (String field : SCHOOL_STAFF_FIELDS) {
                 addColumnIfNotExists(conn, "school_settings", field + " TEXT NOT NULL DEFAULT ''", field);
             }

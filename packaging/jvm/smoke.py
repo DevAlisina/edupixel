@@ -41,7 +41,7 @@ def test_enrollment_remarks(base):
         "first_name": "Test", "father_name": "Parent", "asas_number": "99999",
     }, 201)
     enrollment = request("enrollments", "POST", {
-        "student_id": student["id"], "class_id": classroom["id"],
+        "membership_id": student["membership_id"], "class_id": classroom["id"],
     }, 201)
     assert (enrollment["term1_remarks"], enrollment["term2_remarks"]) == ("", "")
     path = f'enrollments/{enrollment["id"]}'
@@ -63,7 +63,7 @@ def test_enrollment_remarks(base):
         "first_name": "Another", "father_name": "Parent", "asas_number": "99998",
     }, 201)
     created = request("enrollments", "POST", {
-        "student_id": student2["id"], "class_id": classroom["id"], "term2_remarks": second,
+        "membership_id": student2["membership_id"], "class_id": classroom["id"], "term2_remarks": second,
     }, 201)
     assert (created["term1_remarks"], created["term2_remarks"]) == ("", second)
     print("Optional enrollment remarks, separation, validation, clearing and report payload verified.")

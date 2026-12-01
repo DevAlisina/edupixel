@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 
 final class DateSchema {
     private static final List<String> TIMESTAMP_TABLES =
-        List.of("users", "students", "enrollments", "class_subjects", "grades");
+        List.of("users", "students", "student_memberships", "enrollments", "class_subjects", "grades");
     private static final Pattern LEGACY_DEFAULT = Pattern.compile(
         "datetime\\s*\\(\\s*'now'\\s*\\)", Pattern.CASE_INSENSITIVE);
     private static final String UTC_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
@@ -127,6 +127,10 @@ final class DateSchema {
         dateTrigger(st, "students", "UPDATE", "NEW.birth_date IS NOT OLD.birth_date AND " + birthInvalid,
             "birth_date must be a valid YYYY-MM-DD");
 
+        String membershipInvalid = "(NEW.admission_date IS NOT NULL AND NOT " + validDate("NEW.admission_date")
+            + ") OR (NEW.dismissed_at IS NOT NULL AND NOT " + validDate("NEW.dismissed_at") + ")";
+        dateTrigger(st, "student_memberships", "INSERT", membershipInvalid, "Membership dates must be valid YYYY-MM-DD");
+        dateTrigger(st, "student_memberships", "UPDATE", membershipInvalid, "Membership dates must be valid YYYY-MM-DD");
         String start = validDate("NEW.start_date");
         String end = validDate("NEW.end_date");
         String reversed = "NEW.end_date < NEW.start_date";

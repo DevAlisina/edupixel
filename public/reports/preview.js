@@ -195,7 +195,7 @@ function fillLowerLedger(page, data, students, offset, subjects, annual) {
       row.className = index === 0 ? 'row-exam student-start' : 'row-exam';
       if (index === 0) {
         const identity = [student && number(offset + slot + 1), student?.first_name, student?.father_name,
-          student?.grandfather_name, student?.asas_number, student?.national_id];
+          student?.grandfather_name, student?.asas_number, (student?.electronic_tazkira_number || student?.paper_tazkira_number)];
         identity.forEach((value, i) => {
           cell(row, value ?? '', { rowspan: 3, vertical: true });
           const span = row.lastElementChild.firstElementChild;
@@ -407,7 +407,7 @@ async function renderResultsSummary(data) {
       const values = [
         student ? number(index * 25 + i + 1) : '', student?.first_name,
         student?.father_name, student?.grandfather_name, student?.asas_number,
-        student?.national_id, number(summary?.total_score), number(summary?.average_score),
+        (student?.electronic_tazkira_number || student?.paper_tazkira_number), number(summary?.total_score), number(summary?.average_score),
         resultName(summary?.result_code, classroom.grade_level), letters[summary?.letter_grade_code]
       ];
       values.forEach((value, column) => cell(row, value, { style: column >= 6 ? 'td-bold' : '' }));
@@ -511,7 +511,7 @@ async function renderResultLists(data) {
         cell(row, student?.father_name, { style: 'td-name' });
         cell(row, student?.grandfather_name, { style: 'td-name' });
         cell(row, student?.asas_number, { style: 'td-asas' });
-        cell(row, student?.national_id, { style: 'td-tazkira' });
+        cell(row, (student?.electronic_tazkira_number || student?.paper_tazkira_number), { style: 'td-tazkira' });
         row.lastElementChild.dir = 'ltr';
         cell(row, entry ? (resultName(entry.code, data.classroom.grade_level) ?? 'بدون نتیجه') : '');
         cell(row, '');

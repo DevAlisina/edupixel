@@ -125,8 +125,8 @@ function fillUpperCell(cell, value) {
 
 function fillUpperIdentity(row, student, index) {
   const identity = [student && number(index), student?.first_name, student?.first_name_en,
-    student?.last_name, '', student?.father_name, student?.father_name_en,
-    student?.grandfather_name, student?.asas_number, student?.national_id, '', '',
+    student?.last_name, student?.last_name_en, student?.father_name, student?.father_name_en,
+    student?.grandfather_name, student?.asas_number, (student?.electronic_tazkira_number || student?.paper_tazkira_number), '', '',
     student?.permanent_residence];
   identity.forEach((value, i) => { if (i !== 10 && i !== 11) fillUpperCell(row.cells[i], value); });
   for (const [column, calendar] of [[10, 'persian'], [11, 'gregory']]) {
@@ -188,7 +188,7 @@ async function renderUpperSummary(data, threeYears) {
       }).formatToParts(date) : [];
       const birthFields = ['day', 'month', 'year'].map(type => birth.find(part => part.type === type)?.value);
       const fields = [number(pageIndex * capacity + index + 1), student.first_name, student.father_name,
-        student.grandfather_name, student.asas_number, student.national_id, ...(!threeYears ? birthFields : []), student.permanent_residence,
+        student.grandfather_name, student.asas_number, (student.electronic_tazkira_number || student.paper_tazkira_number), ...(!threeYears ? birthFields : []), student.permanent_residence,
         number(stats.total_score), number(stats.average_score), resultName(stats.result_code, data.classroom.grade_level),
         letters[stats.letter_grade_code], ...(threeYears ? annual ? threeYearTotals(student) : ['', ''] : [])];
       fields.forEach((value, column) => fillUpperCell(rows[index].cells[column], value));

@@ -15,7 +15,11 @@ final class Access {
     }
 
     static String students(Auth.Account user) {
-        return "SELECT student_id FROM enrollments WHERE class_id IN (" + classes(user) + ")";
+        return "SELECT student_id FROM student_memberships WHERE id IN (" + memberships(user) + ")";
+    }
+
+    static String memberships(Auth.Account user) {
+        return "SELECT membership_id FROM enrollments WHERE class_id IN (" + classes(user) + ")";
     }
 
     static String years(Auth.Account user) {

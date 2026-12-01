@@ -735,6 +735,11 @@
       return cache['class-subjects'].filter(cs => cs.class_id == en.class_id);
     }
 
+    const ADMISSION_LABELS = {
+      NEW_ADMISSION: 'جدیدالشمول', PLACEMENT: 'سویه', IMMIGRANT: 'مهاجر',
+      READMISSION: 'شمولیت مجدد', TRANSFER_IN: 'نقل مکان'
+    };
+
     const SECTIONS = [
       { key: 'dashboard', title: 'داشبورد', api: null },
       { key: 'school-settings', title: 'تنظیمات مکتب' },
@@ -747,11 +752,11 @@
           { key: 'last_name', label: 'تخلص' },
           { key: 'father_name', label: 'نام پدر' },
           { key: 'grandfather_name', label: 'نام پدرکلان' },
-          { key: 'national_id', label: 'تذکره' },
+          { key: 'electronic_tazkira_number', label: 'تذکره' },
           { key: 'mother_tongue', label: 'زبان مادری' },
           { key: 'birth_date', label: 'تولد', render: r => esc(solarDatePicker.display(r.birth_date) ?? '—') },
-          { key: 'enrollment_year', label: 'سال ثبت‌نام' },
-          { key: 'registration_group', label: 'گروه کلاسی' },
+          { key: 'admission_year', label: 'سال ثبت‌نام' },
+          { key: 'admission_section', label: 'گروه کلاسی' },
           { key: 'current_residence', label: 'سکونت فعلی' },
           { key: 'permanent_residence', label: 'سکونت اصلی' }
         ],
@@ -764,11 +769,36 @@
           { name: 'father_name_en', label: 'نام پدر به انگلیسی', dir: 'ltr' },
           { name: 'grandfather_name_en', label: 'نام پدرکلان به انگلیسی', dir: 'ltr' },
           { name: 'asas_number', label: 'شناسه اساس (دولتی)', required: true },
-          { name: 'national_id', label: 'شناسه هویت (تذکره)' },
+          { name: 'electronic_tazkira_number', label: 'نمبر تذکره الکترونیکی' },
+          { name: 'last_name_en', label: 'تخلص انگلیسی', dir: 'ltr' },
+          { name: 'father_occupation', label: 'وظیفه پدر' },
+          { name: 'paper_tazkira_number', label: 'نمبر عمومی تذکره کاغذی' },
+          { name: 'paper_tazkira_volume', label: 'جلد تذکره کاغذی' },
+          { name: 'paper_tazkira_page', label: 'صفحه تذکره کاغذی' },
+          { name: 'paper_tazkira_record', label: 'ثبت تذکره کاغذی' },
+          { name: 'brother_name', label: 'نام برادر' },
+          { name: 'paternal_uncle_name', label: 'نام کاکا' },
+          { name: 'maternal_uncle_name', label: 'نام ماما' },
+          { name: 'paternal_cousin_name', label: 'نام پسر کاکا' },
+          { name: 'maternal_cousin_name', label: 'نام پسر ماما' },
+          { name: 'relative_phone', label: 'نمبر تماس اقارب' },
+          { name: 'blood_group', label: 'گروه خون' },
+          { name: 'disability_type', label: 'نوع معلولیت' },
+          { name: 'orphan_type', label: 'نوع یتیم' },
+          { name: 'father_tongue', label: 'زبان پدری' },
+          { name: 'father_tazkira_number', label: 'نمبر تذکره پدر' },
+          { name: 'father_education_level', label: 'درجه تحصیل پدر' },
+          { name: 'guardian_name', label: 'نام ولی' },
+          { name: 'guardian_phone', label: 'نمبر تماس ولی' },
           { name: 'mother_tongue', label: 'زبان مادری' },
           { name: 'birth_date', label: 'تاریخ تولد', type: 'solar-date' },
-          { name: 'enrollment_year', label: 'سال ثبت‌نام شدن', type: 'number' },
-          { name: 'registration_group', label: 'گروه ثبت‌نام (کلاسی)' },
+          { name: 'admission_year', label: 'سال شمولیت (شمسی)', type: 'number', min: 1, max: 9999 },
+          { name: 'admission_type', label: 'نوع شمولیت', type: 'select', options: () => Object.entries(ADMISSION_LABELS).map(([value,label]) => ({value,label})) },
+          { name: 'admission_date', label: 'تاریخ شمولیت', type: 'solar-date' },
+          { name: 'admission_grade', label: 'صنف هنگام شمولیت (اختیاری)' },
+          { name: 'admission_section', label: 'شعبه هنگام شمولیت (اختیاری)' },
+          { name: 'admission_letter_number', label: 'نمبر مکتوب شمولیت' },
+          { name: 'admission_authority', label: 'مرجع شمولیت' },
           { name: 'current_residence', label: 'محل سکونت فعلی' },
           { name: 'permanent_residence', label: 'سکونت اصلی' }
         ]
@@ -788,7 +818,7 @@
           { key: 'term2_att', label: 'حاضری سالانه (ح / غ / م / ر)', render: r => renderAttTag(r.term2_present, r.term2_absent, r.term2_sick, r.term2_leave) }
         ],
         fields: [
-          { name: 'student_id', label: 'دانش‌آموز', type: 'select', required: true, options: () => cache.students.map(s => ({ value: s.id, label: `${s.first_name} ولد ${s.father_name} (${s.asas_number})` })) },
+          { name: 'membership_id', label: 'عضویت دانش‌آموز', type: 'select', required: true, options: row => cache.students.flatMap(s => (s.memberships ?? []).filter(m => m.id === row.membership_id || (!row.id && !m.superseded_at)).map(m => ({value: m.id, label: `${s.first_name} ولد ${s.father_name} (${m.asas_number})`}))) },
           { name: 'class_id', label: 'کلاس', type: 'select', required: true, options: () => cache.classes.map(c => ({ value: c.id, label: `${c.name} - ${c.academic_year_name}` })) },
 
           {
@@ -849,6 +879,7 @@
           { key: 'name', label: 'نام کلاس' },
           { key: 'grade_level', label: 'پایه / کلاس' },
           { key: 'section_group', label: 'گروه کلاس' },
+          { key: 'shift', label: 'شیفت' },
           { key: 'academic_year_name', label: 'سال درسی' },
           { key: 'instructional_days', label: 'ایام تعلیمی سال (روز)', render: r =>
             r.term1_instructional_days != null && r.term2_instructional_days != null
@@ -863,6 +894,7 @@
           { name: 'name', label: 'نام کلاس (مثلاً سوم ۲)', required: true },
           { name: 'grade_level', label: 'کلاس / پایه (مثلاً سوم)', required: true },
           { name: 'section_group', label: 'گروه کلاس (مثلاً ۲)', required: true },
+          { name: 'shift', label: 'شیفت' },
           { name: 'academic_year_id', label: 'سال درسی', type: 'select', required: true, options: () => cache['academic-years'].map(y => ({ value: y.id, label: y.name })) },
           { name: 'term1_instructional_days', label: 'ایام تعلیمی چهار و نیم ماهه (روز)', type: 'number', min: 0, nullable: true },
           { name: 'term2_instructional_days', label: 'ایام تعلیمی سالانه (روز)', type: 'number', min: 0, nullable: true },
@@ -1165,7 +1197,7 @@
 
     function enrolledStudentName(enrollment) {
       const student = cache.students.find(s => s.id === enrollment.student_id);
-      return [enrollment.first_name, student?.last_name].filter(Boolean).join(' ');
+      return [enrollment.first_name, enrollment.last_name ?? student?.last_name].filter(Boolean).join(' ');
     }
 
     function renderStudentRoster(area) {
@@ -1843,9 +1875,9 @@
       return history;
     }
 
-    function findActiveEnrollment(history = []) {
+    function findActiveEnrollment(history = [], membershipId) {
       const today = new Date().toLocaleDateString('sv-SE', {timeZone: 'Asia/Kabul'});
-      return history.find(entry => entry.yearStart <= today && today <= entry.yearEnd);
+      return history.find(entry => entry.membership_id === membershipId && entry.yearStart <= today && today <= entry.yearEnd);
     }
 
     function studentName(row) {
@@ -1858,6 +1890,7 @@
           <a class="student-card-link" href="#students/${Number(row.id)}">
             <span class="student-card-identity">
               <strong class="student-name">${esc(studentName(row))}</strong>
+              <span class="student-meta">نمبر اساس: ${esc(row.asas_number)}${row.is_dismissed ? ' · منفک' : ''}</span>
               <span class="student-meta">نام پدر: ${esc(row.father_name ?? '—')}</span>
               <span class="student-meta">نام پدربزرگ: ${esc(row.grandfather_name ?? '—')}</span>
             </span>
@@ -1881,14 +1914,34 @@
       }
 
       const history = enrollmentHistory().get(row.id) ?? [];
-      const activeEnrollment = findActiveEnrollment(history);
+      const activeEnrollment = findActiveEnrollment(history, row.membership_id);
       const fields = [
         ['نام پدر', row.father_name], ['نام پدربزرگ', row.grandfather_name], ['نمبر اساس', row.asas_number],
-        ['نمبر تذکره', row.national_id], ['تاریخ تولد', solarDatePicker.display(row.birth_date)],
-        ['زبان مادری', row.mother_tongue], ['سال ثبت‌نام', row.enrollment_year], ['گروه ثبت‌نام', row.registration_group],
+        ['نمبر تذکره الکترونیکی', row.electronic_tazkira_number], ['تاریخ تولد', solarDatePicker.display(row.birth_date)],
+        ['زبان مادری', row.mother_tongue],
         ['سکونت فعلی', row.current_residence], ['سکونت اصلی', row.permanent_residence],
         ['نام به انگلیسی', row.first_name_en], ['نام پدر به انگلیسی', row.father_name_en],
-        ['نام پدربزرگ به انگلیسی', row.grandfather_name_en]
+        ['نام پدربزرگ به انگلیسی', row.grandfather_name_en],
+        ['تخلص انگلیسی', row.last_name_en],
+        ['وظیفه پدر', row.father_occupation],
+        ['نمبر عمومی تذکره کاغذی', row.paper_tazkira_number],
+        ['جلد تذکره کاغذی', row.paper_tazkira_volume],
+        ['صفحه تذکره کاغذی', row.paper_tazkira_page],
+        ['ثبت تذکره کاغذی', row.paper_tazkira_record],
+        ['نام برادر', row.brother_name],
+        ['نام کاکا', row.paternal_uncle_name],
+        ['نام ماما', row.maternal_uncle_name],
+        ['نام پسر کاکا', row.paternal_cousin_name],
+        ['نام پسر ماما', row.maternal_cousin_name],
+        ['نمبر تماس اقارب', row.relative_phone],
+        ['گروه خون', row.blood_group],
+        ['نوع معلولیت', row.disability_type],
+        ['نوع یتیم', row.orphan_type],
+        ['زبان پدری', row.father_tongue],
+        ['نمبر تذکره پدر', row.father_tazkira_number],
+        ['درجه تحصیل پدر', row.father_education_level],
+        ['نام ولی', row.guardian_name],
+        ['نمبر تماس ولی', row.guardian_phone]
       ];
 
       content.innerHTML = `
@@ -1896,7 +1949,9 @@
           <div class="profile-heading">
             ${back}
             ${account.is_admin ? `<div class="actions">
-              <button type="button" class="btn btn-sm" onclick="switchSection('enrollments'); openCreate(${row.id})">ثبت‌نام در صنف</button>
+              <button type="button" class="btn btn-sm" onclick="switchSection('enrollments'); openCreate(${row.membership_id})">ثبت‌نام در صنف</button>
+              <button type="button" class="btn btn-sm btn-outline" onclick="openMembershipAction(${row.id}, 'readmit')">تغییر اساس / شمولیت مجدد</button>
+              ${row.is_dismissed ? '' : `<button type="button" class="btn btn-sm btn-outline" onclick="openMembershipAction(${row.id}, 'dismiss')">منفک کردن</button>`}
               ${recordActions({key: 'students'}, row)}</div>` : ''}
           </div>
           <section class="card section-card" aria-labelledby="studentProfileName">
@@ -1913,11 +1968,44 @@
             </dl>
           </section>
           <section class="student-history" aria-labelledby="studentHistoryTitle">
-            <h2 id="studentHistoryTitle">سوابق ثبت‌نام</h2>
+            <h2 id="studentHistoryTitle">تاریخچه عضویت و شماره اساس</h2>
+            ${(row.memberships ?? []).map(membership => {
+              const registrations = history.filter(e => e.membership_id === membership.id);
+              const first = registrations[registrations.length - 1];
+              const classroom = cache.classes.find(c => c.id === first?.class_id);
+              const firstYear = first?.yearStart ? Number(new Intl.DateTimeFormat('en-US-u-ca-persian', {year:'numeric', timeZone:'UTC'}).formatToParts(new Date(first.yearStart + 'T00:00:00Z')).find(p => p.type === 'year')?.value) : null;
+              const knownFirst = !!first && (membership.admission_date
+                ? first.yearStart <= membership.admission_date && membership.admission_date <= first.yearEnd
+                : membership.admission_year != null && firstYear === membership.admission_year);
+              const birthDate = row.birth_date && new Date(row.birth_date + 'T00:00:00Z');
+              const birthYear = birthDate && Number.isFinite(+birthDate) ? Number(new Intl.DateTimeFormat('en-US-u-ca-persian', {year:'numeric', timeZone:'UTC'}).formatToParts(birthDate).find(p => p.type === 'year')?.value) : null;
+              const age = membership.admission_date && birthYear != null
+                ? Number(membership.admission_date.slice(0,4)) - Number(row.birth_date.slice(0,4)) - (membership.admission_date.slice(5) < row.birth_date.slice(5) ? 1 : 0)
+                : membership.admission_year != null && birthYear != null ? membership.admission_year - birthYear : null;
+              const admissionFields = [
+                ['نوع شمولیت', ADMISSION_LABELS[membership.admission_type]],
+                ['سال شمولیت', membership.admission_year],
+                ['تاریخ شمولیت', solarDatePicker.display(membership.admission_date)],
+                [membership.admission_date ? 'عمر شمولیت' : 'عمر شمولیت (تقریبی)', Number.isFinite(age) && age >= 0 ? age : null],
+                ['صنف شمولیت', membership.admission_grade ?? (knownFirst ? classroom?.grade_level : null)],
+                ['شعبه شمولیت', membership.admission_section ?? (knownFirst ? classroom?.section_group : null)],
+                ['نمبر مکتوب شمولیت', membership.admission_letter_number],
+                ['مرجع شمولیت', membership.admission_authority],
+                ['تاریخ انفکاک', solarDatePicker.display(membership.dismissed_at)],
+                ['نمبر مکتوب انفکاک', membership.dismissal_letter_number],
+                ['مرجع انفکاک', membership.dismissal_authority]
+              ];
+              return `<article class="card section-card">
+                <h3>نمبر اساس: ${esc(membership.asas_number)} · ${membership.superseded_at ? 'آرشیو' : 'جاری'}${membership.is_dismissed ? ' · منفک' : ''}</h3>
+                <dl class="profile-fields">${admissionFields.map(([label,value]) => `<div><dt>${esc(label)}</dt><dd>${esc(value ?? '—')}</dd></div>`).join('')}</dl>
+                ${registrations.length ? `<div class="enrollment-list">${registrations.map(e => `<a class="btn btn-outline" href="#enrollments/${e.id}/result">${esc(e.className)} · ${esc(e.yearName)}</a>`).join('')}</div>` : '<p class="student-meta">بدون ثبت‌نام</p>'}
+              </article>`;
+            }).join('')}
+            <h2>سوابق ثبت‌نام</h2>
             ${history.length ? `<div class="enrollment-list">
               ${history.map(enrollment => `<article class="card section-card student-enrollment">
                 <h3>${esc(enrollment.className ?? '—')}</h3>
-                <p class="student-meta">سال تحصیلی: ${esc(enrollment.yearName ?? '—')}</p>
+                <p class="student-meta">سال تحصیلی: ${esc(enrollment.yearName ?? '—')} · نمبر اساس: ${esc(enrollment.asas_number)}</p>
                 <div class="enrollment-results">
                   <div class="enrollment-term"><small>چهار و نیم ماهه</small>${statusBadge(enrollment.term1_status, T1_LABELS, 'تعیین نشده')}</div>
                   <div class="enrollment-term"><small>سالانه</small>${statusBadge(enrollment.term2_status, annualResultLabels(enrollment.class_id), 'تعیین نشده')}</div>
@@ -1949,7 +2037,7 @@
       }
       if (sec.key === 'students') {
         const history = enrollmentHistory();
-        area.innerHTML = `<div class="student-grid">${rows.map(row => studentCard(row, findActiveEnrollment(history.get(row.id)))).join('')}</div>`;
+        area.innerHTML = `<div class="student-grid">${rows.map(row => studentCard(row, findActiveEnrollment(history.get(row.id), row.membership_id))).join('')}</div>`;
         return;
       }
       const hasActions = account.is_admin || sec.key === 'enrollments';
@@ -2097,7 +2185,26 @@
       return '';
     }
 
-    function openCreate(studentId = null) {
+    let membershipAction = null;
+    function openMembershipAction(studentId, action) {
+      const studentFields = SECTIONS.find(s => s.key === 'students').fields;
+      const fields = action === 'readmit'
+        ? studentFields.filter(f => f.name === 'asas_number' || (f.name.startsWith('admission_') && f.name !== 'admission_type'))
+        : [
+          {name: 'dismissed_at', label: 'تاریخ انفکاک (در صورت خالی بودن، امروز)', type: 'solar-date'},
+          {name: 'dismissal_letter_number', label: 'نمبر مکتوب انفکاک'},
+          {name: 'dismissal_authority', label: 'مرجع انفکاک'}
+        ];
+      membershipAction = {studentId, action, membershipId: cache.students.find(s => s.id === studentId)?.membership_id, section: {key:'membership-action', fields}};
+      editingId = null;
+      document.getElementById('modalTitle').textContent = action === 'readmit' ? 'شمولیت مجدد با نمبر اساس جدید' : 'منفک کردن';
+      buildForm(membershipAction.section, null);
+      setFormHint(action === 'readmit' ? 'عضویت قبلی و تمام سوابق آن محفوظ می‌ماند.' : 'فقط وضعیت منفک ثبت می‌شود و هیچ سابقه‌ای حذف نمی‌شود.');
+      showEntityModal();
+    }
+
+    function openCreate(membershipId = null) {
+      membershipAction = null;
       editingId = null;
       const sec = SECTIONS.find(s => s.key === currentSection);
       document.getElementById('modalTitle').textContent = `افزودن به ${sec.title}`;
@@ -2105,7 +2212,7 @@
       if (sec.key === 'enrollments') {
         const classSelect = document.getElementById('entity-class_id');
         if (workspaceClass) classSelect.value = workspaceClass;
-        if (studentId) document.getElementById('entity-student_id').value = studentId;
+        if (membershipId) document.getElementById('entity-membership_id').value = membershipId;
       }
       if (sec.key === 'students') {
         document.getElementById('formGrid').insertAdjacentHTML('afterbegin', '<a class="btn btn-outline" href="#students/bulk" onclick="closeModal()">افزودن جمعی دانش‌آموزان</a>');
@@ -2114,6 +2221,7 @@
     }
 
     function openEdit(id) {
+      membershipAction = null;
       editingId = id;
       const sec = SECTIONS.find(s => s.key === currentSection);
       const row = cache[sec.key].find(r => r.id == id);
@@ -2160,7 +2268,7 @@
       const ctx = row || {};
       setFormHint('');
 
-      grid.innerHTML = sec.fields.map(f => {
+      grid.innerHTML = sec.fields.filter(f => !(row && ((sec.key === "students" && f.name === "asas_number") || (sec.key === "enrollments" && f.name === "membership_id")))).map(f => {
         const isReq = f.required || (!row && f.requiredOnCreate);
         let val = row ? row[f.name] : (f.defaultVal ?? '');
         if (f.name === 'is_active' && row) val = (row.is_active == 1 || row.is_active === true) ? 'true' : 'false';
@@ -2179,7 +2287,7 @@
         if (f.type === 'select') {
           const opts = f.options(ctx);
           const hasEmptyOption = !isReq || f.nullable || opts.length === 0
-            || (!row && sec.key === 'enrollments' && ['student_id', 'class_id'].includes(f.name));
+            || (!row && sec.key === 'enrollments' && ['membership_id', 'class_id'].includes(f.name));
           return `
             <div class="field">
               <label for="entity-${f.name}">${esc(f.label)} ${isReq ? '<span class="req">*</span>' : ''}</label>
@@ -2251,11 +2359,13 @@
 
     async function submitForm(e) {
       e.preventDefault();
-      const sec = SECTIONS.find(s => s.key === currentSection);
+      const action = membershipAction;
+      const sec = action?.section ?? SECTIONS.find(s => s.key === currentSection);
       const fd = new FormData(e.target);
       const payload = {};
 
       for (const f of sec.fields) {
+        if (!e.target.elements.namedItem(f.name)) continue;
         const raw = fd.get(f.name);
         if (f.name === 'password' && editingId && (!raw || raw.trim() === '')) continue;
         if (f.type === 'solar-date' && editingId != null &&
@@ -2286,6 +2396,16 @@
       let recordSaved = false;
       save.disabled = true;
       try {
+        if (action) {
+          await api(`/api/students/${action.studentId}/${action.action}`, {method:'POST', body:JSON.stringify({...payload, membership_id:action.membershipId})});
+          closeModal();
+          membershipAction = null;
+          await loadAllData();
+          renderNav();
+          await renderView();
+          showToast('عضویت به‌روز شد');
+          return;
+        }
         const wasEditing = editingId != null;
         const record = await api(wasEditing ? `${sec.api}/${editingId}` : sec.api, {
           method: wasEditing ? 'PATCH' : 'POST',

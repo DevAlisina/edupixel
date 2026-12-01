@@ -28,8 +28,9 @@ public class LifecycleTest {
                 if (i == 0) {
                     Database.execute("INSERT INTO academic_years (id, name, start_date, end_date) VALUES (1, 'Test', '2026-03-21', '2026-12-20')");
                     Database.execute("INSERT INTO classes (id, name, grade_level, section_group, academic_year_id) VALUES (1, 'Test', '12', 'A', 1)");
-                    Database.execute("INSERT INTO students (id, first_name, father_name, asas_number) VALUES (1, 'Test', 'Parent', '99999')");
-                    Database.execute("INSERT INTO enrollments (id, student_id, class_id) VALUES (1, 1, 1)");
+                    Database.execute("INSERT INTO students (id, first_name, father_name) VALUES (1, 'Test', 'Parent')");
+                    Database.execute("INSERT INTO student_memberships(id,student_id,asas_number) VALUES (1,1,'99999')");
+                    Database.execute("INSERT INTO enrollments (id, membership_id, class_id) VALUES (1, 1, 1)");
                     Database.execute("ALTER TABLE enrollments DROP COLUMN term1_remarks");
                     Database.execute("ALTER TABLE enrollments DROP COLUMN term2_remarks");
                 }
@@ -173,7 +174,7 @@ public class LifecycleTest {
         Database.execute("INSERT INTO academic_years (id, name, start_date, end_date) VALUES (2, 'First', '2024-03-21', '2024-12-20'), (3, 'Second', '2025-03-21', '2025-12-20')");
         Database.execute("INSERT INTO classes (id, name, grade_level, section_group, academic_year_id) VALUES (3, 'First', '10', 'A', 2), (4, 'Second', '11', 'A', 3)");
         Database.execute("INSERT INTO class_subjects (id, class_id, subject_id) VALUES (4, 3, 1), (5, 4, 1)");
-        Database.execute("INSERT INTO enrollments (id, student_id, class_id, term1_status, term2_status) VALUES (2, 1, 3, 'SUCCESSFUL', 'PROMOTED'), (3, 1, 4, 'SUCCESSFUL', 'PROMOTED')");
+        Database.execute("INSERT INTO enrollments (id, membership_id, class_id, term1_status, term2_status) VALUES (2, 1, 3, 'SUCCESSFUL', 'PROMOTED'), (3, 1, 4, 'SUCCESSFUL', 'PROMOTED')");
         Database.saveGrades(1, 1, Enums.Term.TERM_1, java.util.Map.of(1L, 30.0));
         Database.saveGrades(1, 1, Enums.Term.TERM_2, java.util.Map.of(1L, 50.0));
         Database.saveGrades(2, 3, Enums.Term.TERM_1, java.util.Map.of(4L, 20.0));
