@@ -429,8 +429,8 @@ async function renderCover(data) {
 async function renderReview(data) {
   const page = makePage(data);
   const stats = periodStatistics(data);
-  fill(page, 'class', 'صنف: ' + data.classroom.name);
-  fill(page, 'year', 'سال تعلیمی: ' + reportAcademicYear(data.classroom));
+  fill(page, 'class', String(data.classroom.name));
+  fill(page, 'year', reportAcademicYear(data.classroom));
   fill(page, 'homeroom', data.classroom.homeroom_teacher_name);
   for (const field of ['committee_member_1', 'committee_member_2', 'committee_member_3',
     'head_teacher', 'academic_director', 'principal']) {
