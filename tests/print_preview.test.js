@@ -11,7 +11,7 @@ test('all printable routes use the same viewer, start busy and retain their prin
   const paths = [...readdirSync(join(__dirname, '../public/reports'))
     .filter(name => name.endsWith('.html')).map(name => 'public/reports/' + name),
     'public/transcript/index.html'].filter(path => /id="print(?:Report|Button)"/.test(read(path)));
-  assert.equal(paths.length, 10);
+  assert.equal(paths.length, 11);
   for (const path of paths) {
     const html = read(path);
     assert.match(html, /data-preview-state="loading"/);
@@ -88,4 +88,60 @@ test('drag updates internal scroll; failed loading never enables zoom', async ()
   assert.equal(f.body.dataset.previewState, 'error');
   assert.equal(f.message.textContent, 'test');
   assert.equal(f.plus.disabled, true);
+});
+
+test('record cards align unique subjects by ID without changing per-enrollment results', () => {
+  const createCell = () => ({textContent: ''});
+  const createRow = count => ({
+    cells: Array.from({length: count}, createCell),
+    append(cell) { this.cells.push(cell); },
+    insertCell() { const cell = createCell(); this.cells.push(cell); return cell; }
+  });
+  const year = createRow(16), grade = createRow(15);
+  const summaryRows = ['total_score', 'average_score', 'letter_grade_code', 'result_code'].map(key =>
+    Object.assign(createRow(15), {dataset: {result: key}}));
+  const subjectRows = [];
+  const table = {
+    querySelector: selector => ({'.year-row': year, '.grade-row': grade, '.summary-row': summaryRows[0]}[selector]),
+    querySelectorAll: () => summaryRows,
+    insertBefore: row => subjectRows.push(row)
+  };
+  const page = {querySelector: () => table};
+  const button = {addEventListener() {}};
+  const context = vm.createContext({
+    document: {
+      getElementById: () => button,
+      createElement: tag => tag === 'tr' ? createRow(0) : createCell()
+    },
+    createPrintPreview: () => ({}), bindPdfExport: () => ({}),
+    window: {addEventListener() {}},
+    URLSearchParams, location: {search: '?student_id=1'},
+    fetch: () => new Promise(() => {})
+  });
+  vm.runInContext(read('public/reports/student-record.js'), context);
+  const results = [
+    {start_date: '2023-04-01', grade_level: '4', scores: {'1': 100, '2': 80},
+      total_score: 180, average_score: 90, letter_grade_code: 'A', result_code: 'PROMOTED'},
+    {start_date: '2024-04-01', grade_level: '5', scores: {'2': 60, '3': 0},
+      total_score: 60, average_score: 30, letter_grade_code: 'E', result_code: 'REPEAT_CLASS'}
+  ];
+  context.fillResultPage(page, [{id:1,name:'ریاضی'}, {id:2,name:'دری'}, {id:3,name:'علوم'}], results, 0);
+  const cells = row => row.cells.map(cell => cell.textContent);
+  assert.deepEqual(cells(year).slice(2, 4), ['۱۴۰۲', '۱۴۰۳']);
+  assert.deepEqual(cells(grade).slice(1, 3), ['۴', '۵']);
+  assert.equal(subjectRows.length, 26);
+  assert.deepEqual(cells(subjectRows[0]).slice(1, 4), ['ریاضی', '۱۰۰', '']);
+  assert.deepEqual(cells(subjectRows[1]).slice(1, 4), ['دری', '۸۰', '۶۰']);
+  assert.deepEqual(cells(subjectRows[2]).slice(1, 4), ['علوم', '', '۰']);
+  assert.deepEqual(cells(summaryRows[0]).slice(1, 3), ['۱۸۰', '۶۰']);
+  assert.deepEqual(cells(summaryRows[1]).slice(1, 3), ['۹۰', '۳۰']);
+  assert.deepEqual(cells(summaryRows[2]).slice(1, 3), ['الف', 'هـ']);
+  assert.deepEqual(cells(summaryRows[3]).slice(1, 3), ['ارتقا صنف', 'تکرار صنف']);
+  assert.equal(context.chunks(Array(27), 26).length, 2);
+  assert.equal(context.chunks(Array(15), 14).length, 2);
+  assert.equal(context.chunks([], 14).length, 1);
+  assert.equal(context.admissionGrade({id:1, admission_year:1402},
+    [{membership_id:1, start_date:'2023-04-01', grade_level:'4'}]), '4');
+  assert.equal(context.admissionGrade({id:1, admission_year:1401},
+    [{membership_id:1, start_date:'2023-04-01', grade_level:'4'}]), '');
 });

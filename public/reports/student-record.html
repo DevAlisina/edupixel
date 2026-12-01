@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>کارت سوانح شاگرد</title>
+
+<style>
+@font-face {
+  font-family: Vazirmatn;
+  src: url('/transcript/Vazirmatn.ttf') format('truetype');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@page { size: A4 portrait; margin: 0; }
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: #eaeaea;
+  color: #111;
+  font-family: Vazirmatn, Tahoma, sans-serif;
+}
+
+.paper {
+  width: 210mm;
+  height: 297mm;
+  padding: 5mm 11mm 12mm 16mm;
+  background: #fff;
+  direction: rtl;
+  font-size: 10pt;
+  line-height: 1.5;
+}
+.masthead {
+  position: relative;
+  text-align: center;
+  padding-bottom: 3mm;
+}
+.authority { font-size: 10.5pt; line-height: 6.5mm; font-weight: 700; }
+.school { font-size: 12pt; line-height: 6mm; font-weight: 700; margin-top: 0.5mm; }
+h1 { font-size: 17pt; line-height: 1.3; margin: 2.5mm 0 0; }
+.logo {
+  position: absolute;
+  width: 25mm;
+  height: 22mm;
+  top: 3mm;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 8pt;
+  color: #888;
+}
+.logo img { width: 100%; height: 100%; object-fit: contain; }
+.logo-right { right: 13mm; }
+.logo-left { left: 13mm; }
+.form-grid { display: grid; grid-template-columns: 123mm 54mm; gap: 0 6mm; }
+table {
+  direction: rtl;
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  border: 0.5mm solid #222;
+}
+th, td {
+  border: 0.25mm solid #333;
+  text-align: center;
+  vertical-align: middle;
+  padding: 0.6mm 1mm;
+  font-weight: 400;
+}
+thead th { height: 7.5mm; border-bottom-width: 0.5mm; }
+.identity, .history { height: 139mm; }
+.identity tbody tr { height: 9.39mm; }
+.field { width: 27%; }
+.value { width: 41%; }
+.notes { width: 32%; }
+.history .photo-area { height: 85mm; padding: 0; position: relative; }
+.photo-placeholder {
+  position: absolute;
+  top: 6mm;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 27mm;
+  height: 30mm;
+  border: 0.25mm solid #aaa;
+}
+.photo-placeholder img { width: 100%; height: 100%; object-fit: contain; }
+.history-label { position: absolute; bottom: 2mm; width: 100%; text-align: center; }
+.history tr:not(:first-child) { height: 9mm; }
+.lower-grid { margin-top: 3mm; }
+.enrollment, .relatives { height: 53mm; }
+.enrollment tbody tr, .relatives tbody tr { height: 9.1mm; }
+.narrow { width: 36%; }
+.wide { width: 64%; }
+.opinion { text-align: right; margin-top: 0.5mm; }
+
+
+.results-page {
+  padding: 10mm 16.5mm 12mm 26mm;
+}
+.results-title {
+  font-size: 12pt;
+  font-weight: 700;
+  line-height: 6mm;
+  margin: 0 0 0.5mm;
+  text-align: center;
+}
+.results {
+  width: 100%;
+  border: 0.5mm solid #222;
+  font-size: 9pt;
+  line-height: 1.15;
+}
+.results .number-col { width: 5mm; }
+.results .subject-col { width: 21.1mm; }
+.results th, .results td {
+  padding: 0.15mm 0.3mm;
+  border: 0.25mm solid #333;
+  overflow-wrap: anywhere;
+}
+.results .number-heading {
+  position: relative;
+  padding: 0;
+}
+.results .number-heading span {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) rotate(-90deg);
+  font-size: 8pt;
+}
+.results .year-row, .results .grade-row { height: 6mm; }
+.results .subject-row { height: 5.45mm; }
+.results .subject-row th { font-size: 7.5pt; }
+.results .summary-row td { font-size: 7.5pt; }
+.results .summary-row, .results .attendance-row { height: 4.95mm; }
+.results .signature-row { height: 9.5mm; }
+.results .group-start > * { border-top: 0.5mm solid #222; }
+.results-note { margin-top: 1.5mm; text-align: right; }
+/* Match the shared preview toolbar while keeping paper styles local. */
+.toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  background: #fff; padding: 8px 12px; font-size: 12px; }
+.toolbar-actions, .print-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.btn-print { font: inherit; font-weight: 600; background: #1d4ed8; color: #fff;
+  border: 0; border-radius: 4px; padding: 6px 14px; cursor: pointer; }
+.btn-print:disabled { opacity: .5; cursor: default; }
+.status-badge { color: #15803d; }
+.status-badge.error { color: #b91c1c; }
+.identity td, .history td, .enrollment td, .relatives td { overflow-wrap: anywhere; }
+@media screen {
+  .paper { margin: 0 auto 12px; box-shadow: 0 4px 16px rgba(0, 0, 0, .15); }
+}
+@media print {
+  html, body { width: 210mm; height: auto; margin: 0; background: #fff; }
+  .paper { margin: 0; break-inside: avoid; page-break-inside: avoid; }
+  .paper + .paper { break-before: page; page-break-before: always; }
+  .toolbar { display: none; }
+  #recordPages { display: contents; }
+}
+</style>
+<link rel="stylesheet" href="/print/preview.css">
+</head>
+<body data-preview-state="loading">
+  <div class="toolbar no-print">
+    <div class="toolbar-actions">
+      <div class="print-actions">
+        <button type="button" class="btn-print" id="printButton" disabled>چاپ برگه (A4)</button>
+        <button type="button" class="btn-print" id="exportPdf" data-page-size="A4" data-orientation="portrait" data-file-name="EduPixel-student-record.pdf" hidden disabled>ذخیره PDF</button>
+        <span id="pdfExportStatus" role="status"></span>
+      </div>
+    </div>
+    <span class="preview-note">پیش‌نمایش کارت سوانح</span>
+    <span id="overflowStatus" role="status" class="status-badge">در حال بررسی ابعاد A4...</span>
+    <div class="preview-zoom no-print" role="group" aria-label="بزرگ‌نمایی برگه‌ها">
+      <button type="button" data-zoom-out aria-label="کوچک‌نمایی" disabled>−</button>
+      <button type="button" data-zoom-reset aria-label="بازنشانی بزرگ‌نمایی" disabled>100%</button>
+      <button type="button" data-zoom-in aria-label="بزرگ‌نمایی" disabled>+</button>
+    </div>
+  </div>
+
+  <!-- صفحه A4 -->
+  <div class="preview-loading" role="status">
+    <span class="preview-spinner" aria-hidden="true"></span>
+    <span class="preview-loading-text">در حال آماده‌سازی پیش‌نمایش…</span>
+  </div>
+  <div class="preview-viewport" tabindex="0" role="region" aria-label="برگه‌های پیش‌نمایش" aria-busy="true">
+    <div class="preview-stage">
+      <div id="recordPages" class="preview-document">
+<main class="paper" id="paper">
+  <header class="masthead">
+    <div class="logo logo-right"><img src="/transcript/Arms-of-the-Islamic-Emirate-of-Afghanistan.svg" alt="لوگوی دولت"></div>
+    <div class="logo logo-left"><img src="/transcript/MinistryOfEducation-Logo.svg" alt="لوگوی وزارت"></div>
+    <div class="authority">وزارت معارف<br><span data-setting="province"></span><br><span data-setting="education_office"></span></div>
+    <div class="school"><span data-setting="school_name"></span></div>
+    <h1>کارت سوانح</h1>
+  </header>
+  <section class="form-grid">
+    <table class="identity">
+      <colgroup><col class="field"><col class="value"><col class="notes"></colgroup>
+      <thead><tr><th colspan="2">مشخصات شاگرد</th><th>ملاحظات</th></tr></thead>
+      <tbody>
+        <tr><td>اسم</td><td></td><td></td></tr>
+        <tr><td>اسم پدر</td><td></td><td></td></tr>
+        <tr><td>اسم پدر کلان</td><td></td><td></td></tr>
+        <tr><td>سال تولد</td><td></td><td></td></tr>
+        <tr><td>سکونت فعلی</td><td></td><td></td></tr>
+        <tr><td>سکونت اصلی</td><td></td><td></td></tr>
+        <tr><td>زبان مادری</td><td></td><td></td></tr>
+        <tr><td>زبان پدری</td><td></td><td></td></tr>
+        <tr><td>شماره تذکره</td><td></td><td></td></tr>
+        <tr><td>شماره تذکره پدر</td><td></td><td></td></tr>
+        <tr><td>درجه تحصیل پدر</td><td></td><td></td></tr>
+        <tr><td>وظیفه پدر</td><td></td><td></td></tr>
+        <tr><td>شماره اساس</td><td></td><td></td></tr>
+        <tr><td>ولی شاگرد - تماس</td><td></td><td></td></tr>
+      </tbody>
+    </table>
+    <table class="history">
+      <colgroup><col class="narrow"><col class="wide"></colgroup>
+      <tbody>
+        <tr><td colspan="2" class="photo-area"><div class="photo-placeholder"><img hidden alt="عکس شاگرد"></div><div class="history-label">شماره های اساس جدید</div></td></tr>
+        <tr><th>اساس</th><th>مکتب و صنف</th></tr>
+        <tr><td></td><td></td></tr>
+        <tr><td></td><td></td></tr>
+        <tr><td></td><td></td></tr>
+        <tr><td></td><td></td></tr>
+        <tr><td></td><td></td></tr>
+      </tbody>
+    </table>
+  </section>
+  <section class="form-grid lower-grid">
+    <table class="enrollment">
+      <colgroup><col class="field"><col class="value"><col class="notes"></colgroup>
+      <thead><tr><th colspan="2">شمولیت</th><th>انفکاک</th></tr></thead>
+      <tbody>
+        <tr><td>نمبر مکتوب</td><td></td><td></td></tr>
+        <tr><td>تاریخ شمول</td><td></td><td></td></tr>
+        <tr><td>صنف شمول</td><td></td><td></td></tr>
+        <tr><td>نوع شمول</td><td></td><td></td></tr>
+        <tr><td>مرجع مربوطه</td><td></td><td></td></tr>
+      </tbody>
+    </table>
+    <table class="relatives">
+      <colgroup><col class="narrow"><col class="wide"></colgroup>
+      <thead><tr><th colspan="2">اقارب نزدیک</th></tr></thead>
+      <tbody>
+        <tr><td>برادر</td><td></td></tr>
+        <tr><td>کاکا</td><td></td></tr>
+        <tr><td>ماما</td><td></td></tr>
+        <tr><td>پسرکاکا</td><td></td></tr>
+        <tr><td>پسرماما</td><td></td></tr>
+      </tbody>
+    </table>
+  </section>
+  <div class="opinion">نظریه اداره مکتب:</div>
+</main>
+<main class="paper results-page" id="results-page">
+  <h2 class="results-title">نتایج امتحانات در دوره های تعلیمی</h2>
+  <table class="results" aria-label="نتایج امتحانات در دوره های تعلیمی">
+    <colgroup>
+      <col class="number-col">
+      <col class="subject-col">
+      <col span="14">
+    </colgroup>
+    <tbody>
+      <tr class="year-row"><th class="number-heading" rowspan="2"><span>شماره</span></th><th>سال</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+      <tr class="grade-row"><th>صنف</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+      <tr class="summary-row group-start" data-result="total_score"><th colspan="2">مجموع نمرات</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+      <tr class="summary-row" data-result="result_code"><th colspan="2">نتیجه</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+      <tr class="summary-row" data-result="letter_grade_code"><th colspan="2">درجه</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+      <tr class="summary-row" data-result="average_score"><th colspan="2">فیصدی</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+      <tr class="attendance-row group-start" data-result="instructional_days"><th colspan="2">ایام سال تعلیمی</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+      <tr class="attendance-row" data-result="present"><th colspan="2">حاضر</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+      <tr class="attendance-row" data-result="absent"><th colspan="2">غیر حاضر</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+      <tr class="attendance-row" data-result="sick"><th colspan="2">مریض</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+      <tr class="attendance-row" data-result="leave"><th colspan="2">رخصت</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+      <tr class="signature-row"><th colspan="2">امضای نگران</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+    </tbody>
+  </table>
+  <div class="results-note">تبصره:</div>
+</main>
+      </div>
+    </div>
+  </div>
+  <script src="/pdf-export.js" defer></script>
+  <script src="/print/preview.js" defer></script>
+  <script src="/reports/student-record.js" defer></script>
+</body>
+</html>

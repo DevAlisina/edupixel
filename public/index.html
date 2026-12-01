@@ -1948,11 +1948,13 @@
         <div class="student-profile">
           <div class="profile-heading">
             ${back}
-            ${account.is_admin ? `<div class="actions">
-              <button type="button" class="btn btn-sm" onclick="switchSection('enrollments'); openCreate(${row.membership_id})">ثبت‌نام در صنف</button>
+            <div class="actions">
+              <a class="btn btn-sm btn-outline" href="/reports/student-record.html?student_id=${Number(row.id)}" target="_blank" rel="noopener">چاپ سوانح</a>
+              ${account.is_admin ? `<button type="button" class="btn btn-sm" onclick="switchSection('enrollments'); openCreate(${row.membership_id})">ثبت‌نام در صنف</button>
               <button type="button" class="btn btn-sm btn-outline" onclick="openMembershipAction(${row.id}, 'readmit')">تغییر اساس / شمولیت مجدد</button>
               ${row.is_dismissed ? '' : `<button type="button" class="btn btn-sm btn-outline" onclick="openMembershipAction(${row.id}, 'dismiss')">منفک کردن</button>`}
-              ${recordActions({key: 'students'}, row)}</div>` : ''}
+              ${recordActions({key: 'students'}, row)}` : ''}
+            </div>
           </div>
           <section class="card section-card" aria-labelledby="studentProfileName">
             <div class="profile-identity">

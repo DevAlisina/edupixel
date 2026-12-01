@@ -37,7 +37,7 @@ test('all printable routes have a separate PDF control and matching paper size',
   const reports = readdirSync(join(root, 'public/reports')).filter(name => name.endsWith('.html'))
     .map(name => 'public/reports/' + name);
   const pages = [...reports, 'public/transcript/index.html'].filter(path => /id="print(?:Report|Button)"/.test(read(path)));
-  assert.equal(pages.length, 10);
+  assert.equal(pages.length, 11);
   for (const path of pages) {
     const html = read(path);
     const [, size, orientation] = html.match(/@page\s*\{\s*size:\s*(A[45])\s+(portrait|landscape)/);

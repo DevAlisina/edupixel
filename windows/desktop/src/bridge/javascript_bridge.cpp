@@ -21,7 +21,7 @@ bool IsReportUrl(const CefString& url, const std::string& origin) {
         path == "/reports/review.html" || path == "/reports/cover.html" ||
         path == "/reports/grades.html" || path == "/reports/subjects.html" ||
         path == "/reports/result-lists.html" || path == "/reports/grade12-statistics.html" ||
-        path == "/reports/grade12-statistics-all.html" ||
+        path == "/reports/grade12-statistics-all.html" || path == "/reports/student-record.html" ||
         path == "/transcript/index.html" || path == "/transcript/";
 }
 

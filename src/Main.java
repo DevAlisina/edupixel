@@ -167,7 +167,9 @@ public class Main {
             if (!read) throw new Access.Denied();
             var query = parseQuery(ex);
             if (path.equals("/reports/grade12-statistics-all.html")) throw new Access.Denied();
-            if (path.startsWith("/reports/") && path.endsWith(".html")) {
+            if (path.equals("/reports/student-record.html")) {
+                requireScope(Access.students(user), parseParamLong(query.getOrDefault("student_id", "0"), "student_id"));
+            } else if (path.startsWith("/reports/") && path.endsWith(".html")) {
                 requireScope(Access.classes(user), parseParamLong(query.getOrDefault("class_id", "0"), "class_id"));
             }
             if (Set.of("/transcript/", "/transcript/index.html").contains(path)) {
@@ -1082,6 +1084,13 @@ public class Main {
         String method = ex.getRequestMethod();
 
         if (sub.equals("/bulk")) { bulkStudents(ex); return; }
+        if (sub.matches("/\\d+/record")) {
+            if (!"GET".equals(method)) { methodNotAllowed(ex); return; }
+            long id = parseId(sub.substring(0, sub.lastIndexOf('/')));
+            var record = StudentRecord.load(id, ACCOUNT.get());
+            if (record == null) notFound(ex); else sendJson(ex, 200, record);
+            return;
+        }
         if (sub.matches("/\\d+/(readmit|dismiss)")) {
             int slash = sub.lastIndexOf('/');
             studentMembershipAction(ex, parseId(sub.substring(0, slash)), sub.substring(slash + 1));
@@ -1922,6 +1931,7 @@ public class Main {
             case "/reports/grades.html", "/reports/results.html", "/reports/subjects.html", "/reports/summary.html",
                  "/reports/cover.html", "/reports/review.html", "/reports/result-lists.html", "/reports/preview.js", "/reports/grade12-template.html", "/reports/grade10-11-template.html", "/reports/grade12-summary-template.html", "/reports/grade10-11-summary-template.html", "/reports/grade12.js", "/reports/grade10-11-review-template.html", "/reports/grade12-review-template.html",
                  "/reports/grade1-9-template.html", "/reports/grade12-statistics.html", "/reports/grade12-statistics-all.html",
+                 "/reports/student-record.html", "/reports/student-record.js",
                  "/transcript/academic-year.js", "/solar-date-picker.js",
                  "/transcript/preview.js", "/pdf-export.js", "/print/preview.js", "/print/preview.css",
                  "/transcript/Vazirmatn.ttf",
