@@ -1949,7 +1949,7 @@
           <div class="profile-heading">
             ${back}
             <div class="actions">
-              <a class="btn btn-sm btn-outline" href="/reports/student-record.html?student_id=${Number(row.id)}" target="_blank" rel="noopener">چاپ سوانح</a>
+              <a class="btn btn-sm btn-outline" href="/reports/student-record.html?student_id=${Number(row.id)}&amp;membership_id=${Number(row.membership_id)}" target="_blank" rel="noopener">چاپ سوانح</a>
               ${account.is_admin ? `<button type="button" class="btn btn-sm" onclick="switchSection('enrollments'); openCreate(${row.membership_id})">ثبت‌نام در صنف</button>
               <button type="button" class="btn btn-sm btn-outline" onclick="openMembershipAction(${row.id}, 'readmit')">تغییر اساس / شمولیت مجدد</button>
               ${row.is_dismissed ? '' : `<button type="button" class="btn btn-sm btn-outline" onclick="openMembershipAction(${row.id}, 'dismiss')">منفک کردن</button>`}
@@ -1999,6 +1999,7 @@
               ];
               return `<article class="card section-card">
                 <h3>نمبر اساس: ${esc(membership.asas_number)} · ${membership.superseded_at ? 'آرشیو' : 'جاری'}${membership.is_dismissed ? ' · منفک' : ''}</h3>
+                ${membership.id !== row.membership_id ? `<a class="btn btn-sm btn-outline" href="/reports/student-record.html?student_id=${Number(row.id)}&amp;membership_id=${Number(membership.id)}" target="_blank" rel="noopener">چاپ سوانح این اساس</a>` : ''}
                 <dl class="profile-fields">${admissionFields.map(([label,value]) => `<div><dt>${esc(label)}</dt><dd>${esc(value ?? '—')}</dd></div>`).join('')}</dl>
                 ${registrations.length ? `<div class="enrollment-list">${registrations.map(e => `<a class="btn btn-outline" href="#enrollments/${e.id}/result">${esc(e.className)} · ${esc(e.yearName)}</a>`).join('')}</div>` : '<p class="student-meta">بدون ثبت‌نام</p>'}
               </article>`;

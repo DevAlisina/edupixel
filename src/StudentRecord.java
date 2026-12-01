@@ -7,7 +7,7 @@ import java.util.Map;
 final class StudentRecord {
     private StudentRecord() {}
 
-    static Map<String, Object> load(long studentId, Auth.Account account) throws SQLException {
+    static Map<String, Object> load(long studentId, long membershipId, Auth.Account account) throws SQLException {
         try (var conn = Database.connect()) {
             conn.setAutoCommit(false);
             String studentScope = account.admin() ? "" : " AND id IN (" + Access.students(account) + ")";
@@ -16,15 +16,18 @@ final class StudentRecord {
 
             String membershipScope = account.admin() ? "" : " AND id IN (" + Access.memberships(account) + ")";
             var memberships = Database.queryList(conn,
-                "SELECT * FROM student_memberships WHERE student_id=?" + membershipScope + " ORDER BY id", studentId);
+                "SELECT * FROM student_memberships WHERE student_id=? AND id=?" + membershipScope, studentId, membershipId);
+            if (memberships.isEmpty()) return null;
+            var newerMemberships = Database.queryList(conn,
+                "SELECT asas_number, admission_grade FROM student_memberships WHERE student_id=? AND id>?"
+                    + membershipScope + " ORDER BY id", studentId, membershipId);
             var registrations = Database.queryList(conn, """
                 SELECT e.id, e.membership_id, c.grade_level, y.start_date, y.end_date
                 FROM enrollments e
-                JOIN student_memberships m ON m.id=e.membership_id
                 JOIN classes c ON c.id=e.class_id
                 JOIN academic_years y ON y.id=c.academic_year_id
-                WHERE m.student_id=? AND e.id IN (
-                """ + Access.enrollments(account) + ") ORDER BY y.start_date, e.id", studentId);
+                WHERE e.membership_id=? AND e.id IN (
+                """ + Access.enrollments(account) + ") ORDER BY y.start_date, e.id", membershipId);
 
             var results = new ArrayList<Map<String, Object>>();
             var subjects = new LinkedHashMap<Object, Object>();
@@ -64,7 +67,8 @@ final class StudentRecord {
                 results.add(result);
             }
             conn.commit();
-            return Map.of("student", students.getFirst(), "memberships", memberships,
+            return Map.of("student", students.getFirst(), "membership", memberships.getFirst(),
+                "newer_memberships", newerMemberships,
                 "registrations", registrations, "subjects", subjects.entrySet().stream()
                     .map(entry -> Map.of("id", entry.getKey(), "name", entry.getValue())).toList(),
                 "results", results);

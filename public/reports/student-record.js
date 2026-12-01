@@ -79,7 +79,7 @@ function fillIdentity(page, student, membership, subsequent, registrations, sett
     const member = subsequent[i - 2];
     if (!member) return;
     row.cells[0].textContent = member.asas_number;
-    row.cells[1].textContent = [settings.school_name, admissionGrade(member, registrations)].filter(Boolean).join(' - ');
+    row.cells[1].textContent = [settings.school_name, member.admission_grade].filter(Boolean).join(' - ');
   });
 }
 
@@ -133,18 +133,23 @@ async function get(path) {
 }
 
 async function load() {
-  const id = new URLSearchParams(location.search).get('student_id');
-  if (!/^\d+$/.test(id ?? '')) throw new Error('شناسهٔ شاگرد نامعتبر است.');
-  const [record, settings] = await Promise.all([get('students/' + id + '/record'), get('school-settings')]);
-  const {student, memberships, registrations, subjects, results} = record;
+  const query = new URLSearchParams(location.search);
+  const id = query.get('student_id');
+  const membershipId = query.get('membership_id');
+  if (!/^\d+$/.test(id ?? '') || !/^\d+$/.test(membershipId ?? ''))
+    throw new Error('شناسهٔ شاگرد یا عضویت نامعتبر است.');
+  const [record, settings] = await Promise.all([
+    get('students/' + id + '/record?membership_id=' + membershipId), get('school-settings')
+  ]);
+  const {student, membership, newer_memberships, registrations, subjects, results} = record;
   const identity = pages.firstElementChild;
   const resultTemplate = pages.lastElementChild;
   // Keep the two original sheets for normal records; repeat a sheet only if its capacity is exceeded.
   pages.replaceChildren();
-  for (const group of chunks(memberships.slice(1), 5)) {
+  for (const group of chunks(newer_memberships, 5)) {
     const page = identity.cloneNode(true);
     page.removeAttribute('id');
-    fillIdentity(page, student, memberships[0] ?? {}, group, registrations, settings);
+    fillIdentity(page, student, membership, group, registrations, settings);
     pages.append(page);
     await preview.checkpoint();
   }

@@ -108,6 +108,7 @@ test('record cards align unique subjects by ID without changing per-enrollment r
   };
   const page = {querySelector: () => table};
   const button = {addEventListener() {}};
+  const requests = [];
   const context = vm.createContext({
     document: {
       getElementById: () => button,
@@ -115,10 +116,11 @@ test('record cards align unique subjects by ID without changing per-enrollment r
     },
     createPrintPreview: () => ({}), bindPdfExport: () => ({}),
     window: {addEventListener() {}},
-    URLSearchParams, location: {search: '?student_id=1'},
-    fetch: () => new Promise(() => {})
+    URLSearchParams, location: {search: '?student_id=1&membership_id=42'},
+    fetch: path => { requests.push(path); return new Promise(() => {}); }
   });
   vm.runInContext(read('public/reports/student-record.js'), context);
+  assert.deepEqual(requests, ['/api/students/1/record?membership_id=42', '/api/school-settings']);
   const results = [
     {start_date: '2023-04-01', grade_level: '4', scores: {'1': 100, '2': 80},
       total_score: 180, average_score: 90, letter_grade_code: 'A', result_code: 'PROMOTED'},

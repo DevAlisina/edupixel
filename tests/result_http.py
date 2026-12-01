@@ -517,15 +517,29 @@ def run_access_cases(db):
     assert teacher("grades?class_id=2")[1] == []
     assert teacher("classes/1/reports?term=TERM_1")[0] == 200
     assert teacher("enrollments/1/result")[0] == 200
-    code, record = teacher("students/1/record")
+    db.execute("INSERT INTO student_memberships(id,student_id,asas_number,superseded_at) VALUES (998,1,'hidden-record','2025-01-01')")
+    db.execute("INSERT INTO enrollments(id,membership_id,class_id) VALUES (998,998,2)")
+    db.commit()
+    code, record = teacher("students/1/record?membership_id=1")
     assert code == 200 and {r["id"] for r in record["registrations"]} == {1}
-    with teacher_client.open("http://127.0.0.1:8080/reports/student-record.html?student_id=1") as response:
+    assert record["membership"]["id"] == 1 and record["newer_memberships"] == []
+    assert teacher("students/1/record?membership_id=998")[0] == 403
+    assert teacher("students/1/record")[0] == 400
+    with teacher_client.open("http://127.0.0.1:8080/reports/student-record.html?student_id=1&membership_id=1") as response:
         assert response.status == 200
     try:
-        teacher_client.open("http://127.0.0.1:8080/reports/student-record.html?student_id=999")
+        teacher_client.open("http://127.0.0.1:8080/reports/student-record.html?student_id=999&membership_id=999")
         raise AssertionError("Out-of-scope record page was accessible")
     except HTTPError as error:
         assert error.code == 403
+    try:
+        teacher_client.open("http://127.0.0.1:8080/reports/student-record.html?student_id=1&membership_id=998")
+        raise AssertionError("Out-of-scope membership record page was accessible")
+    except HTTPError as error:
+        assert error.code == 403
+    db.execute("DELETE FROM enrollments WHERE id=998")
+    db.execute("DELETE FROM student_memberships WHERE id=998")
+    db.commit()
     for path in ("classes/2", "classes/2/reports?term=TERM_2", "enrollments/999",
                  "enrollments/999/result", "students/999", "students/999/photo", "students/999/record", "users", "teachers"):
         assert teacher(path)[0] == 403, path
@@ -636,19 +650,21 @@ def run_membership_cases(db):
     assert code == 201 and bulk["enrolled_count"] == 1
     bulk_student = request("students?asas_number=000-bulk")[1][0]
     assert request(f"enrollments?membership_id={bulk_student['membership_id']}")[1][0]["class_id"] == 2
-    # Two finalized years with overlapping but different curricula, across membership changes.
+    # Finalized years with different curricula within one membership, plus an archived membership.
     db.executescript("""
         INSERT INTO academic_years(id,name,start_date,end_date) VALUES
-            (901,'Record first','2023-04-01','2023-12-01'), (902,'Record second','2024-04-01','2024-12-01');
+            (901,'Record first','2023-04-01','2023-12-01'), (902,'Record second','2024-04-01','2024-12-01'),
+            (903,'Record third','2025-04-01','2025-12-01');
         INSERT INTO classes(id,name,grade_level,section_group,academic_year_id,deprivation_days,
                             term1_instructional_days,term2_instructional_days)
-            VALUES (901,'Grade 4 A','4','A',901,56,0,0), (902,'Grade 5 B','5','B',902,56,0,0);
+            VALUES (901,'Grade 4 A','4','A',901,56,0,0), (902,'Grade 5 B','5','B',902,56,0,0), (903,'Grade 6 A','6','A',903,56,0,0);
         INSERT INTO class_subjects(id,class_id,subject_id,sort_order) VALUES
-            (901,901,1,1),(902,901,2,2),(903,902,2,1),(904,902,3,2);
+            (901,901,1,1),(902,901,2,2),(903,902,2,1),(904,902,3,2),(905,903,3,1),(906,903,4,2);
     """)
     for enrollment_id, membership, class_id, subjects, marks in (
         (901, old, 901, (901, 902), ((40, 60), (30, 50))),
         (902, new, 902, (903, 904), ((20, 40), (30, 40))),
+        (903, new, 903, (905, 906), ((40, 60), (30, 50))),
     ):
         db.execute("INSERT INTO enrollments(id,membership_id,class_id,term1_attendance_mask,term2_attendance_mask) VALUES (?,?,?,15,15)",
                    (enrollment_id, membership, class_id))
@@ -662,23 +678,39 @@ def run_membership_cases(db):
                        (enrollment_id, class_id, subject, second))
         db.commit()
         assert request(f"enrollments/{enrollment_id}/result/finalize", "POST", {"term":"TERM_2"})[1]["status"] == "finalized"
-    code, record = request(f"students/{sid}/record")
-    assert code == 200 and [m["id"] for m in record["memberships"]] == [old,new]
-    assert [subject["id"] for subject in record["subjects"]] == [1,2,3]
+    old_path = f"students/{sid}/record?membership_id={old}"
+    new_path = f"students/{sid}/record?membership_id={new}"
+    code, archived = request(old_path)
+    assert code == 200 and archived["membership"]["id"] == old
+    assert archived["membership"]["asas_number"] == "000-old"
+    assert archived["membership"]["is_dismissed"] == 1
+    assert [m["asas_number"] for m in archived["newer_memberships"]] == ["000-new"]
+    assert [subject["id"] for subject in archived["subjects"]] == [1,2]
+    assert [r["id"] for r in archived["results"]] == [901]
+    assert archived["results"][0]["scores"] == {"1":100,"2":80}
+    code, record = request(new_path)
+    assert code == 200 and record["membership"]["id"] == new
+    assert record["membership"]["asas_number"] == "000-new"
+    assert record["membership"]["is_dismissed"] == 0 and record["newer_memberships"] == []
+    assert all(r["membership_id"] == new for r in record["registrations"])
+    assert [subject["id"] for subject in record["subjects"]] == [2,3,4]
     first, second = record["results"]
-    assert [first["id"], second["id"]] == [901,902]
-    assert first["scores"] == {"1":100,"2":80} and second["scores"] == {"2":60,"3":70}
-    assert first["average_score"] == 90 and second["average_score"] == 65
-    assert first["letter_grade_code"] == "A" and second["letter_grade_code"] == "C"
-    assert first["total_score"] == 180 and second["total_score"] == 130 and second["present"] == 0
-    assert request("students/999999/record")[0] == 404
-    assert request(f"students/{sid}/record", "POST", {})[0] == 405
+    assert [first["id"], second["id"]] == [902,903]
+    assert first["scores"] == {"2":60,"3":70} and second["scores"] == {"3":100,"4":80}
+    assert first["average_score"] == 65 and second["average_score"] == 90
+    assert first["letter_grade_code"] == "C" and second["letter_grade_code"] == "A"
+    assert first["total_score"] == 130 and second["total_score"] == 180 and second["present"] == 0
+    assert request(f"students/999999/record?membership_id={new}")[0] == 404
+    assert request(f"students/{sid}/record?membership_id=1")[0] == 404
+    assert request(f"students/{sid}/record")[0] == 400
+    assert request(new_path, "POST", {})[0] == 405
     db.execute("UPDATE grades SET score=39 WHERE enrollment_id=902 AND class_subject_id=903 AND term='TERM_2'")
     db.commit()
-    stale = request(f"students/{sid}/record")[1]
-    assert [r["id"] for r in stale["results"]] == [901]
-    assert [s["id"] for s in stale["subjects"]] == [1,2]
-    print("PASS: student record uses finalized history across memberships, unique curricula and individual result calculations")
+    stale = request(new_path)[1]
+    assert [r["id"] for r in stale["results"]] == [903]
+    assert [s["id"] for s in stale["subjects"]] == [3,4]
+    assert request(old_path)[1]["results"] == archived["results"]
+    print("PASS: student record isolates memberships and preserves unique curricula and individual result calculations")
     assert not db.execute("PRAGMA foreign_key_check").fetchall()
     print("PASS: membership history, dismissal, atomic readmission, historical reports, and bulk import")
 

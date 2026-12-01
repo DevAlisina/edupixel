@@ -169,6 +169,7 @@ public class Main {
             if (path.equals("/reports/grade12-statistics-all.html")) throw new Access.Denied();
             if (path.equals("/reports/student-record.html")) {
                 requireScope(Access.students(user), parseParamLong(query.getOrDefault("student_id", "0"), "student_id"));
+                requireScope(Access.memberships(user), parseParamLong(query.get("membership_id"), "membership_id"));
             } else if (path.startsWith("/reports/") && path.endsWith(".html")) {
                 requireScope(Access.classes(user), parseParamLong(query.getOrDefault("class_id", "0"), "class_id"));
             }
@@ -1087,7 +1088,10 @@ public class Main {
         if (sub.matches("/\\d+/record")) {
             if (!"GET".equals(method)) { methodNotAllowed(ex); return; }
             long id = parseId(sub.substring(0, sub.lastIndexOf('/')));
-            var record = StudentRecord.load(id, ACCOUNT.get());
+            long membershipId = parseParamLong(parseQuery(ex).get("membership_id"), "membership_id");
+            var account = ACCOUNT.get();
+            if (!account.admin()) requireScope(Access.memberships(account), membershipId);
+            var record = StudentRecord.load(id, membershipId, account);
             if (record == null) notFound(ex); else sendJson(ex, 200, record);
             return;
         }
