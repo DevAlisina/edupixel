@@ -1,0 +1,42 @@
+body.excel-import-view { overflow:hidden; }
+.excel-import-view .app { display:block; height:100vh; height:100dvh; min-height:0; }
+.excel-import-view .sidebar, .excel-import-view .sidebar-overlay, .excel-import-view .topbar, .excel-import-view .workspace-bar { display:none!important; }
+.excel-import-view .main, .excel-import-view .content { height:100%; min-height:0; min-width:0; }
+.excel-import-view .content { padding:0; margin:0; max-inline-size:none; inline-size:100%; }
+.excel-import { height:100%; min-height:0; display:flex; flex-direction:column; background:var(--surface); }
+.excel-tools { display:flex; gap:5px; align-items:center; flex-wrap:wrap; padding:5px 7px; border-bottom:1px solid var(--border); font-size:.8rem; }
+.excel-tools strong { font-size:.9rem; }
+.excel-import :is(button,.excel-button,select,input) { font:inherit; border:1px solid var(--border); border-radius:3px; color:var(--text); background:var(--surface); padding:4px 7px; min-height:30px; box-sizing:border-box; }
+.excel-import :is(button,.excel-button) { cursor:pointer; text-decoration:none; }
+.excel-import button:disabled { opacity:.5; cursor:default; }
+.excel-import button[aria-pressed=true] { background:var(--primary-soft); border-color:var(--primary); }
+.excel-import .excel-primary { background:var(--primary); color:white; }
+.excel-file { position:relative; display:inline-flex; align-items:center; overflow:hidden; }
+.excel-file input { position:absolute; inset:0; opacity:0; width:100%; cursor:pointer; }
+.excel-file:focus-within { outline:2px solid var(--primary); }
+.excel-tools label { display:inline-flex; align-items:center; gap:4px; }
+.excel-tools input[type=number] { width:5rem; direction:ltr; }
+.excel-spacer { flex:1; }
+.excel-body { flex:1; min-height:0; min-width:0; display:flex; }
+.excel-mappings { flex:0 0 260px; min-width:0; overflow:auto; padding:6px; border-inline-end:1px solid var(--border); font-size:.8rem; background:var(--surface); }
+.excel-mappings[hidden] { display:none; }
+.excel-range { display:flex; gap:3px; flex-wrap:wrap; margin:6px 0; }
+.excel-range input { width:100%; min-width:0; }
+.excel-mappings [data-fields] { display:grid; gap:3px; }
+.excel-mappings [data-field] { text-align:start; display:flex; align-items:center; justify-content:space-between; gap:5px; min-width:0; }
+.excel-mappings [data-field] b { font-size:.72rem; white-space:nowrap; }
+.excel-viewport { flex:1; min-width:0; min-height:0; overflow:auto; position:relative; direction:ltr; background:white; overscroll-behavior:contain; }
+.excel-viewport canvas { position:absolute; top:0; left:0; touch-action:none; cursor:grab; }
+.excel-viewport[data-mode=select] canvas { cursor:crosshair; }
+.excel-status { padding:4px 8px; min-height:24px; font-size:.8rem; border-top:1px solid var(--border); }
+@media(max-width:640px) {
+  .excel-body { flex-direction:column; }
+  .excel-mappings { flex:0 0 auto; max-height:32%; border-inline-end:0; border-bottom:1px solid var(--border); }
+  .excel-mappings [data-fields] { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .excel-tools { font-size:.75rem; }
+  .excel-import :is(button,.excel-button,select,input) { min-height:34px; }
+  .excel-mappings [data-field] { flex-wrap:wrap; }
+}
+
+.excel-tools [data-filename] { max-width:min(45vw,20rem); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.excel-tools [data-sheet] { max-width:45vw; }

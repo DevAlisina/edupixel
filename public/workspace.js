@@ -522,13 +522,15 @@ function parseStudentClipboard(text) {
   return rows;
 }
 
+let studentBulkDraft = null;
+
 function renderBulkStudents(area) {
   document.getElementById('pageTitle').textContent = 'افزودن جمعی دانش‌آموزان';
   document.getElementById('addBtn').style.display = 'none';
   const definitions = SECTIONS.find(s => s.key === 'students').fields;
   const fields = studentBulkKeys.map(key => definitions.find(f => f.name === key));
   area.innerHTML = `<section class="card student-bulk">
-    <div class="toolbar"><a class="btn btn-outline" href="#students">بازگشت به دانش‌آموزان</a></div>
+    <div class="toolbar"><a class="btn btn-outline" href="#students">بازگشت به دانش‌آموزان</a><button type="button" class="btn btn-primary" data-excel>ورود مستقیم اکسل</button></div>
     <details open><summary>راهنمای افزودن جمعی دانش‌آموزان</summary>
       <ol class="entry-help">
         <li>یک صفحه جدید در اکسل ایجاد کنید.</li>
@@ -585,7 +587,24 @@ function renderBulkStudents(area) {
       cell.append(input);
     });
   };
-  append();
+  const draft = studentBulkDraft;
+  studentBulkDraft = null;
+  if (draft) {
+    draft.rows.forEach(append);
+    if (!draft.rows.length) append();
+    form.elements.namedItem('class_id').value = draft.classId || '';
+    if (draft.imported) status.textContent = draft.rows.length + ' ردیف از اکسل وارد شد. اطلاعات را بررسی کنید.';
+  } else append();
+  area.querySelector('[data-excel]').addEventListener('click', () => {
+    if (form.dataset.saving === 'true') return;
+    studentBulkDraft = {
+      rows: [...tbody.rows].map(row => [...row.querySelectorAll('input')].map(input => input.value)),
+      classId: form.elements.namedItem('class_id').value
+    };
+    // The draft is held in memory while navigating to the importer.
+    renderedHash = '#students/bulk/excel';
+    location.hash = renderedHash;
+  });
   add.addEventListener('click', () => {
     if (tbody.rows.length >= 1000) { status.textContent = 'حداکثر ۱۰۰۰ ردیف مجاز است.'; return; }
     append();

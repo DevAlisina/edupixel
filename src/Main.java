@@ -1970,7 +1970,7 @@ public class Main {
         String path = ex.getRequestURI().getPath();
         String asset = switch (path) {
             case "/", "/index.html" -> "index.html";
-            case "/login.html", "/login.js", "/theme.css", "/workspace.js", "/workspace.css", "/icons/hugeicons.svg" -> path.substring(1);
+            case "/login.html", "/login.js", "/theme.css", "/workspace.js", "/workspace.css", "/excel-import.js", "/excel-import.css", "/excel-import-worker.js", "/vendor/sheetjs-0.20.3.min.js", "/icons/hugeicons.svg" -> path.substring(1);
             case "/transcript/", "/transcript/index.html" -> "transcript/index.html";
             case "/reports/grades.html", "/reports/results.html", "/reports/subjects.html", "/reports/summary.html",
                  "/reports/cover.html", "/reports/review.html", "/reports/result-lists.html", "/reports/preview.js", "/reports/grade12-template.html", "/reports/grade10-11-template.html", "/reports/grade12-summary-template.html", "/reports/grade10-11-summary-template.html", "/reports/grade12.js", "/reports/grade10-11-review-template.html", "/reports/grade12-review-template.html",

@@ -621,6 +621,7 @@
     }
   </style>
   <link rel="stylesheet" href="/workspace.css">
+  <link rel="stylesheet" href="/excel-import.css">
 </head>
 <body>
   <a class="skip-link" href="#content" onclick="event.preventDefault(); document.getElementById('content').focus()">رفتن به محتوای صفحه</a>
@@ -684,6 +685,7 @@
 
   <script src="/solar-date-picker.js"></script>
   <script src="/workspace.js"></script>
+  <script src="/excel-import.js"></script>
   <script>
     const TERM_LABELS = { TERM_1: 'چهار و نیم ماهه', TERM_2: 'سالانه' };
     const T1_LABELS = {
@@ -1192,6 +1194,10 @@
       clearTimeout(searchTimer);
       tablePage = rosterPage = 0;
       const content = document.getElementById('content');
+      const excelRoute = currentSection === 'students' && account.is_admin && location.hash === '#students/bulk/excel';
+      document.body.classList.toggle('excel-import-view', excelRoute);
+      closeExcelImport();
+      if (location.hash !== '#students/bulk' && !excelRoute) studentBulkDraft = null;
       document.getElementById('addBtn').style.display = 'none';
       renderWorkspaceBar();
       content.innerHTML = loadingMarkup();
@@ -1236,6 +1242,7 @@
       document.getElementById('pageTitle').textContent = sec.title;
       document.getElementById('addBtn').style.display = sec.api && account.is_admin ? 'inline-flex' : 'none';
 
+      if (excelRoute) return renderExcelImport(content);
       if (currentSection === 'students' && account.is_admin && location.hash === '#students/bulk') return renderBulkStudents(content);
       if (location.hash === '#grades/bulk') return renderBulkEntry(content, 'grades');
       if (location.hash === '#attendance/bulk') return renderBulkEntry(content, 'attendance');
