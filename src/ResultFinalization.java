@@ -34,7 +34,7 @@ final class ResultFinalization {
             return outcome(enrollmentId, "incomplete", "MISSING_GRADES", current);
         }
         var missing = new ArrayList<String>();
-        addMissingAttendance(missing, enrollment, "term1", "چهارونیم‌ماهه");
+        addMissingAttendance(missing, enrollment, "term1", "چهار و نیم ماهه");
         if (!first) addMissingAttendance(missing, enrollment, "term2", "سالانه");
         if (!missing.isEmpty()) {
             var response = outcome(enrollmentId, "incomplete", "MISSING_ATTENDANCE", current);
@@ -45,7 +45,7 @@ final class ResultFinalization {
 
         if (!first && ((Number) enrollment.get("term2_attendance_exception")).intValue()==0 && enrollment.get("term2_instructional_days") == null) {
             var response = outcome(enrollmentId, "incomplete", "MISSING_TERM_2_INSTRUCTIONAL_DAYS", current);
-            response.put("error", "ابتدا ایام تعلیمی ترم دوم صنف را تعیین کنید.");
+            response.put("error", "ابتدا ایام تعلیمی سالانه صنف را تعیین کنید.");
             return response;
         }
         for (String prefix : first ? List.of("term1") : List.of("term1", "term2")) {
@@ -58,7 +58,7 @@ final class ResultFinalization {
                 }
                 if (remaining != 0) {
                     var response = outcome(enrollmentId, "incomplete", "ATTENDANCE_TOTAL_MISMATCH", current);
-                    String label = prefix.equals("term1") ? "چهارونیم‌ماهه" : "ترم دوم";
+                    String label = prefix.equals("term1") ? "چهار و نیم ماهه" : "سالانه";
                     response.put("error", "جمع حاضری " + label + " را به " + expected + " روز اصلاح کنید.");
                     return response;
                 }
@@ -172,7 +172,7 @@ final class ResultFinalization {
         outcome.put("result_code", result);
         if (reason != null) {
             outcome.put("error", switch (reason) {
-                case "TERM_1_PENDING" -> "ابتدا نتیجهٔ چهارونیم‌ماهه را قطعی کنید.";
+                case "TERM_1_PENDING" -> "ابتدا نتیجهٔ چهار و نیم ماهه را قطعی کنید.";
                 case "MISSING_GRADES" -> "نمرات همهٔ درس‌های صنف باید تکمیل باشد.";
                 default -> "هر چهار مقدار حاضری دوره‌های لازم را ثبت کنید.";
             });

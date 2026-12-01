@@ -224,7 +224,7 @@ async function renderBulkEntry(area, type) {
               return `<tr data-enrollment="${row.id}"><th scope="row">${esc(name)}<small>نمبر اساس ${esc(row.asas_number)}</small>
                 ${!grades || annual ? `<label><input type="checkbox" role="switch" data-exception ${exception ? 'checked' : ''} ${deprived || grades && (firstGrades.has(row.id) || annualGrades.has(row.id)) || !grades && blocked ? 'disabled' : ''}> ${grades ? 'استثنا · از ۱۰۰' : 'استثنای جمع ایام'}</label>` : ''}</th>
                 ${cells}${grades ? '' : '<td data-label="جمع" data-total></td>'}
-                <td data-label="وضعیت" id="entry-status-${row.id}" data-row-status>${blocked ? (deprived ? 'محروم چهارونیم‌ماهه' : grades ? 'نمرهٔ چهارونیم‌ماهه لازم است.' : 'نتیجهٔ چهارونیم‌ماهه باید قطعی شود.') : '—'}</td></tr>`;
+                <td data-label="وضعیت" id="entry-status-${row.id}" data-row-status>${blocked ? (deprived ? 'محروم چهار و نیم ماهه' : grades ? 'نمرهٔ چهار و نیم ماهه لازم است.' : 'نتیجهٔ چهار و نیم ماهه باید قطعی شود.') : '—'}</td></tr>`;
             }).join('')}</tbody>
           </table>
         </div>
@@ -358,7 +358,7 @@ async function loadResultReadiness() {
       const summary = report.summary;
       const status = row[prefix + '_status'];
       if (!first && row.term1_status === 'DEPRIVED') {
-        rowStatuses.set(row.id, 'محروم چهارونیم‌ماهه');
+        rowStatuses.set(row.id, 'محروم چهار و نیم ماهه');
         continue;
       }
       const administrative = ['ABSENT', 'TRANSFERRED_OUT'].includes(status);
@@ -369,19 +369,19 @@ async function loadResultReadiness() {
       const needsReview = report.term_1_needs_review || (!first && report.term_2_needs_review);
       const problems = [];
       if (needsReview) problems.push('نیازمند بررسی مجدد');
-      if (!first && row.term1_status === 'REGISTERED') problems.push('نتیجهٔ چهارونیم‌ماهه قطعی نشده');
+      if (!first && row.term1_status === 'REGISTERED') problems.push('نتیجهٔ چهار و نیم ماهه قطعی نشده');
       if (summary.subject_count === 0) problems.push('مضمونی تعریف نشده');
       else {
         const completed = report.subjects.filter(subject => (subject.term1_score != null || (!first && row.annual_exception)) && (first || subject.term2_score != null)).length;
         if (report.subjects.some(subject => subject[first ? 'term1_score' : 'term2_score'] != null) && completed < summary.subject_count) problems.push(`نمرات ${numberFormat.format(completed)} از ${numberFormat.format(summary.subject_count)}`);
       }
       for (const period of first ? ['term1'] : ['term1', 'term2']) {
-        const label = period === 'term1' ? 'چهارونیم‌ماهه' : 'ترم دوم';
+        const label = period === 'term1' ? 'چهار و نیم ماهه' : 'سالانه';
         const keys = Object.keys(attendanceFields);
         const complete = keys.every((key, index) => row[period + '_' + key] > 0 || (row[period + '_attendance_mask'] & (1 << index)));
         const days = data.classroom[period + '_instructional_days'];
         if (!complete) problems.push('حاضری ' + label + ' ناقص');
-        if (!row[period+'_attendance_exception'] && days == null && period === 'term2') problems.push('ایام تعلیمی ترم دوم تعیین نشده');
+        if (!row[period+'_attendance_exception'] && days == null && period === 'term2') problems.push('ایام تعلیمی سالانه تعیین نشده');
         if (!row[period+'_attendance_exception'] && days != null && complete && keys.reduce((sum, key) => sum + row[period + '_' + key], 0) !== days) {
           problems.push('جمع حاضری ' + label + ' نیازمند اصلاح');
         }

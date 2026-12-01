@@ -689,7 +689,7 @@
   <script src="/solar-date-picker.js"></script>
   <script src="/workspace.js"></script>
   <script>
-    const TERM_LABELS = { TERM_1: 'چهارونیم ماهه', TERM_2: 'سالانه' };
+    const TERM_LABELS = { TERM_1: 'چهار و نیم ماهه', TERM_2: 'سالانه' };
     const T1_LABELS = {
       REGISTERED: 'ثبت نام شده',
       SUCCESSFUL: 'موفق',
@@ -786,10 +786,10 @@
           { key: 'class_name', label: 'صنف و سال', render: r =>
               esc([r.class_name, cache.classes.find(row => row.id === r.class_id)?.academic_year_name].filter(Boolean).join(' · ')) },
           { key: 'readiness', label: 'آمادگی نتیجه', render: r => `<span data-readiness-for="${r.id}">—</span>` },
-          { key: 'term1_status', label: 'وضعیت ترم اول', render: r => statusBadge(r.term1_status, T1_LABELS) },
-          { key: 'term1_att', label: 'حاضری ترم ۱ (ح / غ / م / ر)', render: r => renderAttTag(r.term1_present, r.term1_absent, r.term1_sick, r.term1_leave) },
-          { key: 'term2_status', label: 'وضعیت ترم دوم', render: r => statusBadge(r.term2_status, annualResultLabels(r.class_id), 'تعیین نشده') },
-          { key: 'term2_att', label: 'حاضری ترم ۲ (ح / غ / م / ر)', render: r => renderAttTag(r.term2_present, r.term2_absent, r.term2_sick, r.term2_leave) }
+          { key: 'term1_status', label: 'وضعیت چهار و نیم ماهه', render: r => statusBadge(r.term1_status, T1_LABELS) },
+          { key: 'term1_att', label: 'حاضری چهار و نیم ماهه (ح / غ / م / ر)', render: r => renderAttTag(r.term1_present, r.term1_absent, r.term1_sick, r.term1_leave) },
+          { key: 'term2_status', label: 'وضعیت سالانه', render: r => statusBadge(r.term2_status, annualResultLabels(r.class_id), 'تعیین نشده') },
+          { key: 'term2_att', label: 'حاضری سالانه (ح / غ / م / ر)', render: r => renderAttTag(r.term2_present, r.term2_absent, r.term2_sick, r.term2_leave) }
         ],
         fields: [
           { name: 'student_id', label: 'دانش‌آموز', type: 'select', required: true, options: () => cache.students.map(s => ({ value: s.id, label: `${s.first_name} ولد ${s.father_name} (${s.asas_number})` })) },
@@ -797,7 +797,7 @@
 
           {
             name: 'term1_status',
-            label: 'وضعیت ترم اول',
+            label: 'وضعیت چهار و نیم ماهه',
             type: 'select',
             required: true,
             defaultVal: 'REGISTERED',
@@ -807,7 +807,7 @@
 
           {
             name: 'term2_status',
-            label: 'وضعیت ترم دوم',
+            label: 'وضعیت سالانه',
             type: 'select',
             required: false,
             nullable: true,
@@ -816,7 +816,7 @@
               .filter(([key]) => ['REGISTERED', 'TRANSFERRED_OUT'].includes(key) || key === row.term2_status)
               .map(([value, label]) => ({ value, label }))
           },
-          { name: 'term1_remarks', label: 'ملاحظات چهارونیم‌ماهه', type: 'text', maxLength: 120 },
+          { name: 'term1_remarks', label: 'ملاحظات چهار و نیم ماهه', type: 'text', maxLength: 120 },
           { name: 'term2_remarks', label: 'ملاحظات سالانه', type: 'text', maxLength: 120 },
         ]
       },
@@ -857,9 +857,9 @@
           { key: 'instructional_days', label: 'ایام تعلیمی سال (روز)', render: r =>
             r.term1_instructional_days != null && r.term2_instructional_days != null
               ? esc(r.term1_instructional_days + r.term2_instructional_days) : '-' },
-          { key: 'term1_instructional_days', label: 'ایام تعلیمی چهارونیم‌ماهه' },
-          { key: 'term2_instructional_days', label: 'ایام تعلیمی ترم دوم' },
-          { key: 'term1_deprivation_days', label: 'ایام محرومی چهارونیم‌ماهه' },
+          { key: 'term1_instructional_days', label: 'ایام تعلیمی چهار و نیم ماهه' },
+          { key: 'term2_instructional_days', label: 'ایام تعلیمی سالانه' },
+          { key: 'term1_deprivation_days', label: 'ایام محرومی چهار و نیم ماهه' },
           { key: 'deprivation_days', label: 'ایام محرومی سالانه (روز)', render: r => `<b>${r.deprivation_days ?? 56}</b>` },
           { key: 'homeroom_teacher_name', label: 'استاد نگران (هوم‌روم)' }
         ],
@@ -868,9 +868,9 @@
           { name: 'grade_level', label: 'کلاس / پایه (مثلاً سوم)', required: true },
           { name: 'section_group', label: 'گروه کلاس (مثلاً ۲)', required: true },
           { name: 'academic_year_id', label: 'سال درسی', type: 'select', required: true, options: () => cache['academic-years'].map(y => ({ value: y.id, label: y.name })) },
-          { name: 'term1_instructional_days', label: 'ایام تعلیمی چهارونیم‌ماهه (روز)', type: 'number', min: 0, nullable: true },
-          { name: 'term2_instructional_days', label: 'ایام تعلیمی ترم دوم (روز)', type: 'number', min: 0, nullable: true },
-          { name: 'term1_deprivation_days', label: 'ایام محرومی چهارونیم‌ماهه (روز)', type: 'number', min: 0, defaultVal: 28, required: true },
+          { name: 'term1_instructional_days', label: 'ایام تعلیمی چهار و نیم ماهه (روز)', type: 'number', min: 0, nullable: true },
+          { name: 'term2_instructional_days', label: 'ایام تعلیمی سالانه (روز)', type: 'number', min: 0, nullable: true },
+          { name: 'term1_deprivation_days', label: 'ایام محرومی چهار و نیم ماهه (روز)', type: 'number', min: 0, defaultVal: 28, required: true },
           { name: 'deprivation_days', label: 'ایام محرومی سالانه (روز)', type: 'number', min: 0, defaultVal: 56, required: true },
           { name: 'homeroom_teacher_id', label: 'استاد نگران (هوم‌روم)', type: 'select', nullable: true, options: () => cache.teachers.map(t => ({ value: t.id, label: t.full_name })) }
         ]
@@ -1236,7 +1236,7 @@
               return `
                 <form data-enrollment="${enrollment.id}" data-term="${term}" oninput="updateAttendanceTotal(this)" onsubmit="saveAttendance(event)">
                   <fieldset ${disabled ? 'disabled' : ''}>
-                    <legend>${annual ? 'سالانه (ترم دوم)' : 'چهارونیم‌ماهه'}</legend>
+                    <legend>${annual ? 'سالانه' : 'چهار و نیم ماهه'}</legend>
                     <label><input type="checkbox" role="switch" data-exception ${enrollment[prefix+'_attendance_exception'] ? 'checked' : ''} onchange="for(const i of this.form.querySelectorAll('input[type=number]')) { if(this.checked || attendanceTarget(this.form)==null) i.removeAttribute('max'); else i.max=attendanceTarget(this.form); }"> استثنای جمع ایام</label>
                     <div class="form-grid">
                       ${Object.entries({ present: 'حاضر', absent: 'غیرحاضر', sick: 'مریض', leave: 'رخصت' })
@@ -1251,11 +1251,11 @@
                           </label>`;
                         }).join('')}
                     </div>
-                    <button class="btn btn-primary btn-sm" type="submit">${uiIcon('save')}ذخیرهٔ ${annual ? 'سالانه' : 'چهارونیم‌ماهه'}</button>
+                    <button class="btn btn-primary btn-sm" type="submit">${uiIcon('save')}ذخیرهٔ ${annual ? 'سالانه' : 'چهار و نیم ماهه'}</button>
                   </fieldset>
-                  <p data-attendance-total aria-live="polite">${expected == null ? 'ایام تعلیمی این ترم باید در تنظیمات صنف تعیین شود.'
+                  <p data-attendance-total aria-live="polite">${expected == null ? 'ایام تعلیمی این دوره باید در تنظیمات صنف تعیین شود.'
                     : `جمع ${esc(existingTotal)} از ${esc(expected)} روز${existingRecorded && existingTotal !== expected ? ' · جمع حاضری ثبت‌شده نیاز به اصلاح دارد.' : ''}`}</p>
-                  <p role="status">${annual && locked ? (deprived ? 'شاگرد در چهارونیم‌ماهه محروم است.' : 'ثبت حاضری سالانه پس از قطعی‌شدن نتیجهٔ چهارونیم‌ماهه فعال می‌شود.') : ''}</p>
+                  <p role="status">${annual && locked ? (deprived ? 'شاگرد در چهار و نیم ماهه محروم است.' : 'ثبت حاضری سالانه پس از قطعی‌شدن نتیجهٔ چهار و نیم ماهه فعال می‌شود.') : ''}</p>
                 </form>`;
             }).join('')}
           </div>
@@ -1288,7 +1288,7 @@
       const exception = form.querySelector('[data-exception]').checked;
       if (counts.length !== 4 || counts.some(value => !Number.isSafeInteger(value) || value < 0)
           || (!exception && (expected == null || counts.reduce((sum, value) => sum + value, 0) !== expected))) {
-        status.textContent = expected == null ? 'ایام تعلیمی این ترم باید در تنظیمات صنف تعیین شود.'
+        status.textContent = expected == null ? 'ایام تعلیمی این دوره باید در تنظیمات صنف تعیین شود.'
           : `جمع هر چهار مقدار حاضری باید برابر با ${expected} روز باشد.`;
         return;
       }
@@ -1376,7 +1376,7 @@
         page.innerHTML = `
           <div class="table-wrap">
             <table>
-              <thead><tr><th scope="col">درس</th><th scope="col">چهارونیم‌ماهه (از ۴۰)</th><th scope="col">سالانه (از ${enrollment.annual_exception ? '۱۰۰' : '۶۰'})</th></tr></thead>
+              <thead><tr><th scope="col">درس</th><th scope="col">چهار و نیم ماهه (از ۴۰)</th><th scope="col">سالانه (از ${enrollment.annual_exception ? '۱۰۰' : '۶۰'})</th></tr></thead>
               <tbody>${rows.map(row => `<tr>
                 <th scope="row">${esc(row.subject_name)}</th>
                 <td>${displayResultNumber(row.TERM_1)}</td>
@@ -1422,7 +1422,7 @@
                           ? `<input class="input grade-input" type="number" min="0" max="${annual && exceptional ? 100 : max}" ${blocked && !exceptional ? "disabled" : ""} step="any"
                               aria-label="نمرهٔ ${esc(row.subject_name)}" data-subject="${row.id}"
                               inputmode="decimal" value="${esc(value ?? '')}">`
-                          : annual && deprived ? '<small>محروم چهارونیم‌ماهه</small>' : blocked ? '<small>ابتدا نمرهٔ چهارونیم‌ماهه را ثبت کنید.</small>'
+                          : annual && deprived ? '<small>محروم چهار و نیم ماهه</small>' : blocked ? '<small>ابتدا نمرهٔ چهار و نیم ماهه را ثبت کنید.</small>'
                             : displayResultNumber(value)}</td>
                       </tr>`;
                     }).join('')}</tbody>
@@ -1737,7 +1737,7 @@
 
     function enrollmentResultTables({ period, summary, term_2, subjects }, classId) {
       const annual = period === 'ANNUAL';
-      const periodLabel = annual ? 'نتیجهٔ سالانه' : 'نتیجهٔ چهارونیم‌ماهه';
+      const periodLabel = annual ? 'نتیجهٔ سالانه' : 'نتیجهٔ چهار و نیم ماهه';
       const examRow = term_2 ? `
         <tr>
           <th scope="row">امتحان سالانه (از ${displayResultNumber(term_2.score_scale)})</th>
@@ -1770,7 +1770,7 @@
           ${subjects.length === 0 ? '<div class="empty-state">برای این صنف مضمونی تعریف نشده است.</div>' : `
             <table aria-label="نمرات مضامین">
               <thead>
-                <tr><th>مضمون</th><th>چهارونیم‌ماهه / ۴۰</th><th>امتحان سالانه / ${term_2?.score_scale === 100 ? '۱۰۰' : '۶۰'}</th><th>نهایی / ۱۰۰</th></tr>
+                <tr><th>مضمون</th><th>چهار و نیم ماهه / ۴۰</th><th>امتحان سالانه / ${term_2?.score_scale === 100 ? '۱۰۰' : '۶۰'}</th><th>نهایی / ۱۰۰</th></tr>
               </thead>
               <tbody>
                 ${subjects.map(subject => `
@@ -1922,7 +1922,7 @@
                 <h3>${esc(enrollment.className ?? '—')}</h3>
                 <p class="student-meta">سال تحصیلی: ${esc(enrollment.yearName ?? '—')}</p>
                 <div class="enrollment-results">
-                  <div class="enrollment-term"><small>چهارونیم‌ماهه</small>${statusBadge(enrollment.term1_status, T1_LABELS, 'تعیین نشده')}</div>
+                  <div class="enrollment-term"><small>چهار و نیم ماهه</small>${statusBadge(enrollment.term1_status, T1_LABELS, 'تعیین نشده')}</div>
                   <div class="enrollment-term"><small>سالانه</small>${statusBadge(enrollment.term2_status, annualResultLabels(enrollment.class_id), 'تعیین نشده')}</div>
                 </div>
               </article>`).join('')}
@@ -2234,8 +2234,8 @@
       if (['REGISTERED', 'DEPRIVED'].includes(t1Value)) {
         sel2.value = '';
         sel2.disabled = true;
-        if (emptyOpt) emptyOpt.textContent = t1Value === 'DEPRIVED' ? '-- محروم چهارونیم‌ماهه --' : '-- ابتدا وضعیت ترم اول را قطعی کنید --';
-        setFormHint(t1Value === 'DEPRIVED' ? 'شاگرد محروم چهارونیم‌ماهه نتیجهٔ سالانه ندارد.' : 'تا زمانی که وضعیت ترم اول در حالت «ثبت نام شده» است، وضعیت ترم دوم غیرفعال می‌ماند.');
+        if (emptyOpt) emptyOpt.textContent = t1Value === 'DEPRIVED' ? '-- محروم چهار و نیم ماهه --' : '-- ابتدا وضعیت چهار و نیم ماهه را قطعی کنید --';
+        setFormHint(t1Value === 'DEPRIVED' ? 'شاگرد محروم چهار و نیم ماهه نتیجهٔ سالانه ندارد.' : 'تا زمانی که وضعیت چهار و نیم ماهه در حالت «ثبت نام شده» است، وضعیت سالانه غیرفعال می‌ماند.');
       } else {
         sel2.disabled = false;
         if (emptyOpt) emptyOpt.textContent = '-- هنوز تعیین نشده --';

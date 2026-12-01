@@ -701,7 +701,7 @@ public class Main {
     private static long firstDeprivationDays(Map<String, Object> body, long fallback) {
         if (!body.containsKey("term1_deprivation_days")) return fallback;
         Long value = instructionalDays(body, "term1_deprivation_days");
-        if (value == null) throw new IllegalArgumentException("ایام محرومی چهارونیم‌ماهه را تعیین کنید.");
+        if (value == null) throw new IllegalArgumentException("ایام محرومی چهار و نیم ماهه را تعیین کنید.");
         return value;
     }
 
@@ -1059,7 +1059,7 @@ public class Main {
                     validateManualFirstStatus(t1.name(), null);
                     validateManualAnnualStatus(t2 == null ? null : t2.name(), null);
                     if (!annualAllowed(t1) && t2 != null) {
-                        throw new IllegalArgumentException("تا زمانی که وضعیت ترم اول قطعی نشده، وضعیت ترم دوم باید خالی باشد");
+                        throw new IllegalArgumentException("تا زمانی که وضعیت چهار و نیم ماهه قطعی نشده، وضعیت سالانه باید خالی باشد");
                     }
 
                     long t1Pres = Objects.requireNonNullElse(attendancePatchValue(body, "term1_present"), 0L);
@@ -1164,7 +1164,7 @@ public class Main {
                         validateManualFirstStatus(t1.name(), asStr(existing.get("term1_status")));
                         validateManualAnnualStatus(t2, asStr(existing.get("term2_status")));
                         if (!annualAllowed(t1) && t2 != null) {
-                            throw new IllegalArgumentException("تا زمانی که وضعیت ترم اول قطعی نشده، وضعیت ترم دوم باید خالی باشد");
+                            throw new IllegalArgumentException("تا زمانی که وضعیت چهار و نیم ماهه قطعی نشده، وضعیت سالانه باید خالی باشد");
                         }
 
                         Map<String, Object> attendance = statusOnly ? Map.of() : body;
@@ -1225,7 +1225,7 @@ public class Main {
 
     private static void validateManualFirstStatus(String next, String previous) {
         if (!Objects.equals(next, previous) && !Set.of("REGISTERED", "ABSENT").contains(next))
-            throw new IllegalArgumentException("نتیجهٔ چهارونیم‌ماهه از طریق قطعی‌سازی تعیین می‌شود.");
+            throw new IllegalArgumentException("نتیجهٔ چهار و نیم ماهه از طریق قطعی‌سازی تعیین می‌شود.");
     }
 
     private static void validateManualAnnualStatus(String next, String previous) {
@@ -1240,7 +1240,7 @@ public class Main {
     }
 
     private static final String ANNUAL_ATTENDANCE_LOCKED =
-        "برای ثبت حاضری سالانه، ابتدا نتیجهٔ چهارونیم‌ماهه را در بخش ثبت‌نام قطعی کنید؛ شاگرد محروم مجاز به ثبت حاضری سالانه نیست.";
+        "برای ثبت حاضری سالانه، ابتدا نتیجهٔ چهار و نیم ماهه را در بخش ثبت‌نام قطعی کنید؛ شاگرد محروم مجاز به ثبت حاضری سالانه نیست.";
 
     private static Long attendancePatchValue(Map<String, Object> body, String key) {
         if (!body.containsKey(key)) return null;
@@ -1419,7 +1419,7 @@ public class Main {
                             WHERE enrollment_id = ? AND class_subject_id = ? AND term = 'TERM_1'
                         """, enrollmentId, classSubjectId);
                         if (t1Grade == null && !annualException(enrollmentId)) {
-                            throw new IllegalArgumentException("ابتدا باید نمره چهارونیم ماهه برای این درس ثبت شود");
+                            throw new IllegalArgumentException("ابتدا باید نمره چهار و نیم ماهه برای این درس ثبت شود");
                         }
                     }
 
@@ -1492,7 +1492,7 @@ public class Main {
                             WHERE enrollment_id = ? AND class_subject_id = ? AND term = 'TERM_2'
                         """, oldEnrollmentId, oldClassSubjectId);
                         if (t2Grade != null) {
-                            throw new IllegalArgumentException("تا زمانی که نمره سالانه برای این درس ثبت است، تغییر نمره چهارونیم ماهه مجاز نیست");
+                            throw new IllegalArgumentException("تا زمانی که نمره سالانه برای این درس ثبت است، تغییر نمره چهار و نیم ماهه مجاز نیست");
                         }
                     }
 
@@ -1502,7 +1502,7 @@ public class Main {
                             WHERE enrollment_id = ? AND class_subject_id = ? AND term = 'TERM_1' AND id != ?
                         """, enrollmentId, classSubjectId, id);
                         if (t1Grade == null && !annualException(enrollmentId)) {
-                            throw new IllegalArgumentException("ابتدا باید نمره چهارونیم ماهه برای این درس ثبت شود");
+                            throw new IllegalArgumentException("ابتدا باید نمره چهار و نیم ماهه برای این درس ثبت شود");
                         }
                     }
 
@@ -1522,7 +1522,7 @@ public class Main {
                             WHERE enrollment_id = ? AND class_subject_id = ? AND term = 'TERM_2'
                         """, asLong(existing.get("enrollment_id")), asLong(existing.get("class_subject_id")));
                         if (t2Grade != null) {
-                            throw new IllegalArgumentException("تا زمانی که نمره سالانه برای این درس ثبت است، نمره چهارونیم ماهه قابل حذف نیست");
+                            throw new IllegalArgumentException("تا زمانی که نمره سالانه برای این درس ثبت است، نمره چهار و نیم ماهه قابل حذف نیست");
                         }
                     }
                     deleteById(ex, "grades", id);
@@ -1583,7 +1583,7 @@ public class Main {
             throw new IllegalArgumentException("نمره باید عدد معتبر باشد");
         }
         if (term == Enums.Term.TERM_1 && (score < 0 || score > 40)) {
-            throw new IllegalArgumentException("نمره چهارونیم ماهه باید بین 0 تا 40 باشد");
+            throw new IllegalArgumentException("نمره چهار و نیم ماهه باید بین 0 تا 40 باشد");
         }
         if (term == Enums.Term.TERM_2 && (score < 0 || score > (annualException(enrollmentId) ? 100 : 60))) {
             throw new IllegalArgumentException("نمره سالانه باید بین 0 تا 60 باشد");

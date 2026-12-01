@@ -10,7 +10,7 @@ final class AttendanceTotals {
     static void validate(Connection conn, long classId, String term, long... counts) throws SQLException {
         var rows = Database.queryList(conn, "SELECT " + term + "_instructional_days AS days FROM classes WHERE id = ?", classId);
         if (rows.isEmpty()) throw new IllegalArgumentException("صنف یافت نشد.");
-        String label = term.equals("term1") ? "چهارونیم‌ماهه" : "ترم دوم";
+        String label = term.equals("term1") ? "چهار و نیم ماهه" : "سالانه";
         if (!(rows.getFirst().get("days") instanceof Number days)) {
             throw new IllegalArgumentException("ابتدا ایام تعلیمی " + label + " را برای صنف تعیین کنید.");
         }
@@ -48,7 +48,7 @@ final class AttendanceTotals {
                                 AND (%s IS NULL OR (%s <> 0)))
                         ))
                         BEGIN
-                            SELECT RAISE(ABORT, 'CHECK constraint failed: جمع روزهای حاضری باید با ایام تعلیمی همان ترم برابر باشد.');
+                            SELECT RAISE(ABORT, 'CHECK constraint failed: جمع روزهای حاضری باید با ایام تعلیمی همان دوره برابر باشد.');
                         END
                         """.formatted(term, event, event, event.equals("INSERT") ? "1" : "NEW.class_id IS NOT OLD.class_id OR " + changed,
                             invalidCounts, recorded, target, difference));
@@ -62,7 +62,7 @@ final class AttendanceTotals {
                         AND EXISTS (SELECT 1 FROM enrollments WHERE class_id = OLD.id AND %s_attendance_exception=0
                             AND (%s != 0 OR %s != 0) AND (OLD.%s - %s) = 0)
                     BEGIN
-                        SELECT RAISE(ABORT, 'CHECK constraint failed: ایام تعلیمی این ترم با حاضری ثبت‌شده پیوند دارد و قابل تغییر نیست.');
+                        SELECT RAISE(ABORT, 'CHECK constraint failed: ایام تعلیمی این دوره با حاضری ثبت‌شده پیوند دارد و قابل تغییر نیست.');
                     END
                     """.formatted(term, target, target, target, target, term, mask, String.join(" + ", counts),
                         target, String.join(" - ", counts)));
