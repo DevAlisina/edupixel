@@ -48,3 +48,29 @@ test('worker reads only the selected sheet, ignores error cells and exposes merg
   assert.equal(messages[1].cells['1:2'],undefined);
   assert.equal(messages[1].merges.length,1);
 });
+test('column coordinates and selection remain inverse in LTR and RTL at any scroll offset',()=>{
+  for(const rtl of [false,true]) for(const scroll of [0,37,245]) for(const cellWidth of [54,108,216]) {
+    const width=800,gutter=42;
+    for(let col=0;col<12;col++){
+      const x=mapping.columnX(col,width,cellWidth,gutter,scroll,rtl);
+      assert.equal(mapping.columnAt(x+cellWidth/2,width,cellWidth,gutter,scroll,rtl),col);
+    }
+  }
+  assert.equal(mapping.columnX(0,800,108,42,0,true),650);
+  assert.equal(mapping.columnX(1,800,108,42,0,true),542);
+  assert.equal(mapping.columnX(0,800,108,42,0,false),42);
+});
+test('bulk fields preserve official statistics order and the full unique field contract',()=>{
+  const fs=require('node:fs'), vm=require('node:vm');
+  const source=fs.readFileSync(require.resolve('../public/workspace.js'),'utf8');
+  const keys=vm.runInNewContext(source.match(/const studentBulkKeys = (\[[\s\S]*?\]);/)[1]);
+  const expected=['first_name','last_name','father_name','grandfather_name','first_name_en','last_name_en','father_name_en','grandfather_name_en',
+    'father_occupation','birth_date','asas_number','admission_year','admission_grade','admission_section','permanent_residence','current_residence',
+    'electronic_tazkira_number','paper_tazkira_number','paper_tazkira_volume','paper_tazkira_page','paper_tazkira_record',
+    'brother_name','paternal_uncle_name','paternal_cousin_name','maternal_uncle_name','maternal_cousin_name','relative_phone',
+    'blood_group','disability_type','orphan_type','mother_tongue','father_tongue','father_tazkira_number','father_education_level',
+    'guardian_name','guardian_phone','admission_type','admission_date','admission_letter_number','admission_authority'];
+  assert.deepEqual(Array.from(keys),expected);
+  assert.equal(new Set(keys).size,40);
+  assert.match(source,/fail\(inputs\.find\(input=>input\.name==='asas_number'\)/);
+});

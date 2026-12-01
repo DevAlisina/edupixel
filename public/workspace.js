@@ -492,11 +492,17 @@ document.addEventListener('keydown', event => {
 });
 
 /* Fixed-column identity import. Clipboard input replaces the entire draft. */
-const studentBulkKeys = ['asas_number','first_name','father_name','grandfather_name','last_name',
-  'first_name_en','father_name_en','grandfather_name_en','electronic_tazkira_number','mother_tongue',
-  'birth_date','admission_year','admission_section','current_residence','permanent_residence',
-  'admission_type','admission_date','admission_grade','admission_letter_number','admission_authority',
-  'last_name_en','father_occupation','paper_tazkira_number','paper_tazkira_volume','paper_tazkira_page','paper_tazkira_record','brother_name','paternal_uncle_name','maternal_uncle_name','paternal_cousin_name','maternal_cousin_name','relative_phone','blood_group','disability_type','orphan_type','father_tongue','father_tazkira_number','father_education_level','guardian_name','guardian_phone'];
+const studentBulkKeys = [
+  'first_name','last_name','father_name','grandfather_name',
+  'first_name_en','last_name_en','father_name_en','grandfather_name_en',
+  'father_occupation','birth_date','asas_number','admission_year','admission_grade','admission_section',
+  'permanent_residence','current_residence','electronic_tazkira_number',
+  'paper_tazkira_number','paper_tazkira_volume','paper_tazkira_page','paper_tazkira_record',
+  'brother_name','paternal_uncle_name','paternal_cousin_name','maternal_uncle_name','maternal_cousin_name','relative_phone',
+  'blood_group','disability_type','orphan_type','mother_tongue',
+  'father_tongue','father_tazkira_number','father_education_level','guardian_name','guardian_phone',
+  'admission_type','admission_date','admission_letter_number','admission_authority'
+];
 
 function parseStudentClipboard(text) {
   const rows = [];
@@ -661,7 +667,7 @@ function renderBulkStudents(area) {
         record[input.name] = value === '' ? null : value;
       }
       if (seen.has(record.asas_number))
-        return fail(inputs[0], 'ردیف '+(index+1)+': نمبر اساس تکراری است.');
+        return fail(inputs.find(input=>input.name==='asas_number'), 'ردیف '+(index+1)+': نمبر اساس تکراری است.');
       seen.add(record.asas_number);
       records.push(record);
     }
