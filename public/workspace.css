@@ -19,25 +19,79 @@
 .print-hub .btn { justify-content: flex-start; min-block-size: 44px; min-inline-size: min(100%, 16rem); border-radius: 999px; }
 .bulk-page { min-width: 0; }
 .entry-help { margin-block: .75rem; line-height: 1.7; }
-.entry-scroll { overflow: auto; max-block-size: min(65vh, 52rem); outline-offset: 2px; }
-.entry-scroll table { min-inline-size: 100%; border-collapse: separate; border-spacing: 0; }
-.entry-scroll th, .entry-scroll td { padding: .45rem .55rem; text-align: start; }
-.entry-scroll thead th { position: sticky; inset-block-start: 0; z-index: 1; background: #edf4f0; }
-.entry-scroll tbody th { font-weight: 650; }
-.entry-scroll small { display: block; font-weight: 400; }
-.entry-scroll input, .grade-form input.grade-input {
-  inline-size: clamp(4.5rem, 12vw, 8rem);
-  min-block-size: 44px;
-  margin: 0;
-  font-size: 1rem;
+.entry-scroll {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: min(65vh, 52rem);
+  outline-offset: 2px;
+  scroll-padding-block-start: 3rem;
+}
+/* Shared spreadsheet-style data entry, independent of the number of columns. */
+.entry-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border-block-start: 1px solid var(--border);
+  border-inline-start: 1px solid var(--border);
+}
+.entry-table th, .entry-table td {
+  padding: .25rem .45rem;
+  border-block-end: 1px solid var(--border);
+  border-inline-end: 1px solid var(--border);
   text-align: center;
+  vertical-align: middle;
 }
-.entry-scroll input:focus-visible, .grade-form input.grade-input:focus-visible, .entry-scroll:focus-visible {
-  outline: 2px solid #116b57;
-  outline-offset: 1px;
+.entry-table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: #e6ecfa;
+  color: #263753;
 }
+.entry-table tbody th { font-weight: 650; text-align: start; }
+.entry-table .entry-student th { background: var(--surface-2); color: var(--text); }
+.entry-student small { display: inline; margin-inline-start: .75rem; font-weight: 400; color: var(--muted); }
+.entry-table .entry-value { padding: 0; background: var(--surface); }
+.app .entry-table .entry-value input[type=number] {
+  display: block;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 36px;
+  min-height: 36px;
+  margin: 0;
+  padding: .2rem .35rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  text-align: center;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.entry-value input[type=number]::-webkit-inner-spin-button,
+.entry-value input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.app .entry-table .entry-value input[type=number]:focus {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  background: var(--primary-soft);
+}
+.entry-table .entry-value input[aria-invalid=true] { box-shadow: inset 0 0 0 2px var(--danger); }
+.app .entry-table .entry-value input[type=number]:disabled { background: var(--bg); }
+.entry-table .entry-toggle { width: 3.5rem; }
+.entry-table .entry-operation { text-align: start; overflow-wrap: anywhere; }
+.entry-operation small { display: block; }
+.entry-table-attendance { min-inline-size: 24rem; table-layout: fixed; }
+.entry-table-attendance thead th:nth-last-child(2) { width: 3.5rem; }
+.entry-table-attendance thead th:last-child { width: 6.5rem; }
+.entry-table-grades .entry-value, .entry-table-subjects .entry-value { width: 40%; }
+.entry-table-subjects { table-layout: fixed; }
+.entry-table-subjects th:last-child { width: 40%; }
 .entry-error { color: #a61c1c; }
-.entry-scroll input[aria-invalid=true] { border-color: #a61c1c; }
+@media (pointer: coarse) {
+  .app .entry-table .entry-value input[type=number] { min-block-size: 44px; min-height: 44px; }
+}
 .entry-footer, .grade-form > .toolbar:last-child {
   position: sticky;
   inset-block-end: 0;
@@ -47,23 +101,7 @@
 }
 .entry-footer { display: flex; gap: .5rem .85rem; align-items: center; flex-wrap: wrap; padding-block: .6rem; }
 .entry-footer button, .grade-form > .toolbar:last-child button { min-block-size: 44px; }
-@media (max-width: 620px) {
-  .entry-scroll { max-block-size: none; overflow: visible; }
-  .entry-scroll table, .entry-scroll tbody { display: block; }
-  .entry-scroll thead {
-    position: absolute; inline-size: 1px; block-size: 1px;
-    overflow: hidden; clip-path: inset(50%);
-  }
-  .entry-scroll tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-block-start: 1px solid #d6e2dd; padding-block: .3rem; }
-  .entry-scroll tbody th, .entry-scroll td[data-row-status] { grid-column: 1 / -1; }
-  .entry-scroll td::before { content: attr(data-label); display: block; }
-  .entry-scroll input { inline-size: 100%; }
-  .entry-scroll th, .entry-scroll td { border: 0; }
-}
-.entry-scroll { scroll-padding-block-start: 3rem; }
-.entry-scroll input { scroll-margin-block: .5rem; }
 .entry-help { font-size: .9rem; }
-.entry-scroll td[data-row-status] { overflow-wrap: anywhere; }
 
 /* Adaptive application surfaces */
 .app { background: var(--bg); }
@@ -91,7 +129,6 @@
 .app :is(.filters,.toolbar,.actions,.field,.nav-label,.workspace-bar label) { min-inline-size:0; }
 .card, .toolbar, .btn, .record-summary, .student-card { overflow-wrap:break-word; word-break:normal; }
 .table-wrap { max-inline-size:100%; overflow-x:auto; }
-.entry-scroll thead th { background:#e6ecfa; color:#263753; }
 .skip-link { position:fixed; z-index:200; inset: .5rem .5rem auto auto; padding:.65rem 1rem; background:white; color:var(--primary); transform:translateY(-180%); }
 .skip-link:focus { transform:none; }
 @media(min-width:1200px) { .app { grid-template-columns:16rem minmax(0,1fr); } }

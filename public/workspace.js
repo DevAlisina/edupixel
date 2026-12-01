@@ -119,14 +119,15 @@ function installEntryNavigation(form) {
     const row = input.closest('tr');
     const tableRows = [...row.closest('tbody').rows];
     const cell = input.closest('td').cellIndex;
+    const entrySelector = 'input[data-entry]:enabled, input.grade-input:enabled';
     let next;
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       const step = event.key === 'ArrowLeft' ? 1 : -1;
-      next = row.cells[cell + step]?.querySelector('input:enabled');
+      next = row.cells[cell + step]?.querySelector(entrySelector);
     } else {
       const step = event.key === 'ArrowUp' || (event.key === 'Enter' && event.shiftKey) ? -1 : 1;
       for (let index = row.sectionRowIndex + step; index >= 0 && index < tableRows.length; index += step) {
-        next = tableRows[index].cells[cell]?.querySelector('input:enabled');
+        next = tableRows[index].cells[cell]?.querySelector(entrySelector);
         if (next) break;
       }
     }
@@ -201,15 +202,18 @@ async function renderBulkEntry(area, type) {
     if (!body.isConnected) return;
     const fields = grades ? {score: annual ? 'نمره · عادی از ۶۰، استثنا از ۱۰۰' : 'نمره از ۴۰'} : attendanceFields;
     const max = grades ? (annual ? 60 : 40) : expected;
+    const hasException = !grades || annual;
+    const columnCount = Object.keys(fields).length + Number(hasException) + 1;
     body.innerHTML = `
       <p class="entry-help" id="bulkEntryHelp">Tab برای خانهٔ بعدی، Enter و کلیدهای جهت برای حرکت در جدول، Ctrl+S برای ذخیره.${grades ? '' : ' صفر را صریح وارد کنید. مجموع هر ردیف باید ' + numberFormat.format(expected) + ' روز باشد.'}</p>
       <form class="data-entry" novalidate>
         <div class="entry-scroll" tabindex="0" aria-label="${title}">
-          <table aria-describedby="bulkEntryHelp">
-            <thead><tr><th scope="col">شاگرد</th>${Object.values(fields).map(label => `<th scope="col">${label}</th>`).join('')}
-              ${grades ? '' : '<th scope="col">جمع</th>'}<th scope="col">وضعیت</th></tr></thead>
+          <table class="entry-table ${grades ? 'entry-table-grades' : 'entry-table-attendance'}" aria-describedby="bulkEntryHelp">
+            <thead><tr>${Object.values(fields).map(label => `<th scope="col">${label}</th>`).join('')}
+              ${hasException ? '<th scope="col">استثنا</th>' : ''}<th scope="col">وضعیت عملیات</th></tr></thead>
             <tbody>${roster.map(row => {
               const name = enrolledStudentName(row);
+              const identity = [name, row.father_name ? 'ولد ' + row.father_name : ''].filter(Boolean).join(' · ');
               const exception = !!row[grades ? 'annual_exception' : prefix+'_attendance_exception'];
               const deprived = annual && row.term1_status === 'DEPRIVED';
               const blocked = deprived || annual && (grades ? !exception && !byTerm.has(row.id + '/TERM_1') : row.term1_status === 'REGISTERED');
@@ -217,14 +221,19 @@ async function renderBulkEntry(area, type) {
                 const value = grades ? byTerm.get(row.id + '/' + term)
                   : ((row[prefix + '_attendance_mask'] & (1 << index)) || row[prefix + '_' + key] > 0)
                     ? row[prefix + '_' + key] : '';
-                return `<td data-label="${label}"><input class="input" type="number" step="${grades ? 'any' : '1'}" min="0" ${exception ? grades ? 'max="100"' : '' : max == null ? '' : `max="${max}"`}
+                return `<td class="entry-value"><input class="input" type="number" step="${grades ? 'any' : '1'}" min="0" ${exception ? grades ? 'max="100"' : '' : max == null ? '' : `max="${max}"`}
                   inputmode="${grades ? 'decimal' : 'numeric'}" data-entry name="${key}" aria-describedby="entry-status-${row.id}"
-                  aria-label="${esc(label + ' · ' + name + ' · ' + row.asas_number)}" value="${esc(value ?? '')}" ${blocked ? 'disabled' : ''}></td>`;
+                  aria-label="${esc(label + ' · ' + identity + ' · ' + row.asas_number)}" value="${esc(value ?? '')}" ${blocked ? 'disabled' : ''}></td>`;
               }).join('');
-              return `<tr data-enrollment="${row.id}"><th scope="row">${esc(name)}<small>نمبر اساس ${esc(row.asas_number)}</small>
-                ${!grades || annual ? `<label><input type="checkbox" role="switch" data-exception ${exception ? 'checked' : ''} ${deprived || grades && (firstGrades.has(row.id) || annualGrades.has(row.id)) || !grades && blocked ? 'disabled' : ''}> ${grades ? 'استثنا · از ۱۰۰' : 'استثنای جمع ایام'}</label>` : ''}</th>
-                ${cells}${grades ? '' : '<td data-label="جمع" data-total></td>'}
-                <td data-label="وضعیت" id="entry-status-${row.id}" data-row-status>${blocked ? (deprived ? 'محروم چهار و نیم ماهه' : grades ? 'نمرهٔ چهار و نیم ماهه لازم است.' : 'نتیجهٔ چهار و نیم ماهه باید قطعی شود.') : '—'}</td></tr>`;
+              return `<tr class="entry-student"><th id="entry-student-${row.id}" colspan="${columnCount}">${esc(identity)}
+                  <small>نمبر اساس ${esc(row.asas_number)}</small></th></tr>
+                <tr data-enrollment="${row.id}" aria-labelledby="entry-student-${row.id}">
+                  ${cells}
+                  ${hasException ? `<td class="entry-toggle"><input type="checkbox" role="switch" data-exception
+                    aria-label="${esc((grades ? 'استثنا · از ۱۰۰' : 'استثنای جمع ایام') + ' · ' + identity)}"
+                    ${exception ? 'checked' : ''} ${deprived || grades && (firstGrades.has(row.id) || annualGrades.has(row.id)) || !grades && blocked ? 'disabled' : ''}></td>` : ''}
+                  <td class="entry-operation"><span id="entry-status-${row.id}" data-row-status>${blocked ? (deprived ? 'محروم چهار و نیم ماهه' : grades ? 'نمرهٔ چهار و نیم ماهه لازم است.' : 'نتیجهٔ چهار و نیم ماهه باید قطعی شود.') : '—'}</span>
+                    ${grades ? '' : '<small>جمع: <span data-total></span></small>'}</td></tr>`;
             }).join('')}</tbody>
           </table>
         </div>
@@ -241,7 +250,7 @@ function wireBulkEntry(form, {grades, expected, selected, term, picker}) {
   installEntryNavigation(form);
   const status = form.querySelector('[data-entry-status]');
   const save = form.querySelector('button[type=submit]');
-  const rows = [...form.querySelectorAll('tbody tr')];
+  const rows = [...form.querySelectorAll('tbody tr[data-enrollment]')];
   const updateTotal = row => {
     const total = row.querySelector('[data-total]');
     if (!total) return;

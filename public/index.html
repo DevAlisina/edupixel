@@ -207,9 +207,6 @@
     .attendance-periods button { margin-top: 10px; }
     .attendance-periods [role="status"] { color: var(--muted); font-size: 13px; }
     .grade-period { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
-    #gradePageBody table { min-width: 0; }
-    #gradePageBody th, #gradePageBody td { white-space: normal; }
-    #gradePageBody th[scope="row"] { background: none; color: var(--text); }
     .grade-form button:disabled { opacity: .55; cursor: default; }
 
     .table-wrap {
@@ -340,7 +337,6 @@
     .report-picker .field { flex: 1 1 10rem; }
     .report-picker > button { align-self: flex-end; }
     .result-count { color: var(--muted); font-size: .8125rem; }
-    .grade-input { width: min(8rem, 100%); }
     .search-input { flex: 1 1 12rem; }
 
     .badge {
@@ -1409,8 +1405,8 @@
             return `
               <fieldset data-term="${term}" class="grade-period">
                 ${annual ? `<label><input data-exception type="checkbox" role="switch" ${exceptional ? 'checked' : ''} ${deprived || !eligible || exceptional && rows.some(r => r.TERM_2 !== undefined) ? 'disabled' : ''}> استثنا · امتحان سالانه از ۱۰۰</label>` : ''}
-                <div class="table-wrap">
-                  <table>
+                <div class="entry-scroll" tabindex="0" aria-label="جدول نمرات">
+                  <table class="entry-table entry-table-subjects">
                     <thead><tr><th scope="col">درس</th><th scope="col">نمره (از <span data-scale>${annual ? exceptional ? '۱۰۰' : '۶۰' : '۴۰'}</span>)</th></tr></thead>
                     <tbody>${rows.map(row => {
                       const value = row[term];
@@ -1418,7 +1414,7 @@
                       const editable = !(annual && deprived) && (!blocked || eligible);
                       return `<tr>
                         <th scope="row">${esc(row.subject_name)}</th>
-                        <td>${editable
+                        <td class="${editable ? 'entry-value' : 'entry-operation'}">${editable
                           ? `<input class="input grade-input" type="number" min="0" max="${annual && exceptional ? 100 : max}" ${blocked && !exceptional ? "disabled" : ""} step="any"
                               aria-label="نمرهٔ ${esc(row.subject_name)}" data-subject="${row.id}"
                               inputmode="decimal" value="${esc(value ?? '')}">`
