@@ -300,7 +300,7 @@ jobs:
           path: build/modular
       - name: Smoke test portable distribution
         if: ${{ inputs.build_mode == 'full' }}
-        run: python windows/portable/smoke.py build/modular/distribution --desktop --modular --crash-lifecycle
+        run: python windows/portable/smoke.py build/modular/distribution --desktop --modular --crash-lifecycle --taskbar-identity
       - name: Install verified Inno Setup compiler
         if: ${{ inputs.build_mode == 'full' }}
         shell: pwsh
@@ -351,23 +351,28 @@ jobs:
           $legacy = Join-Path $env:LOCALAPPDATA 'EduPixel-experimental-data'
           New-Item -ItemType Directory -Force $legacy | Out-Null
           Set-Content (Join-Path $legacy 'migration-test.txt') 'preserve'
-          python windows/portable/smoke.py "$target" --modular --desktop --installed
+          python windows/portable/smoke.py "$target" --modular --desktop --installed --taskbar-identity
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $data = Join-Path $env:LOCALAPPDATA 'EduPixel\data\school.db'
           if (!(Test-Path $data)) { throw 'Installed data not found' }
           if (!(Test-Path (Join-Path $env:LOCALAPPDATA 'EduPixel\data\migration-test.txt')) -or (Test-Path $legacy)) { throw 'Legacy data migration failed' }
           $programs = [Environment]::GetFolderPath('Programs')
           $shell = New-Object -ComObject WScript.Shell
+          $shortcutFolder = (New-Object -ComObject Shell.Application).NameSpace((Join-Path $programs 'EduPixel'))
           foreach ($name in @('EduPixel','EduPixel Updates')) {
             $link = Join-Path $programs "EduPixel\$name.lnk"
             if (!(Test-Path $link)) { throw "Missing shortcut: $name" }
             $shortcut = $shell.CreateShortcut($link)
             if ($shortcut.TargetPath -ne "$target\EduPixel.exe") { throw "Invalid shortcut: $name" }
             if ($name -eq 'EduPixel Updates' -and $shortcut.Arguments -ne '--update') { throw 'Invalid update shortcut' }
+            if ($name -eq 'EduPixel') {
+              $appId = $shortcutFolder.ParseName("$name.lnk").ExtendedProperty('System.AppUserModel.ID')
+              if ($appId -ne 'EduPixel.EduPixel') { throw "Invalid shortcut AppUserModelID: $appId" }
+            }
           }
           python windows/modular/test-installed-update.py "$target" build/modular/fixture.epupdate build/modular/test-trust.der build/modular/test-manifest.sig
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python windows/portable/smoke.py "$target" --modular --desktop --installed
+          python windows/portable/smoke.py "$target" --modular --desktop --installed --taskbar-identity
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $photo = Join-Path $env:LOCALAPPDATA 'EduPixel\data\data\student-photos\qa-fixture.jpg'
           $dbHash = (Get-FileHash $data -Algorithm SHA256).Hash
@@ -386,7 +391,7 @@ jobs:
           Copy-Item build/modular/test-manifest.sig "$root\versions\$current\manifest.sig" -Force
           python windows/modular/test-update.py "$root" build/modular/fixture.epupdate "$root\versions\$current\runtime\bin\java.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python windows/portable/smoke.py "$root" --desktop --modular
+          python windows/portable/smoke.py "$root" --desktop --modular --taskbar-identity
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Assemble full offline update from verified module assets
         shell: pwsh

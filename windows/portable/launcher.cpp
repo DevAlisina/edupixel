@@ -7,6 +7,7 @@
 #include <iphlpapi.h>
 #include <ws2tcpip.h>
 #include <shellapi.h>
+#include "../branding/taskbar.h"
 #ifdef EDUPIXEL_MODULAR
 #include <shlobj.h>
 #include "../modular/deployment.h"
@@ -21,7 +22,7 @@ namespace {
 constexpr int StartServer = 101, Stop = 102, Open = 103;
 HWND window, logBox, stopButton, openButton, portBox, addressBox;
 HFONT addressFont;
-std::wstring exePath, payloadRoot;
+std::wstring exePath, payloadRoot, entryPoint;
 #ifdef EDUPIXEL_MODULAR
 std::wstring installationRoot, dataRoot, logsRoot;
 bool logWriteFailed = false;
@@ -346,7 +347,8 @@ void openDesktop() {
 #endif
     const auto command = quote(executable) + L" --edupixel-url=" + quote(url) +
                          L" --edupixel-log=" + quote(logPath) +
-                         L" --edupixel-parent-pid=" + std::to_wstring(GetCurrentProcessId());
+                         L" --edupixel-parent-pid=" + std::to_wstring(GetCurrentProcessId()) +
+                         L" --edupixel-relaunch-exe=" + quote(entryPoint);
     std::vector<wchar_t> arguments(command.begin(), command.end());
     arguments.push_back(0);
     STARTUPINFOW si{};
@@ -621,6 +623,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     DWORD length = GetModuleFileNameW(nullptr, ownPath.data(), static_cast<DWORD>(ownPath.size()));
     if (!length || length >= ownPath.size()) return 1;
     exePath.assign(ownPath.data(), length);
+    entryPoint = exePath;
+    edupixel::taskbar::setProcessIdentity();
 #ifdef EDUPIXEL_MODULAR
     int argc = 0;
     auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -647,6 +651,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     payloadRoot = exePath.substr(0, exePath.find_last_of(L"\\/"));
     const auto versions = payloadRoot.substr(0, payloadRoot.find_last_of(L"\\/"));
     installationRoot = versions.substr(0, versions.find_last_of(L"\\/"));
+    entryPoint = installationRoot + L"\\EduPixel.exe";
     if (!deployment::paths(installationRoot, dataRoot, logsRoot)) {
         MessageBoxW(nullptr, L"Unable to prepare EduPixel data and log folders. Existing data has not been overwritten.",
                     L"EduPixel", MB_OK | MB_ICONERROR);
@@ -657,9 +662,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     type.lpfnWndProc = procedure;
     type.hInstance = instance;
     type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-#ifdef EDUPIXEL_MODULAR
     type.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(101));
-#endif
     type.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
     type.lpszClassName = L"EduPixelPortableJavaLauncher";
     if (!RegisterClassW(&type)) return 1;
@@ -667,9 +670,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
                            WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                            660, 420, nullptr, nullptr, instance, nullptr);
     if (!window) return 1;
-#ifdef EDUPIXEL_MODULAR
     SendMessageW(window, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(LoadImageW(instance, MAKEINTRESOURCEW(101), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED)));
-#endif
+    const bool taskbarConfigured = edupixel::taskbar::setWindowIdentity(window, entryPoint);
     auto control = [&](DWORD ex, const wchar_t* kind, const wchar_t* title, DWORD style,
                        int x, int y, int width, int height, int id) {
         HWND item = CreateWindowExW(ex, kind, title, WS_CHILD | WS_VISIBLE | style, x,
@@ -713,6 +715,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     GetClientRect(window, &area);
     SendMessageW(window, WM_SIZE, 0, MAKELPARAM(area.right, area.bottom));
     SetTimer(window, 1, 250, nullptr);
+    if (!taskbarConfigured) log(L"Unable to configure Windows taskbar identity.");
     log(L"Choose a port and press Start.");
     SetFocus(portBox);
 #ifdef EDUPIXEL_MODULAR

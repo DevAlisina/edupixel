@@ -27,7 +27,7 @@ SET_EXECUTABLE_TARGET_PROPERTIES(EduPixelDesktop)
 set_target_properties(EduPixelDesktop PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CEF_TARGET_OUT_DIR}")
 ADD_LOGICAL_TARGET(libcef_lib "${CEF_LIB_DEBUG}" "${CEF_LIB_RELEASE}")
 ADD_LOGICAL_TARGET(cef_sandbox_lib "${CEF_SANDBOX_LIB_DEBUG}" "${CEF_SANDBOX_LIB_RELEASE}")
-target_link_libraries(EduPixelDesktop libcef_lib libcef_dll_wrapper ${CEF_STANDARD_LIBS} cef_sandbox_lib ${CEF_SANDBOX_STANDARD_LIBS})
+target_link_libraries(EduPixelDesktop libcef_lib libcef_dll_wrapper ${CEF_STANDARD_LIBS} cef_sandbox_lib ${CEF_SANDBOX_STANDARD_LIBS} shell32 ole32 propsys comctl32 uuid)
 target_link_options(EduPixelDesktop PRIVATE /SUBSYSTEM:WINDOWS,6.01)
 if(PROJECT_ARCH STREQUAL "x86")
   # Match the 0.5 MiB stack documented by the upstream 5414 example.

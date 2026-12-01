@@ -13,6 +13,7 @@ import tempfile
 import time
 from urllib.request import urlopen
 import shutil
+from taskbar_test import verify_taskbar
 
 user = ctypes.WinDLL("user32", use_last_error=True)
 user.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
@@ -117,6 +118,7 @@ def main():
         p = subprocess.Popen([str(exe)], cwd=root)
         hwnd = None
         desktop = '--desktop' in sys.argv[2:]
+        taskbar_identity = '--taskbar-identity' in sys.argv[2:]
         crash_lifecycle = '--crash-lifecycle' in sys.argv[2:]
         if crash_lifecycle and (not modular or not desktop or installed):
             raise ValueError("Crash lifecycle test requires a fresh modular portable distribution")
@@ -131,6 +133,8 @@ def main():
                         return handle
                 return None
             hwnd = wait_for(find_window, 30, "Launcher window or controls missing", p)
+            if taskbar_identity:
+                verify_taskbar(hwnd, exe)
             port_box = user.GetDlgItem(hwnd, 104)
             start = user.GetDlgItem(hwnd, 101)
             stop = user.GetDlgItem(hwnd, 102)
@@ -182,6 +186,8 @@ def main():
                         handle = wait_for(ready, 90, "CEF window did not load the app", p)
                         if modular:
                             wait_for(lambda: user.IsZoomed(handle), 10, "CEF main window is not maximized", p)
+                        if taskbar_identity:
+                            verify_taskbar(handle, exe)
                         return handle
                     browser = open_ui()
                     if crash:

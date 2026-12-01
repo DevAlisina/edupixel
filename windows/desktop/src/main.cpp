@@ -10,6 +10,7 @@
 #include "include/cef_resource_request_handler.h"
 #include "include/cef_sandbox_win.h"
 #include "bridge/javascript_bridge.h"
+#include "../../branding/taskbar.h"
 
 #ifndef CEF_USE_SANDBOX
 #error This legacy browser host requires the CEF sandbox.
@@ -83,7 +84,8 @@ class BrowserClient final : public CefClient, public CefLifeSpanHandler,
                             public CefLoadHandler, public CefRequestHandler,
                             public CefResourceRequestHandler {
 public:
-    explicit BrowserClient(std::string origin) : origin_(std::move(origin)), bridge_(origin_) {}
+    BrowserClient(std::string origin, std::wstring entryPoint)
+        : origin_(std::move(origin)), entryPoint_(std::move(entryPoint)), bridge_(origin_) {}
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
     CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
     CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
@@ -92,6 +94,8 @@ public:
         const bool main = browsers_.empty();
         browsers_.push_back(browser->GetIdentifier());
         HWND hwnd = browser->GetHost()->GetWindowHandle();
+        if (!entryPoint_.empty() && !edupixel::taskbar::setWindowIdentity(hwnd, entryPoint_))
+            OutputDebugStringW(L"EduPixel: unable to configure Windows taskbar identity.\n");
         HINSTANCE instance = GetModuleHandleW(nullptr);
         for (int size : {ICON_BIG, ICON_SMALL}) {
             const int x = GetSystemMetrics(size == ICON_BIG ? SM_CXICON : SM_CXSMICON);
@@ -154,6 +158,7 @@ public:
 private:
     bool allowed(const CefString& url) const { return edupixel::OriginOf(url) == origin_; }
     const std::string origin_;
+    const std::wstring entryPoint_;
     edupixel::JavaScriptBridge bridge_;
     std::vector<int> browsers_; // UI thread only; origin is immutable on IO thread.
     IMPLEMENT_REFCOUNTING(BrowserClient);
@@ -161,7 +166,8 @@ private:
 
 class BrowserApp final : public CefApp, public CefBrowserProcessHandler {
 public:
-    explicit BrowserApp(CefString url) : url_(std::move(url)) {}
+    BrowserApp(CefString url, std::wstring entryPoint)
+        : url_(std::move(url)), entryPoint_(std::move(entryPoint)) {}
     CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
     void OnBeforeCommandLineProcessing(const CefString& process_type,
                                        CefRefPtr<CefCommandLine> command) override {
@@ -190,7 +196,7 @@ public:
                                 width * 7 / 8, height * 7 / 8);
         window.style |= WS_MAXIMIZE;
         CefBrowserSettings settings;
-        if (!CefBrowserHost::CreateBrowser(window, new BrowserClient(origin),
+        if (!CefBrowserHost::CreateBrowser(window, new BrowserClient(origin, entryPoint_),
                                            url_, settings, edupixel::BridgeExtraInfo(origin), nullptr)) {
             failed = true;
             CefQuitMessageLoop();
@@ -199,6 +205,7 @@ public:
     bool failed = false;
 private:
     const CefString url_;
+    const std::wstring entryPoint_;
     IMPLEMENT_REFCOUNTING(BrowserApp);
 };
 }
@@ -218,8 +225,12 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR command, in
     auto cli = CefCommandLine::CreateCommandLine();
     cli->InitFromString(GetCommandLineW());
     ParentWatch parent;
-    if (!parent.start(cli->GetSwitchValue("edupixel-parent-pid").ToString())) return 1;
-    CefRefPtr<BrowserApp> app = new BrowserApp(cli->GetSwitchValue("edupixel-url"));
+    const auto parentPid = cli->GetSwitchValue("edupixel-parent-pid").ToString();
+    if (!parent.start(parentPid)) return 1;
+    const auto entryPoint = parentPid.empty() ? std::wstring{} :
+        cli->GetSwitchValue("edupixel-relaunch-exe").ToWString();
+    if (!entryPoint.empty()) edupixel::taskbar::setProcessIdentity();
+    CefRefPtr<BrowserApp> app = new BrowserApp(cli->GetSwitchValue("edupixel-url"), entryPoint);
     CefSettings settings;
     settings.command_line_args_disabled = true; // no arbitrary Chromium flags
     settings.no_sandbox = false;

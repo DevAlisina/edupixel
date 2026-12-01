@@ -55,8 +55,20 @@ close legacy installations before updating or opening the same data.
 
 The shared multi-resolution ICO is embedded in the launcher, bootstrap, CEF
 host and Inno Setup. The vector source is retained in `windows/branding`;
-the Swing updater uses a PNG derived from the ICO. The main CEF window
-opens maximized using the Windows work area; report popups retain their
+the Swing updater uses a PNG derived from the ICO.
+
+The launcher and its CEF windows share the Windows AppUserModelID
+`EduPixel.EduPixel`. Their window-level relaunch command and icon point to
+`EduPixel.exe` in the installation root, not a version directory. New Start
+menu and desktop shortcuts use the same ID; the Updates shortcut remains
+separate. Pin EduPixel from a running window. Existing pins made before this
+change may need to be unpinned and pinned again. This also works after an
+in-place module update with an existing bootstrap; an update does not rewrite
+old installer shortcuts. A standalone CEF host retains its independent identity.
+On actual Windows desktops, verify grouping, pinning from either running window,
+and relaunch after a version directory has been removed.
+
+The main CEF window opens maximized using the Windows work area; report popups retain their
 normal sizing. The locally launched CEF host monitors the launcher process
 and requests window closure if that process exits unexpectedly, with a
 bounded termination fallback. A standalone host without a parent switch

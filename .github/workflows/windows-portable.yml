@@ -95,7 +95,7 @@ jobs:
           path: |
             build/portable/stub
             build/portable/stub-provenance.json
-          key: windows-stub-v2-${{ inputs.architecture }}-${{ inputs.desktop }}-${{ steps.compiler-key.outputs.fingerprint }}-${{ hashFiles('windows/portable/launcher.cpp', 'scripts/build-cache.py', '.github/workflows/windows-portable.yml') }}
+          key: windows-stub-v2-${{ inputs.architecture }}-${{ inputs.desktop }}-${{ steps.compiler-key.outputs.fingerprint }}-${{ hashFiles('windows/portable/launcher.cpp', 'windows/branding/**', 'scripts/build-cache.py', '.github/workflows/windows-portable.yml') }}
       - name: Install Windows cross-compiler
         if: steps.launcher-cache.outputs.cache-hit != 'true'
         run: sudo apt-get install -y "$COMPILER_PACKAGE"
@@ -108,10 +108,11 @@ jobs:
           mkdir -p build/portable/stub
           flags=()
           if [[ "$DESKTOP" == "true" ]]; then flags+=(-DEDUPIXEL_DESKTOP); fi
+          "${TRIPLET}-windres" -I windows/branding windows/branding/EduPixel.rc -O coff -o build/portable/icon.o
           "${TRIPLET}-g++-posix" "${flags[@]}" -std=c++17 -O2 -Wall -Wextra -static -static-libgcc -static-libstdc++ \
             -mwindows -Wl,--major-subsystem-version,6,--minor-subsystem-version,1 \
-            windows/portable/launcher.cpp -o build/portable/stub/launcher.exe \
-            -liphlpapi -lws2_32 -lshell32 -lgdi32
+            windows/portable/launcher.cpp build/portable/icon.o -o build/portable/stub/launcher.exe \
+            -liphlpapi -lws2_32 -lshell32 -lgdi32 -lole32 -lpropsys -lcomctl32 -luuid
           "${TRIPLET}-objdump" -p build/portable/stub/launcher.exe | tee build/portable/pe-info.txt
           python3 scripts/build-cache.py record build/portable/stub build/portable/stub-provenance.json "$BUILD_KEY"
       - name: Verify launcher stub and embed current payload
@@ -157,8 +158,8 @@ jobs:
           $exe = if ('${{ inputs.architecture }}' -eq 'x86') { 'EduPixel-Portable-Win32.exe' } else { 'EduPixel-Portable-Win64.exe' }
           if ('${{ inputs.desktop }}' -eq 'true') {
             $exe = $exe.Replace('Portable', 'Desktop')
-            python windows/portable/smoke.py $exe --desktop
+            python windows/portable/smoke.py $exe --desktop --taskbar-identity
           } else {
-            python windows/portable/smoke.py $exe
+            python windows/portable/smoke.py $exe --taskbar-identity
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

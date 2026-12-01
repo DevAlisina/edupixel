@@ -42,9 +42,9 @@ Source: "..\..\public\transcript\Vazirmatn-OFL.txt"; Flags: dontcopy
 Source: "{#SourceRoot}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{group}\EduPixel"; Filename: "{app}\EduPixel.exe"
+Name: "{group}\EduPixel"; Filename: "{app}\EduPixel.exe"; AppUserModelID: EduPixel.EduPixel
 Name: "{group}\EduPixel Updates"; Filename: "{app}\EduPixel.exe"; Parameters: "--update"
-Name: "{autodesktop}\EduPixel"; Filename: "{app}\EduPixel.exe"; Tasks: desktopicon
+Name: "{autodesktop}\EduPixel"; Filename: "{app}\EduPixel.exe"; AppUserModelID: EduPixel.EduPixel; Tasks: desktopicon
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked

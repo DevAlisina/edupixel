@@ -72,7 +72,7 @@ jobs:
           path: |
             build/cef/output
             build/cef/provenance.json
-          key: cef-host-v1-${{ matrix.arch }}-${{ steps.fingerprint.outputs.value }}-${{ hashFiles('windows/desktop/**', 'scripts/build-cache.py', '.github/workflows/windows-cef-experiment.yml') }}
+          key: cef-host-v1-${{ matrix.arch }}-${{ steps.fingerprint.outputs.value }}-${{ hashFiles('windows/desktop/**', 'windows/branding/**', 'scripts/build-cache.py', '.github/workflows/windows-cef-experiment.yml') }}
       - name: Build C++ host with CEF sandbox
         if: steps.host-cache.outputs.cache-hit != 'true'
         shell: pwsh

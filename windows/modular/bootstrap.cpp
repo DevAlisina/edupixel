@@ -4,6 +4,7 @@
 #define _UNICODE
 #include <windows.h>
 #include <shellapi.h>
+#include "../branding/taskbar.h"
 #include <string>
 #include <vector>
 
@@ -32,6 +33,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     const bool updating = argv && argc == 2 && std::wstring(argv[1]) == L"--update";
     if (argv) LocalFree(argv);
+    if (!updating) edupixel::taskbar::setProcessIdentity();
     SECURITY_ATTRIBUTES lockAttributes{sizeof(lockAttributes), nullptr, TRUE};
     Handle lock{INVALID_HANDLE_VALUE};
     for (int attempt = 0; attempt < (updating ? 100 : 1); ++attempt) {
