@@ -894,10 +894,76 @@ public class Main {
         }
     }
 
+    private static final String STUDENT_INSERT = """
+                        INSERT INTO students (
+                            first_name, father_name, grandfather_name, last_name,
+                            first_name_en, father_name_en, grandfather_name_en,
+                            mother_tongue, national_id, asas_number, birth_date,
+                            current_residence, permanent_residence, enrollment_year, registration_group
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """;
+
+    private static Object[] studentValues(Map<String, Object> body) {
+        return new Object[] {
+            reqStr(body, "first_name"),
+                        reqStr(body, "father_name"),
+                        optStr(body, "grandfather_name"),
+                        optStr(body, "last_name"),
+                        optStr(body, "first_name_en"),
+                        optStr(body, "father_name_en"),
+                        optStr(body, "grandfather_name_en"),
+                        optStr(body, "mother_tongue"),
+                        optStr(body, "national_id"),
+                        reqStr(body, "asas_number"),
+                        civilDate(body, "birth_date", null, false),
+                        optStr(body, "current_residence"),
+                        optStr(body, "permanent_residence"),
+                        optLong(body, "enrollment_year"),
+                        optStr(body, "registration_group")
+        };
+    }
+
+    private static void bulkStudents(HttpExchange ex) throws Exception {
+        if (!ACCOUNT.get().admin()) throw new Access.Denied();
+        if (!"POST".equals(ex.getRequestMethod())) { methodNotAllowed(ex); return; }
+        Object input = readJsonBody(ex).get("students");
+        if (!(input instanceof List<?> rows) || rows.isEmpty() || rows.size() > 1000)
+            throw new IllegalArgumentException("بین ۱ تا ۱۰۰۰ دانش‌آموز وارد کنید.");
+        var values = new ArrayList<Object[]>();
+        var numbers = new HashSet<String>();
+        for (int i = 0; i < rows.size(); i++) {
+            try {
+                if (!(rows.get(i) instanceof Map<?, ?> raw)) throw new IllegalArgumentException("اطلاعات نامعتبر است.");
+                var body = new HashMap<String, Object>();
+                for (var entry : raw.entrySet()) {
+                    if (!(entry.getKey() instanceof String key)) throw new IllegalArgumentException("عنوان نامعتبر است.");
+                    body.put(key, entry.getValue());
+                }
+                var row = studentValues(body);
+                if (!numbers.add((String) row[9])) throw new IllegalArgumentException("نمبر اساس تکراری است.");
+                values.add(row);
+            } catch (IllegalArgumentException error) {
+                throw new IllegalArgumentException("ردیف " + (i + 1) + ": " + error.getMessage());
+            }
+        }
+        Database.writeTransaction(conn -> {
+            for (int i = 0; i < values.size(); i++) {
+                var row = values.get(i);
+                if (!Database.queryList(conn, "SELECT id FROM students WHERE asas_number = ?", row[9]).isEmpty())
+                    throw new IllegalArgumentException("ردیف " + (i + 1) + ": نمبر اساس قبلاً ثبت شده است.");
+                Database.execute(conn, STUDENT_INSERT, row);
+            }
+            return null;
+        });
+        sendJson(ex, 201, Map.of("count", values.size()));
+    }
+
     private static void students(HttpExchange ex) throws Exception {
         String sub = subPath(ex, "/api/students");
         if (sub == null) { notFound(ex); return; }
         String method = ex.getRequestMethod();
+
+        if (sub.equals("/bulk")) { bulkStudents(ex); return; }
 
         if (sub.matches("/\\d+/photo")) {
             studentPhoto(ex, parseId(sub.substring(0, sub.lastIndexOf('/'))));
@@ -923,30 +989,7 @@ public class Main {
                 }
                 case "POST" -> {
                     var body = readJsonBody(ex);
-                    long id = Database.insertAndReturnId("""
-                        INSERT INTO students (
-                            first_name, father_name, grandfather_name, last_name,
-                            first_name_en, father_name_en, grandfather_name_en,
-                            mother_tongue, national_id, asas_number, birth_date,
-                            current_residence, permanent_residence, enrollment_year, registration_group
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                        reqStr(body, "first_name"),
-                        reqStr(body, "father_name"),
-                        optStr(body, "grandfather_name"),
-                        optStr(body, "last_name"),
-                        optStr(body, "first_name_en"),
-                        optStr(body, "father_name_en"),
-                        optStr(body, "grandfather_name_en"),
-                        optStr(body, "mother_tongue"),
-                        optStr(body, "national_id"),
-                        reqStr(body, "asas_number"),
-                        civilDate(body, "birth_date", null, false),
-                        optStr(body, "current_residence"),
-                        optStr(body, "permanent_residence"),
-                        optLong(body, "enrollment_year"),
-                        optStr(body, "registration_group")
-                    );
+                    long id = Database.insertAndReturnId(STUDENT_INSERT, studentValues(body));
                     sendJson(ex, 201, Database.queryOne("SELECT * FROM students WHERE id = ?", id));
                 }
                 default -> methodNotAllowed(ex);

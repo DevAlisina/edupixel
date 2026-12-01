@@ -490,3 +490,162 @@ document.addEventListener('keydown', event => {
     openChoicePanel(event.target);
   }
 });
+
+/* Fixed-column identity import. Clipboard input replaces the entire draft. */
+const studentBulkKeys = ['asas_number','first_name','father_name','grandfather_name','last_name',
+  'first_name_en','father_name_en','grandfather_name_en','national_id','mother_tongue',
+  'birth_date','enrollment_year','registration_group','current_residence','permanent_residence'];
+
+function parseStudentClipboard(text) {
+  const rows = [];
+  let row = [], value = '', quoted = false, closed = false;
+  const field = () => { row.push(value); value = ''; closed = false; };
+  const record = () => { field(); rows.push(row); row = []; };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { value += '"'; i++; }
+      else if (c === '"') { quoted = false; closed = true; }
+      else value += c;
+    } else if (c === '\t') field();
+    else if (c === '\r' || c === '\n') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      record();
+    } else if (closed) throw new Error('ساختار اطلاعات کپی‌شده معتبر نیست.');
+    else if (c === '"' && value === '') quoted = true;
+    else value += c;
+  }
+  if (quoted) throw new Error('ساختار اطلاعات کپی‌شده معتبر نیست.');
+  if (row.length || value || closed) record();
+  return rows;
+}
+
+function renderBulkStudents(area) {
+  document.getElementById('pageTitle').textContent = 'افزودن جمعی دانش‌آموزان';
+  document.getElementById('addBtn').style.display = 'none';
+  const definitions = SECTIONS.find(s => s.key === 'students').fields;
+  const fields = studentBulkKeys.map(key => definitions.find(f => f.name === key));
+  area.innerHTML = `<section class="card student-bulk">
+    <div class="toolbar"><a class="btn btn-outline" href="#students">بازگشت به دانش‌آموزان</a></div>
+    <details open><summary>راهنمای افزودن جمعی دانش‌آموزان</summary>
+      <ol class="entry-help">
+        <li>یک صفحه جدید در اکسل ایجاد کنید.</li>
+        <li>اطلاعات دانش‌آموزان را مطابق ترتیب ستون‌های جدول زیر وارد کنید.</li>
+        <li>ستون‌هایی را که اطلاعات آن‌ها در دسترس نیست، خالی بگذارید و حذف نکنید.</li>
+        <li>تمام ۱۵ ستون اطلاعات را بدون عنوان ستون‌ها انتخاب و کپی کنید.</li>
+        <li>روی یکی از خانه‌های جدول زیر کلیک کرده و اطلاعات را جای‌گذاری کنید.</li>
+        <li>اطلاعات واردشده را بررسی و در صورت نیاز اصلاح کنید؛ سپس دکمه «ذخیره» را فشار دهید.</li>
+      </ol>
+      <p>تکمیل نام، نام پدر و نمبر اساس برای هر دانش‌آموز الزامی است. تاریخ تولد را به شمسی، مانند ۱۳۹۰/۰۲/۱۵ وارد کنید. برای حفظ صفرهای ابتدایی نمبر اساس و تذکره، قالب ستون‌های مربوط را در اکسل روی متن قرار دهید.</p>
+    </details>
+    <form class="data-entry" novalidate>
+      <div class="entry-scroll" tabindex="0" aria-label="جدول اطلاعات هویتی">
+        <table class="entry-table entry-table-students">
+          <thead><tr>${fields.map(f => '<th scope="col">'+esc(f.label)+(f.required?' *':'')+'</th>').join('')}</tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="entry-footer">
+        <button class="btn btn-outline" type="button" data-add>افزودن ردیف</button>
+        <button class="btn btn-primary" type="submit">ذخیره</button>
+        <span role="status" aria-live="polite"></span>
+      </div>
+    </form></section>`;
+  const form = area.querySelector('form');
+  const tbody = form.querySelector('tbody');
+  const status = form.querySelector('[role=status]');
+  const add = form.querySelector('[data-add]');
+  const save = form.querySelector('[type=submit]');
+  const append = (values = []) => {
+    const row = tbody.insertRow();
+    fields.forEach((f, i) => {
+      const cell = row.insertCell();
+      cell.className = 'entry-value';
+      const input = document.createElement('input');
+      input.className = 'input';
+      input.type = 'text';
+      input.dataset.entry = '';
+      input.name = f.name;
+      input.required = !!f.required;
+      input.dir = f.dir || 'auto';
+      input.setAttribute('aria-label', f.label + '، ردیف ' + tbody.rows.length);
+      if (f.name === 'enrollment_year') input.inputMode = 'numeric';
+      input.value = values[i] || '';
+      cell.append(input);
+    });
+  };
+  append();
+  add.addEventListener('click', () => {
+    if (tbody.rows.length >= 1000) { status.textContent = 'حداکثر ۱۰۰۰ ردیف مجاز است.'; return; }
+    append();
+    tbody.lastElementChild.querySelector('input').focus();
+  });
+  form.addEventListener('paste', event => {
+    if (!event.target.matches('input[data-entry]') || form.dataset.saving === 'true') return;
+    event.preventDefault();
+    try {
+      const rows = parseStudentClipboard(event.clipboardData.getData('text/plain'));
+      if (!rows.length || rows.length > 1000 || rows.some(r => r.length !== fields.length))
+        throw new Error('تمام ۱۵ ستون و حداکثر ۱۰۰۰ ردیف را از اکسل کپی کنید.');
+      if (rows.some(r => r.some(v => /[\r\n\t]/.test(v))))
+        throw new Error('اطلاعات هر خانه باید در یک خط باشد.');
+      if (hasEntryChanges(form) && !confirm('اطلاعات فعلی جدول جایگزین شوند؟')) return;
+      tbody.replaceChildren();
+      rows.forEach(append);
+      tbody.querySelector('input').focus();
+      status.textContent = rows.length + ' ردیف جای‌گذاری شد. اطلاعات را بررسی کنید.';
+    } catch (error) { status.textContent = error.message; }
+  });
+  form.addEventListener('input', event => event.target.removeAttribute('aria-invalid'));
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (form.dataset.saving === 'true') return;
+    const records = [];
+    const seen = new Set();
+    const fail = (input, message) => {
+      input.setAttribute('aria-invalid', 'true');
+      input.focus();
+      status.textContent = message;
+    };
+    for (const [index, row] of [...tbody.rows].entries()) {
+      const inputs = [...row.querySelectorAll('input')];
+      inputs.forEach(input => input.removeAttribute('aria-invalid'));
+      if (inputs.every(input => !input.value.trim())) continue;
+      const record = {};
+      for (const input of inputs) {
+        let value = input.value.trim();
+        if (input.required && !value) return fail(input, 'ردیف '+(index+1)+': '+input.getAttribute('aria-label')+' الزامی است.');
+        if (value && input.name === 'birth_date') {
+          value = solarDatePicker.parseNumeric(value);
+          if (!value) return fail(input, 'ردیف '+(index+1)+': تاریخ شمسی معتبر وارد کنید.');
+        }
+        if (value && input.name === 'enrollment_year') {
+          value = value.replace(/[۰-۹٠-٩]/g, d => String(d.charCodeAt(0) & 15));
+          if (!/^[0-9]{4}$/.test(value)) return fail(input, 'ردیف '+(index+1)+': سال ثبت‌نام معتبر وارد کنید.');
+          value = Number(value);
+        }
+        record[input.name] = value === '' ? null : value;
+      }
+      if (seen.has(record.asas_number) || cache.students.some(s => s.asas_number === record.asas_number))
+        return fail(inputs[0], 'ردیف '+(index+1)+': نمبر اساس تکراری است.');
+      seen.add(record.asas_number);
+      records.push(record);
+    }
+    if (!records.length) { status.textContent = 'اطلاعات دانش‌آموزان را وارد کنید.'; return; }
+    form.dataset.saving = 'true';
+    [...form.elements].forEach(el => el.disabled = true);
+    try {
+      const result = await api('/api/students/bulk', {method:'POST', body:JSON.stringify({students:records})});
+      tbody.replaceChildren();
+      append();
+      status.textContent = result.count + ' دانش‌آموز ثبت شد.';
+      showToast(status.textContent);
+      try { cache.students = await api('/api/students'); renderNav(); }
+      catch (error) { status.textContent += ' فهرست را بروزرسانی کنید.'; }
+    } catch (error) { status.textContent = error.message; }
+    finally {
+      form.dataset.saving = 'false';
+      [...form.elements].forEach(el => el.disabled = false);
+    }
+  });
+}

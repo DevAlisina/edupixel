@@ -127,6 +127,15 @@
   clear.addEventListener('click', () => commit(null));
 
   window.solarDatePicker = {
+    parseNumeric(value) {
+      const normalized = value.replace(/[۰-۹٠-٩]/g, d => String(d.charCodeAt(0) & 15));
+      const match = normalized.match(/^([0-9]{4})[-/]([0-9]{1,2})[-/]([0-9]{1,2})$/);
+      if (!match) return null;
+      const [, y, m, d] = match.map(Number);
+      if (y < 1200 || y > 1599 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+      const date = solarDay(y, m, d);
+      return date ? date.toISOString().slice(0, 10) : null;
+    },
     display(value) {
       const date = utcDate(value);
       return date ? formatSolar(date) : value;

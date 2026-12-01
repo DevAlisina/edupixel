@@ -1109,6 +1109,7 @@
       document.getElementById('addBtn').style.display = sec.api && account.is_admin ? 'inline-flex' : 'none';
       const content = document.getElementById('content');
 
+      if (currentSection === 'students' && account.is_admin && location.hash === '#students/bulk') return renderBulkStudents(content);
       if (location.hash === '#grades/bulk') return renderBulkEntry(content, 'grades');
       if (location.hash === '#attendance/bulk') return renderBulkEntry(content, 'attendance');
       if (currentSection === 'grades') return renderGradePage(content);
@@ -1141,7 +1142,7 @@
       content.innerHTML = `
         <div class="card">
           <div class="toolbar">
-            <div class="filters">${renderToolbarFilters(sec.key)}</div>
+            <div class="filters">${renderToolbarFilters(sec.key)}${sec.key === 'students' && account.is_admin ? '<a class="btn btn-outline" href="#students/bulk">افزودن جمعی</a>' : ''}</div>
             <span class="result-count">تعداد: <strong id="rowCount">0</strong></span>
           </div>
           ${sec.key === 'class-subjects' ? renderCopyClassSubjectsBar() : ''}
@@ -2105,6 +2106,9 @@
         const classSelect = document.getElementById('entity-class_id');
         if (workspaceClass) classSelect.value = workspaceClass;
         if (studentId) document.getElementById('entity-student_id').value = studentId;
+      }
+      if (sec.key === 'students') {
+        document.getElementById('formGrid').insertAdjacentHTML('afterbegin', '<a class="btn btn-outline" href="#students/bulk" onclick="closeModal()">افزودن جمعی دانش‌آموزان</a>');
       }
       showEntityModal();
     }

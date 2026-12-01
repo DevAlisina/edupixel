@@ -52,7 +52,7 @@
 .entry-table .entry-student th { background: var(--surface-2); color: var(--text); }
 .entry-student small { display: inline; margin-inline-start: .75rem; font-weight: 400; color: var(--muted); }
 .entry-table .entry-value { padding: 0; background: var(--surface); }
-.app .entry-table .entry-value input[type=number] {
+.app .entry-table .entry-value input {
   display: block;
   inline-size: 100%;
   min-inline-size: 0;
@@ -66,19 +66,21 @@
   color: inherit;
   text-align: center;
   font-size: 1rem;
+}
+.app .entry-table .entry-value input[type=number] {
   font-variant-numeric: tabular-nums;
   appearance: textfield;
   -moz-appearance: textfield;
 }
 .entry-value input[type=number]::-webkit-inner-spin-button,
 .entry-value input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-.app .entry-table .entry-value input[type=number]:focus {
+.app .entry-table .entry-value input:focus {
   outline: 2px solid var(--primary);
   outline-offset: -2px;
   background: var(--primary-soft);
 }
 .entry-table .entry-value input[aria-invalid=true] { box-shadow: inset 0 0 0 2px var(--danger); }
-.app .entry-table .entry-value input[type=number]:disabled { background: var(--bg); }
+.app .entry-table .entry-value input:disabled { background: var(--bg); }
 .entry-table .entry-toggle { width: 3.5rem; }
 .entry-table .entry-operation { text-align: start; overflow-wrap: anywhere; }
 .entry-operation small { display: block; }
@@ -90,7 +92,7 @@
 .entry-table-subjects th:last-child { width: 40%; }
 .entry-error { color: #a61c1c; }
 @media (pointer: coarse) {
-  .app .entry-table .entry-value input[type=number] { min-block-size: 44px; min-height: 44px; }
+  .app .entry-table .entry-value input { min-block-size: 44px; min-height: 44px; }
 }
 .entry-footer, .grade-form > .toolbar:last-child {
   position: sticky;
@@ -184,3 +186,11 @@
   .app .modal { align-self:end; width:100%; max-height:92dvh; }
 }
 input[type=checkbox][data-exception] { inline-size:1.2rem; block-size:1.2rem; min-block-size:0; accent-color:var(--primary); vertical-align:middle; }
+
+/* Identity entry uses the same grid, with widths appropriate for text. */
+.student-bulk { min-inline-size: 0; max-inline-size: 100%; }
+.entry-table-students { table-layout: fixed; min-inline-size: 150rem; }
+.entry-table-students th { white-space: normal; }
+.entry-table-students .entry-value input { text-align: start; box-sizing: border-box; }
+.student-bulk details { margin-block-end: 1rem; }
+.student-bulk summary { cursor: pointer; }
