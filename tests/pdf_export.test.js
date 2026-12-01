@@ -135,12 +135,19 @@ test('the injected Promise binding sends a single nonpersistent request and pres
 });
 
 test('result templates preserve header cells and reverse only the vertical labels', () => {
-  for (const file of ['grade1-9-template', 'grade10-11-template', 'grade12-template']) {
+  for (const file of ['grade7-9-template', 'grade10-11-template', 'grade12-template']) {
     const html = read('public/reports/' + file + '.html');
     assert.match(html, /writing-mode: vertical-rl/);
     assert.doesNotMatch(html, /transform: rotate\(180deg\)/);
     assert.match(html, /<tr class="row-h-sub">[\s\S]*?ایام سال تعلیمی[\s\S]*?رخصت[\s\S]*?<\/tr>/);
   }
+  const primary = read('public/reports/grade1-6-template.html');
+  assert.match(primary, /@page\s*\{\s*size:\s*A4 landscape/);
+  assert.match(primary, /\.v-text\s*\{[^}]*writing-mode: vertical-rl;[^}]*transform: rotate\(180deg\)/);
+  assert.equal((primary.match(/data-field="subject"/g) || []).length, 13);
+  assert.equal((primary.match(/rowspan="29" class="spacer-col"/g) || []).length, 7);
+  assert.match(primary, /data-field="days"[\s\S]*?ایام سال تعلیمی[\s\S]*?data-field="leave"[\s\S]*?رخصت/);
+
   const css = read('public/reports/results.html');
   assert.doesNotMatch(css, /\.ledger-table tr:last-child th/);
   assert.doesNotMatch(css, /\.ledger-table tr:first-child td/);
