@@ -44,6 +44,22 @@ def wait_for(check, seconds, explanation, process):
         time.sleep(0.2)
     raise RuntimeError(explanation)
 
+def answer_confirmation(hwnd, process, accept=True):
+    pid = wintypes.DWORD()
+    user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    def find():
+        dialog = user.FindWindowW("#32770", None)
+        if dialog:
+            owner = wintypes.DWORD()
+            user.GetWindowThreadProcessId(dialog, ctypes.byref(owner))
+            if owner.value == pid.value:
+                return dialog
+    dialog = wait_for(find, 10, "Confirmation dialog missing", process)
+    button = user.GetDlgItem(dialog, 6 if accept else 7)
+    if not button or not user.PostMessageW(button, 0x00F5, 0, 0):
+        raise RuntimeError("Could not answer confirmation")
+    wait_for(lambda: not user.IsWindowVisible(dialog), 10, "Confirmation did not close", process) if not accept else None
+
 def verify_crash_cleanup(bootstrap, launcher_window, browser_window, root, health):
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
@@ -201,6 +217,10 @@ def main():
                     print("Verified embedded CEF load, independent close and reopen")
                 if not user.PostMessageW(hwnd, 0x0111, 102, stop):
                     raise RuntimeError("Could not stop server")
+                answer_confirmation(hwnd, p, False)
+                assert health(), "Cancelled stop interrupted server"
+                user.PostMessageW(hwnd, 0x0111, 102, stop)
+                answer_confirmation(hwnd, p)
                 wait_for(lambda: user.IsWindowEnabled(start), 40, "Server did not stop", p)
                 if desktop and user.FindWindowW(None, "EduPixel Desktop - Ready"):
                     raise RuntimeError("CEF still running after server stop")
@@ -222,6 +242,7 @@ def main():
                 run_server(crash=True)
                 return
             user.PostMessageW(hwnd, 0x0010, 0, 0) # WM_CLOSE
+            answer_confirmation(hwnd, p)
             if p.wait(15) != 0:
                 raise RuntimeError("Launcher closed with failure")
             if modular:

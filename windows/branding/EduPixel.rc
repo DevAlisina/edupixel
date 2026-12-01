@@ -1,1 +1,4 @@
 101 ICON "EduPixel.ico"
+
+201 RCDATA "../../public/transcript/Vazirmatn.ttf"
+202 RCDATA "../../public/transcript/Vazirmatn-OFL.txt"

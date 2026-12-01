@@ -21,7 +21,29 @@
 namespace {
 constexpr int StartServer = 101, Stop = 102, Open = 103;
 HWND window, logBox, stopButton, openButton, portBox, addressBox;
-HFONT addressFont;
+HFONT addressFont, uiFont;
+HANDLE fontResource;
+constexpr bool rtl = true;
+const wchar_t* tr(const wchar_t* fa, const wchar_t* en) { return rtl ? fa : en; }
+constexpr UINT CloseConfirmed = WM_APP + 1;
+bool confirming = false;
+int scale(int n) {
+    HDC dc = GetDC(nullptr);
+    int dpi = dc ? GetDeviceCaps(dc, LOGPIXELSY) : 96;
+    if (dc) ReleaseDC(nullptr, dc);
+    return MulDiv(n, dpi, 96);
+}
+bool confirm(HWND owner, bool exit) {
+    if (confirming) return false;
+    confirming = true;
+    const int result = MessageBoxW(owner,
+        exit ? tr(L"آیا از خروج اطمینان دارید؟ سرور و رابط برنامه بسته خواهند شد.", L"Exit EduPixel? The server and interface will close.")
+             : tr(L"آیا از توقف سرور اطمینان دارید؟ دسترسی کاربران قطع خواهد شد.", L"Stop the server? Connected users will lose access."),
+        exit ? tr(L"خروج از ادوپیکسل", L"Exit EduPixel") : tr(L"توقف سرور", L"Stop server"),
+        MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | (rtl ? MB_RTLREADING | MB_RIGHT : 0));
+    confirming = false;
+    return result == IDYES;
+}
 std::wstring exePath, payloadRoot, entryPoint;
 #ifdef EDUPIXEL_MODULAR
 std::wstring installationRoot, dataRoot, logsRoot;
@@ -119,7 +141,7 @@ void stopDesktop() {
 void setIdle() {
     url.clear();
     activePort = 0;
-    SetWindowTextW(addressBox, L"Wi-Fi address will appear after startup.");
+    SetWindowTextW(addressBox, tr(L"آدرس شبکه پس از راه‌اندازی نمایش داده می‌شود.", L"Wi-Fi address will appear after startup."));
     EnableWindow(portBox, TRUE);
 #ifdef EDUPIXEL_DESKTOP
     EnableWindow(GetDlgItem(window, StartServer), desktop == nullptr);
@@ -270,7 +292,7 @@ void showWifi() {
             list += httpUrl(ip, activePort);
         }
     }
-    if (list.empty()) list = L"No connected Wi-Fi IPv4 address found.";
+    if (list.empty()) list = tr(L"آدرس شبکه وای‌فای یافت نشد.", L"No connected Wi-Fi IPv4 address found.");
     SetWindowTextW(addressBox, list.c_str());
 }
 
@@ -315,7 +337,7 @@ void pollUpdateCheck() {
     GetExitCodeProcess(updateCheck, &result);
     closeHandle(updateCheck);
     if (result == 10) {
-        SetWindowTextW(GetDlgItem(window, 106), L"Updates *");
+        SetWindowTextW(GetDlgItem(window, 106), tr(L"بروزرسانی *", L"Updates *"));
         log(L"A new EduPixel version is available. Open Updates to install it.");
     } else if (result == 0) {
         log(L"Update check complete.");
@@ -534,11 +556,34 @@ void startEmbedded() {
 
 LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wparam, LPARAM lparam) {
     switch (message) {
-    case WM_SIZE:
-        if (logBox) MoveWindow(logBox, 12, 112, LOWORD(lparam) > 24 ? LOWORD(lparam) - 24 : 1,
-                               HIWORD(lparam) > 124 ? HIWORD(lparam) - 124 : 1, TRUE);
-        if (addressBox) MoveWindow(addressBox, 12, 51, LOWORD(lparam) > 24 ? LOWORD(lparam) - 24 : 1, 25, TRUE);
+    case WM_GETMINMAXINFO: {
+        auto* limits = reinterpret_cast<MINMAXINFO*>(lparam);
+        limits->ptMinTrackSize.x = scale(740);
+        limits->ptMinTrackSize.y = scale(320);
         return 0;
+    }
+    case WM_SIZE: {
+        const int width = LOWORD(lparam), height = HIWORD(lparam);
+        auto place = [&](int id, int x, int y, int w, int h, bool mirror) {
+            HWND item = GetDlgItem(handle, id);
+            if (item) MoveWindow(item, mirror && rtl ? width - scale(x+w) : scale(x),
+                                 scale(y), scale(w), scale(h), TRUE);
+        };
+        place(StartServer, 12, 12, 82, 36, true);
+        place(Stop, 102, 12, 82, 36, true);
+        place(Open, 192, 12, 144, 36, true);
+        place(106, 344, 12, 112, 36, true);
+        place(107, 464, 12, 84, 36, true);
+        place(108, 556, 17, 62, 30, true);
+        place(104, 622, 12, 76, 36, true);
+        const int contentWidth = width > scale(24) ? width - scale(24) : 1;
+        if (addressBox) MoveWindow(addressBox, scale(12), scale(60), contentWidth, scale(34), TRUE);
+        HWND hint = GetDlgItem(handle, 109);
+        if (hint) MoveWindow(hint, scale(12), scale(100), contentWidth, scale(42), TRUE);
+        if (logBox) MoveWindow(logBox, scale(12), scale(148), contentWidth,
+                               height > scale(160) ? height - scale(160) : 1, TRUE);
+        return 0;
+    }
     case WM_COMMAND:
         switch (LOWORD(wparam)) {
 #ifdef EDUPIXEL_MODULAR
@@ -556,11 +601,11 @@ LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wparam, LPARAM lpar
                 log(L"Could not launch the updater.");
                 return 0;
             }
-            PostMessageW(handle, WM_CLOSE, 0, 0);
+            PostMessageW(handle, CloseConfirmed, 0, 0);
             return 0;
 #endif
         case StartServer: startEmbedded(); return 0;
-        case Stop: stop(); return 0;
+        case Stop: if (child && !stopping && !closing && confirm(handle, false)) stop(); return 0;
         case Open:
 #ifdef EDUPIXEL_DESKTOP
             openDesktop();
@@ -594,6 +639,10 @@ LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wparam, LPARAM lpar
         }
         return 0;
     case WM_CLOSE:
+        if (closing || !confirm(handle, true)) return 0;
+        // fall through
+    case CloseConfirmed:
+        if (closing) return 0;
         closing = true;
 #ifdef EDUPIXEL_MODULAR
         stopUpdateCheck();
@@ -609,6 +658,8 @@ LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wparam, LPARAM lpar
     case WM_DESTROY:
         KillTimer(handle, 1);
         if (addressFont) DeleteObject(addressFont);
+        if (uiFont) DeleteObject(uiFont);
+        if (fontResource) RemoveFontMemResourceEx(fontResource);
         PostQuitMessage(0);
         return 0;
     }
@@ -619,6 +670,7 @@ LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wparam, LPARAM lpar
 int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     // Remove the working directory from the process's legacy DLL search path.
     SetDllDirectoryW(L"");
+    SetProcessDPIAware();
     std::vector<wchar_t> ownPath(32768);
     DWORD length = GetModuleFileNameW(nullptr, ownPath.data(), static_cast<DWORD>(ownPath.size()));
     if (!length || length >= ownPath.size()) return 1;
@@ -653,7 +705,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     installationRoot = versions.substr(0, versions.find_last_of(L"\\/"));
     entryPoint = installationRoot + L"\\EduPixel.exe";
     if (!deployment::paths(installationRoot, dataRoot, logsRoot)) {
-        MessageBoxW(nullptr, L"Unable to prepare EduPixel data and log folders. Existing data has not been overwritten.",
+        MessageBoxW(nullptr, tr(L"آماده‌سازی پوشه‌های داده و گزارش ممکن نشد. داده‌های موجود بازنویسی نشده‌اند.", L"Unable to prepare EduPixel data and log folders. Existing data has not been overwritten."),
                     L"EduPixel", MB_OK | MB_ICONERROR);
         return 1;
     }
@@ -668,46 +720,48 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     if (!RegisterClassW(&type)) return 1;
     window = CreateWindowW(type.lpszClassName, L"EduPixel",
                            WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                           660, 420, nullptr, nullptr, instance, nullptr);
+                           scale(760), scale(460), nullptr, nullptr, instance, nullptr);
     if (!window) return 1;
     SendMessageW(window, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(LoadImageW(instance, MAKEINTRESOURCEW(101), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED)));
     const bool taskbarConfigured = edupixel::taskbar::setWindowIdentity(window, entryPoint);
-    auto control = [&](DWORD ex, const wchar_t* kind, const wchar_t* title, DWORD style,
-                       int x, int y, int width, int height, int id) {
-        HWND item = CreateWindowExW(ex, kind, title, WS_CHILD | WS_VISIBLE | style, x,
-                                   y, width, height, window,
-                                   reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance, nullptr);
-        SendMessageW(item, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
+    HRSRC resource = FindResourceW(instance, MAKEINTRESOURCEW(201), RT_RCDATA);
+    if (resource) {
+        HGLOBAL loaded = LoadResource(instance, resource);
+        DWORD count = 0;
+        if (loaded) fontResource = AddFontMemResourceEx(LockResource(loaded),
+            SizeofResource(instance, resource), nullptr, &count);
+    }
+    uiFont = CreateFontW(-scale(18), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                         CLEARTYPE_QUALITY, DEFAULT_PITCH, fontResource ? L"Vazirmatn" : L"Segoe UI");
+    auto control = [&](DWORD ex, const wchar_t* kind, const wchar_t* title, DWORD style, int id) {
+        HWND item = CreateWindowExW(ex, kind, title, WS_CHILD | WS_VISIBLE | style, 0, 0, 1, 1,
+                                   window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance, nullptr);
+        SendMessageW(item, WM_SETFONT, reinterpret_cast<WPARAM>(uiFont ? uiFont : GetStockObject(DEFAULT_GUI_FONT)), TRUE);
         return item;
     };
-    control(0, L"STATIC", L"Port", SS_LEFT, 12, 18, 32, 22, 0);
-    portBox = control(WS_EX_CLIENTEDGE, L"EDIT", L"80", WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL,
-                      52, 12, 64, 26, 104);
+    const DWORD reading = rtl ? WS_EX_RTLREADING : 0;
+    control(reading, L"STATIC", tr(L"پورت:", L"Port:"), SS_CENTERIMAGE | (rtl ? SS_RIGHT : SS_LEFT), 108);
+    portBox = control(WS_EX_CLIENTEDGE, L"EDIT", L"80", WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL | ES_LEFT, 104);
     if (portBox) SendMessageW(portBox, EM_SETLIMITTEXT, 5, 0);
-    control(0, L"BUTTON", L"Start", WS_TABSTOP, 126, 12, 80, 28, StartServer);
-    stopButton = control(0, L"BUTTON", L"Stop", WS_TABSTOP | WS_DISABLED, 214, 12, 80, 28, Stop);
+    control(reading, L"BUTTON", tr(L"شروع", L"Start"), WS_TABSTOP, StartServer);
+    stopButton = control(reading, L"BUTTON", tr(L"توقف", L"Stop"), WS_TABSTOP | WS_DISABLED, Stop);
 #ifdef EDUPIXEL_DESKTOP
-    openButton = control(0, L"BUTTON", L"Open interface", WS_TABSTOP | WS_DISABLED,
+    openButton = control(reading, L"BUTTON", tr(L"باز کردن رابط", L"Open interface"), WS_TABSTOP | WS_DISABLED, Open);
 #else
-    openButton = control(0, L"BUTTON", L"Open in browser", WS_TABSTOP | WS_DISABLED,
+    openButton = control(reading, L"BUTTON", tr(L"باز کردن مرورگر", L"Open in browser"), WS_TABSTOP | WS_DISABLED, Open);
 #endif
-                         302, 12, 130, 28, Open);
 #ifdef EDUPIXEL_MODULAR
-    control(0, L"BUTTON", L"Updates", WS_TABSTOP, 440, 12, 100, 28, 106);
-    control(0, L"BUTTON", L"Logs", WS_TABSTOP, 548, 12, 76, 28, 107);
+    control(reading, L"BUTTON", tr(L"بروزرسانی", L"Updates"), WS_TABSTOP, 106);
+    control(reading, L"BUTTON", tr(L"گزارش‌ها", L"Logs"), WS_TABSTOP, 107);
 #endif
-    addressBox = control(0, L"EDIT", L"Wi-Fi address will appear after startup.",
-                         ES_READONLY | ES_AUTOHSCROLL, 12, 51, 610, 25, 0);
-    LOGFONTW font{};
-    if (GetObjectW(GetStockObject(DEFAULT_GUI_FONT), sizeof(font), &font)) {
-        font.lfWeight = FW_BOLD;
-        addressFont = CreateFontIndirectW(&font);
-        if (addressFont) SendMessageW(addressBox, WM_SETFONT, reinterpret_cast<WPARAM>(addressFont), TRUE);
-    }
-    control(0, L"STATIC", L"For other devices on Wi-Fi, enable listening on all interfaces in EduPixel.",
-            SS_LEFT, 12, 82, 610, 22, 0);
-    logBox = control(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_MULTILINE | ES_READONLY |
-                     ES_AUTOVSCROLL | WS_VSCROLL, 12, 112, 610, 250, 105);
+    addressBox = control(0, L"EDIT", tr(L"آدرس شبکه پس از راه‌اندازی نمایش داده می‌شود.", L"Wi-Fi address will appear after startup."),
+                         ES_READONLY | ES_AUTOHSCROLL | ES_LEFT, 110);
+    control(reading, L"STATIC", tr(L"برای دسترسی دستگاه‌های دیگر، شنود روی همه رابط‌های شبکه را در ادوپیکسل فعال کنید.",
+            L"For other devices on Wi-Fi, enable listening on all interfaces in EduPixel."),
+            rtl ? SS_RIGHT : SS_LEFT, 109);
+    logBox = control(WS_EX_CLIENTEDGE, L"EDIT", L"", ES_LEFT | ES_MULTILINE | ES_READONLY |
+                     ES_AUTOVSCROLL | WS_VSCROLL, 105);
     if (!logBox) return 1;
     SendMessageW(logBox, EM_SETLIMITTEXT, 1024 * 1024, 0);
     ShowWindow(window, show);

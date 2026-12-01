@@ -212,7 +212,7 @@ jobs:
           path: |
             build/modular/native
             build/modular/native-provenance.json
-          key: modular-native-v2-${{ matrix.arch }}-${{ steps.compiler.outputs.fingerprint }}-${{ hashFiles('windows/portable/launcher.cpp', 'windows/modular/bootstrap.cpp', 'windows/modular/deployment.h', 'windows/branding/**', 'scripts/build-cache.py', 'windows/modular/build-launchers.sh') }}
+          key: modular-native-v2-${{ matrix.arch }}-${{ steps.compiler.outputs.fingerprint }}-${{ hashFiles('windows/portable/launcher.cpp', 'windows/modular/bootstrap.cpp', 'windows/modular/deployment.h', 'windows/branding/**', 'public/transcript/Vazirmatn*', 'scripts/build-cache.py', 'windows/modular/build-launchers.sh') }}
       - name: Install cross-compiler
         if: steps.native.outputs.cache-hit != 'true'
         run: sudo apt-get install -y "$COMPILER_PACKAGE"

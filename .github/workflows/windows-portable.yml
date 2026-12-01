@@ -95,7 +95,7 @@ jobs:
           path: |
             build/portable/stub
             build/portable/stub-provenance.json
-          key: windows-stub-v2-${{ inputs.architecture }}-${{ inputs.desktop }}-${{ steps.compiler-key.outputs.fingerprint }}-${{ hashFiles('windows/portable/launcher.cpp', 'windows/branding/**', 'scripts/build-cache.py', '.github/workflows/windows-portable.yml') }}
+          key: windows-stub-v2-${{ inputs.architecture }}-${{ inputs.desktop }}-${{ steps.compiler-key.outputs.fingerprint }}-${{ hashFiles('windows/portable/launcher.cpp', 'windows/branding/**', 'public/transcript/Vazirmatn*', 'scripts/build-cache.py', '.github/workflows/windows-portable.yml') }}
       - name: Install Windows cross-compiler
         if: steps.launcher-cache.outputs.cache-hit != 'true'
         run: sudo apt-get install -y "$COMPILER_PACKAGE"
