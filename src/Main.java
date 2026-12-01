@@ -762,8 +762,12 @@ public class Main {
                         sql.append(" AND cs.teacher_id = ?");
                         params.add(parseParamLong(q.get("teacher_id"), "teacher_id"));
                     }
-                    sql.append(" ORDER BY cs.class_id, cs.sort_order, cs.id");
-                    sendJson(ex, 200, Database.queryList(sql.toString(), params.toArray()));
+                    if (q.containsKey("count")) {
+                        sendJson(ex, 200, Database.queryOne("SELECT COUNT(*) AS total FROM (" + sql + ")", params.toArray()));
+                    } else {
+                        sql.append(" ORDER BY cs.class_id, cs.sort_order, cs.id");
+                        sendJson(ex, 200, Database.queryList(sql.toString(), params.toArray()));
+                    }
                 }
                 case "POST" -> {
                     var body = readJsonBody(ex);
@@ -975,6 +979,10 @@ public class Main {
     }
 
     private static List<Map<String, Object>> studentRows(Map<String, String> query, Long studentId) throws SQLException {
+        return studentRows(query, studentId, null);
+    }
+
+    private static List<Map<String, Object>> studentRows(Map<String, String> query, Long studentId, Map<String, Object> page) throws SQLException {
         String scope = membershipScope();
         StringBuilder sql = new StringBuilder("SELECT s.* FROM students s WHERE EXISTS (SELECT 1 FROM student_memberships m WHERE m.student_id=s.id AND " + scope + ")");
         var args = new ArrayList<Object>();
@@ -989,8 +997,22 @@ public class Main {
         }
         try (var conn = Database.connect()) {
             conn.setAutoCommit(false);
-            var students = Database.queryList(conn, sql + " ORDER BY s.id", args.toArray());
-            var memberships = Database.queryList(conn, "SELECT m.* FROM student_memberships m WHERE " + scope + " ORDER BY m.id DESC");
+            if (page != null) {
+                page.put("total", Database.queryList(conn, "SELECT COUNT(*) AS total FROM (" + sql + ")", args.toArray()).getFirst().get("total"));
+                if (query.containsKey("count")) return List.of();
+            }
+            String ordered = sql + " ORDER BY s.id";
+            if (page != null) {
+                long limit = parseParamLong(query.getOrDefault("limit", "50"), "limit");
+                long offset = parseParamLong(query.getOrDefault("offset", "0"), "offset");
+                if (limit < 1 || limit > 100 || offset < 0) throw new IllegalArgumentException("صفحه‌بندی نامعتبر است.");
+                ordered += " LIMIT ? OFFSET ?";
+                args.add(limit);
+                args.add(offset);
+            }
+            var students = Database.queryList(conn, ordered, args.toArray());
+            var memberships = Database.queryList(conn, "SELECT m.* FROM student_memberships m WHERE " + scope
+                + " AND m.student_id IN (SELECT selected.id FROM (" + ordered + ") selected) ORDER BY m.id DESC", args.toArray());
             var byStudent = new HashMap<Object, List<Map<String, Object>>>();
             for (var membership : memberships) byStudent.computeIfAbsent(membership.get("student_id"), key -> new ArrayList<>()).add(membership);
             for (var student : students) {
@@ -1109,7 +1131,15 @@ public class Main {
 
         if (sub.isEmpty()) {
             switch (method) {
-                case "GET" -> sendJson(ex, 200, studentRows(parseQuery(ex), null));
+                case "GET" -> {
+                    var query = parseQuery(ex);
+                    if (query.containsKey("limit") || query.containsKey("offset") || query.containsKey("count")) {
+                        var page = new LinkedHashMap<String, Object>();
+                        var rows = studentRows(query, null, page);
+                        if (!query.containsKey("count")) page.put("rows", rows);
+                        sendJson(ex, 200, page);
+                    } else sendJson(ex, 200, studentRows(query, null));
+                }
                 case "POST" -> {
                     var body = readJsonBody(ex);
                     long id = Database.writeTransaction(conn -> createStudent(conn, body, null));
@@ -1190,12 +1220,22 @@ public class Main {
                         sql.append(" AND m.student_id = ?");
                         params.add(parseParamLong(q.get("student_id"), "student_id"));
                     }
+                    if (q.containsKey("student_ids")) {
+                        String[] ids = q.get("student_ids").split(",", -1);
+                        if (ids.length > 100) throw new IllegalArgumentException("حداکثر ۱۰۰ شناسه مجاز است.");
+                        sql.append(" AND m.student_id IN (").append(String.join(",", Collections.nCopies(ids.length, "?"))).append(")");
+                        for (String id : ids) params.add(parseParamLong(id, "student_ids"));
+                    }
                     if (q.containsKey("membership_id")) {
                         sql.append(" AND e.membership_id = ?");
                         params.add(parseParamLong(q.get("membership_id"), "membership_id"));
                     }
-                    sql.append(" ORDER BY e.id");
-                    sendJson(ex, 200, Database.queryList(sql.toString(), params.toArray()));
+                    if (q.containsKey("count")) {
+                        sendJson(ex, 200, Database.queryOne("SELECT COUNT(*) AS total FROM (" + sql + ")", params.toArray()));
+                    } else {
+                        sql.append(" ORDER BY e.id");
+                        sendJson(ex, 200, Database.queryList(sql.toString(), params.toArray()));
+                    }
                 }
                 case "POST" -> {
                     var body = readJsonBody(ex);

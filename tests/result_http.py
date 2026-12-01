@@ -514,6 +514,14 @@ def run_access_cases(db):
     assert teacher("students?asas_number=999")[1] == []
     assert teacher("enrollments?class_id=2")[1] == []
     assert teacher("class-subjects?class_id=2")[1] == []
+    visible = teacher("students")[1]
+    assert teacher("students?count=1")[1] == {"total": len(visible)}
+    assert teacher("students?limit=1")[1] == {"total": len(visible), "rows": visible[:1]}
+    assert teacher("students?q=Outside&count=1")[1] == {"total": 0}
+    assert teacher("enrollments?student_ids=1,999")[1] == teacher("enrollments?student_id=1")[1]
+    for path in ("enrollments", "class-subjects"):
+        assert teacher(path + "?count=1")[1] == {"total": len(teacher(path)[1])}
+        assert teacher(path + "?class_id=2&count=1")[1] == {"total": 0}
     assert teacher("grades?class_id=2")[1] == []
     assert teacher("classes/1/reports?term=TERM_1")[0] == 200
     assert teacher("enrollments/1/result")[0] == 200
@@ -715,6 +723,35 @@ def run_membership_cases(db):
     print("PASS: membership history, dismissal, atomic readmission, historical reports, and bulk import")
 
 
+def run_pagination_cases(db):
+    ids = range(10000, 10120)
+    db.executemany("INSERT INTO students(id,first_name,father_name) VALUES (?,'Pagination fixture','Test')",
+                   ((i,) for i in ids))
+    db.executemany("INSERT INTO student_memberships(id,student_id,asas_number) VALUES (?,?,?)",
+                   ((i, i, f"page-{i}") for i in ids))
+    db.executemany("INSERT INTO enrollments(id,membership_id,class_id) VALUES (?,?,1)",
+                   ((i, i) for i in ids))
+    db.commit()
+    base = "students?q=Pagination"
+    legacy = request(base)[1]
+    assert len(legacy) == 120
+    assert request(base + "&count=1")[1] == {"total": 120}
+    for offset in (0, 50, 100, 150):
+        code, page = request(base + f"&limit=50&offset={offset}")
+        assert code == 200 and page == {"total": 120, "rows": legacy[offset:offset + 50]}
+    for query in ("limit=0", "limit=101", "offset=-1"):
+        assert request("students?" + query)[0] == 400
+    selected = [10000, 10050, 10119]
+    path = "enrollments?student_ids=" + ",".join(map(str, selected))
+    assert [r["student_id"] for r in request(path)[1]] == selected
+    assert request(path + "&count=1")[1] == {"total": 3}
+    assert request(path + "&class_id=2")[1] == []
+    assert request("enrollments?student_ids=" + ",".join(map(str, ids)))[0] == 400
+    for path in ("students", "enrollments", "class-subjects"):
+        assert request(path + "?count=1")[1] == {"total": len(request(path)[1])}
+    print("PASS: bounded student pages, scoped histories, filtered counts, legacy responses and invalid limits")
+
+
 def main():
     examples = Path(sys.argv[1]).resolve() if len(sys.argv) == 2 else None
     if examples:
@@ -745,6 +782,7 @@ def main():
                     run_cases(db, examples)
                     run_access_cases(db)
                     run_membership_cases(db)
+                    run_pagination_cases(db)
             finally:
                 server.terminate()
                 server.wait(timeout=5)

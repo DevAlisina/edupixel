@@ -1047,19 +1047,75 @@
     });
     matchMedia('(min-width: 840px)').addEventListener('change', () => toggleSidebar(false));
 
-    async function loadAllData() {
-      const targets = SECTIONS.filter(s => s.api && (account.is_admin || teacherData.has(s.key)));
-      await Promise.all(targets.map(async s => {
-        cache[s.key] = await api(s.api);
+    const scopedCollections = new Set(['students', 'enrollments', 'class-subjects']);
+    const counts = {};
+    const PAGE_SIZE = 50;
+    let tablePage = 0;
+    let rosterPage = 0;
+    let viewRequest = 0;
+    let searchTimer;
+    const mobileRecords = matchMedia('(width < 600px)');
+
+    async function refreshCounts() {
+      await Promise.all([...scopedCollections].map(async key => {
+        counts[key] = (await api('/api/' + key + '?count=1')).total;
       }));
     }
+
+    async function loadAllData() {
+      const targets = SECTIONS.filter(s => s.api && !scopedCollections.has(s.key) && (account.is_admin || teacherData.has(s.key)));
+      await Promise.all([refreshCounts(), ...targets.map(async s => {
+        cache[s.key] = await api(s.api);
+      })]);
+    }
+
+    function collectionCount(key) {
+      return counts[key] ?? cache[key].length;
+    }
+
+    function loadingMarkup() {
+      return '<p class="empty-state" role="status" aria-live="polite">در حال بارگذاری…</p>';
+    }
+
+    function pagination(total, page, handler) {
+      const pages = Math.ceil(total / PAGE_SIZE);
+      if (pages <= 1) return '';
+      return `<div class="toolbar" aria-label="صفحه‌بندی">
+        <button class="btn btn-outline btn-sm" ${page === 0 ? 'disabled' : ''} onclick="${handler}(${page - 1})">قبلی</button>
+        <span>${numberFormat.format(page + 1)} از ${numberFormat.format(pages)}</span>
+        <button class="btn btn-outline btn-sm" ${page + 1 >= pages ? 'disabled' : ''} onclick="${handler}(${page + 1})">بعدی</button>
+      </div>`;
+    }
+
+    function changeTablePage(page) {
+      tablePage = page;
+      refreshTableOnly();
+    }
+
+    function changeRosterPage(page) {
+      if (!allowWorkspaceChange()) return;
+      rosterPage = page;
+      renderStudentRosterRows();
+    }
+
+    function searchTable(value) {
+      filters.q = value;
+      tablePage = 0;
+      ++tableRequest;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(refreshTableOnly, 200);
+    }
+
+    mobileRecords.addEventListener('change', () => {
+      if (document.getElementById('tableArea')) refreshTableOnly();
+    });
 
     function renderNav() {
       if (!account) return;
       const renderButton = section => `
         <button type="button" class="nav-btn ${currentSection === section.key ? 'active' : ''}" ${currentSection === section.key ? 'aria-current="page"' : ''} onclick="switchSection('${section.key}')">
           <span class="nav-label">${uiIcon(SECTION_ICONS[section.key] ?? 'report', 'nav-icon')}<span>${esc(section.title)}</span></span>
-          ${section.api ? `<span class="nav-count">${numberFormat.format(cache[section.key].length)}</span>` : ''}
+          ${section.api ? `<span class="nav-count">${numberFormat.format(collectionCount(section.key))}</span>` : ''}
         </button>`;
       const groups = [
         ['فضای کاری', ['dashboard','students','enrollments','grades','attendance','print']],
@@ -1080,7 +1136,12 @@
       filters.q = '';
       filters.academic_year_id = '';
       toggleSidebar(false);
-      renderLocation();
+      return renderLocation();
+    }
+
+    async function registerStudent(id) {
+      await switchSection('enrollments');
+      if (currentSection === 'enrollments') openCreate(id);
     }
 
     async function refreshAll() {
@@ -1117,20 +1178,55 @@
       const key = location.hash.slice(1).split('/')[0];
       currentSection = visibleSections().some(section => section.key === key) ? key : 'dashboard';
       const directId = gradeRoute()?.[1] || resultEnrollmentId() || location.hash.match(/^#attendance\/(\d+)$/)?.[1];
-      const enrollment = directId && cache.enrollments.find(row => row.id == directId);
-      if (enrollment && cache.classes.some(row => row.id === enrollment.class_id)) {
-        workspaceClass = String(enrollment.class_id);
-        localStorage.setItem(workspaceKey('class'), workspaceClass);
-      }
+      clearTimeout(searchTimer);
       renderNav();
-      renderView();
+      return renderView(directId);
     }
 
     window.addEventListener('hashchange', renderLocation);
 
-    async function renderView() {
+    async function renderView(directId = gradeRoute()?.[1] || resultEnrollmentId() || location.hash.match(/^#attendance\/(\d+)$/)?.[1]) {
       if (!account) return;
+      const request = ++viewRequest;
+      ++tableRequest;
+      clearTimeout(searchTimer);
+      tablePage = rosterPage = 0;
+      const content = document.getElementById('content');
+      document.getElementById('addBtn').style.display = 'none';
       renderWorkspaceBar();
+      content.innerHTML = loadingMarkup();
+      const section = currentSection;
+      try {
+        if (directId) {
+          const enrollment = await api('/api/enrollments/' + directId);
+          if (request !== viewRequest) return;
+          workspaceClass = String(enrollment.class_id);
+          localStorage.setItem(workspaceKey('class'), workspaceClass);
+          renderWorkspaceBar();
+        }
+        if (['enrollments', 'grades', 'attendance'].includes(section)) {
+          const roster = workspaceClass ? await api('/api/enrollments?class_id=' + workspaceClass) : [];
+          if (request !== viewRequest) return;
+          cache.enrollments = roster;
+          if (section === 'grades') {
+            const subjects = workspaceClass ? await api('/api/class-subjects?class_id=' + workspaceClass) : [];
+            if (request !== viewRequest) return;
+            cache['class-subjects'] = subjects;
+          }
+        }
+        const profileId = studentRoute()?.[1];
+        if (profileId) {
+          const [student, history] = await Promise.all([api('/api/students/' + profileId), api('/api/enrollments?student_id=' + profileId)]);
+          if (request !== viewRequest) return;
+          cache.students = [student];
+          cache.enrollments = history;
+        }
+        if (section === 'students' && location.hash === '#students/bulk') cache.students = [];
+      } catch (error) {
+        if (request === viewRequest) content.innerHTML = '<p class="empty-state" role="alert">' + esc(error.message) + '</p>';
+        return;
+      }
+      if (request !== viewRequest) return;
       const enrollmentId = resultEnrollmentId();
       if (enrollmentId) return renderEnrollmentResult(enrollmentId);
       const studentId = studentRoute()?.[1];
@@ -1139,7 +1235,6 @@
       const sec = SECTIONS.find(s => s.key === currentSection);
       document.getElementById('pageTitle').textContent = sec.title;
       document.getElementById('addBtn').style.display = sec.api && account.is_admin ? 'inline-flex' : 'none';
-      const content = document.getElementById('content');
 
       if (currentSection === 'students' && account.is_admin && location.hash === '#students/bulk') return renderBulkStudents(content);
       if (location.hash === '#grades/bulk') return renderBulkEntry(content, 'grades');
@@ -1162,7 +1257,7 @@
               <button type="button" class="stat-card" onclick="switchSection('${s.key}')">
                 <span class="stat-label">${esc(s.title)}</span>
                 ${uiIcon(SECTION_ICONS[s.key])}
-                <strong class="stat-value">${numberFormat.format(cache[s.key === 'grades' ? 'enrollments' : s.key].length)}</strong>
+                <strong class="stat-value">${numberFormat.format(collectionCount(s.key))}</strong>
               </button>
             `).join('')}
           </div>
@@ -1188,7 +1283,7 @@
       `;
 
       await refreshTableOnly();
-      if (sec.key === 'enrollments') loadResultReadiness();
+      if (request === viewRequest && sec.key === 'enrollments') loadResultReadiness();
     }
 
     function gradeRoute() {
@@ -1196,8 +1291,7 @@
     }
 
     function enrolledStudentName(enrollment) {
-      const student = cache.students.find(s => s.id === enrollment.student_id);
-      return [enrollment.first_name, enrollment.last_name ?? student?.last_name].filter(Boolean).join(' ');
+      return [enrollment.first_name, enrollment.last_name].filter(Boolean).join(' ');
     }
 
     function renderStudentRoster(area) {
@@ -1222,6 +1316,7 @@
         return;
       }
       filters.q = input.value;
+      rosterPage = 0;
       renderStudentRosterRows();
     }
 
@@ -1229,20 +1324,26 @@
       const classes = new Map(cache.classes.map(c => [c.id, c]));
       const attendanceId = location.hash.match(/^#attendance\/(\d+)$/)?.[1];
       const query = filters.q.trim().toLowerCase();
+      const area = document.getElementById('studentRosterRows');
+      if (!workspaceClass && !attendanceId) {
+        area.innerHTML = '<p class="empty-state">ابتدا صنف و سال را انتخاب کنید.</p>';
+        return;
+      }
       const students = cache.enrollments.filter(en => {
-        const matchesClass = attendanceId ? en.id == attendanceId : !workspaceClass || en.class_id == workspaceClass;
+        const matchesClass = attendanceId ? en.id == attendanceId : en.class_id == workspaceClass;
         const searchable = [enrolledStudentName(en), en.father_name, en.asas_number].join(' ').toLowerCase();
-        return matchesClass && searchable.includes(query);
+        return matchesClass && (attendanceId || searchable.includes(query));
       });
-      document.getElementById('studentRosterRows').innerHTML = students.length ? `
+      rosterPage = Math.min(rosterPage, Math.max(0, Math.ceil(students.length / PAGE_SIZE) - 1));
+      area.innerHTML = students.length ? `
         <ul class="grade-roster">
-          ${students.map(en => {
+          ${students.slice(rosterPage * PAGE_SIZE, (rosterPage + 1) * PAGE_SIZE).map(en => {
             const heading = `<strong>${esc(enrolledStudentName(en))}</strong>
               <small>${esc(en.class_name)} · ${esc(classes.get(en.class_id)?.academic_year_name)} · نمبر اساس ${esc(en.asas_number)}</small>`;
             return `<li>${currentSection === 'attendance' ? attendanceAccordion(en, heading)
               : `<a href="#grades/${en.id}">${heading}</a>`}</li>`;
           }).join('')}
-        </ul>` : '<p class="empty-state">شاگردی یافت نشد.</p>';
+        </ul>${pagination(students.length, rosterPage, 'changeRosterPage')}` : '<p class="empty-state">شاگردی یافت نشد.</p>';
     }
 
     function attendanceAccordion(enrollment, heading) {
@@ -1950,7 +2051,7 @@
             ${back}
             <div class="actions">
               <a class="btn btn-sm btn-outline" href="/reports/student-record.html?student_id=${Number(row.id)}&amp;membership_id=${Number(row.membership_id)}" target="_blank" rel="noopener">چاپ سوانح</a>
-              ${account.is_admin ? `<button type="button" class="btn btn-sm" onclick="switchSection('enrollments'); openCreate(${row.membership_id})">ثبت‌نام در صنف</button>
+              ${account.is_admin ? `<button type="button" class="btn btn-sm" onclick="registerStudent(${row.membership_id})">ثبت‌نام در صنف</button>
               <button type="button" class="btn btn-sm btn-outline" onclick="openMembershipAction(${row.id}, 'readmit')">تغییر اساس / شمولیت مجدد</button>
               ${row.is_dismissed ? '' : `<button type="button" class="btn btn-sm btn-outline" onclick="openMembershipAction(${row.id}, 'dismiss')">منفک کردن</button>`}
               ${recordActions({key: 'students'}, row)}` : ''}
@@ -2025,44 +2126,68 @@
       const sec = SECTIONS.find(s => s.key === currentSection);
       if (!sec || !sec.api) return;
       const request = ++tableRequest;
-      const rows = await fetchFilteredRows(sec);
-      if (request !== tableRequest || sec.key !== currentSection) return;
-      if (sec.key === 'enrollments') renderClassFinalizationActions();
-      const countEl = document.getElementById('rowCount');
-      if (countEl) countEl.textContent = numberFormat.format(rows.length);
-
       const area = document.getElementById('tableArea');
       if (!area) return;
-
-      if (!rows.length) {
-        area.innerHTML = '<p class="empty-state">هیچ رکوردی یافت نشد.</p>';
+      if (sec.key === 'enrollments') renderClassFinalizationActions();
+      const countEl = document.getElementById('rowCount');
+      if ((sec.key === 'enrollments' && !workspaceClass) || (sec.key === 'class-subjects' && !filters.class_id)) {
+        countEl.textContent = '—';
+        area.innerHTML = '<p class="empty-state">ابتدا صنف و سال را انتخاب کنید.</p>';
         return;
       }
-      if (sec.key === 'students') {
-        const history = enrollmentHistory();
-        area.innerHTML = `<div class="student-grid">${rows.map(row => studentCard(row, findActiveEnrollment(history.get(row.id), row.membership_id))).join('')}</div>`;
+      area.innerHTML = loadingMarkup();
+      try {
+        let rows, total;
+        if (sec.key === 'students') {
+          const query = new URLSearchParams({q: filters.q, limit: PAGE_SIZE, offset: tablePage * PAGE_SIZE});
+          const result = await api(sec.api + '?' + query);
+          if (request !== tableRequest || !area.isConnected) return;
+          if (tablePage && !result.rows.length && result.total) {
+            tablePage = Math.ceil(result.total / PAGE_SIZE) - 1;
+            return refreshTableOnly();
+          }
+          rows = result.rows;
+          total = result.total;
+          const historyRows = rows.length ? await api('/api/enrollments?student_ids=' + rows.map(row => row.id).join(',')) : [];
+          if (request !== tableRequest || !area.isConnected) return;
+          cache.students = rows;
+          cache.enrollments = historyRows;
+        } else {
+          const all = await fetchFilteredRows(sec);
+          if (request !== tableRequest || !area.isConnected) return;
+          if (sec.key === 'class-subjects') cache[sec.key] = all;
+          total = all.length;
+          tablePage = Math.min(tablePage, Math.max(0, Math.ceil(total / PAGE_SIZE) - 1));
+          rows = all.slice(tablePage * PAGE_SIZE, (tablePage + 1) * PAGE_SIZE);
+        }
+        if (countEl) countEl.textContent = numberFormat.format(total);
+        if (!rows.length) {
+          area.innerHTML = '<p class="empty-state">هیچ رکوردی یافت نشد.</p>';
+          return;
+        }
+        const pager = pagination(total, tablePage, 'changeTablePage');
+        if (sec.key === 'students') {
+          const history = enrollmentHistory();
+          area.innerHTML = `<div class="student-grid">${rows.map(row => studentCard(row, findActiveEnrollment(history.get(row.id), row.membership_id))).join('')}</div>${pager}`;
+          return;
+        }
+        const hasActions = account.is_admin || sec.key === 'enrollments';
+        area.innerHTML = (mobileRecords.matches
+          ? `<div class="records-mobile">${rows.map(row => mobileRecord(sec, row, hasActions)).join('')}</div>`
+          : `<div class="table-wrap records-table" tabindex="0" aria-label="${esc(sec.title)}">
+            <table><thead><tr>
+              ${sec.columns.map(column => `<th scope="col">${esc(column.label)}</th>`).join('')}
+              ${hasActions ? '<th scope="col">عملیات</th>' : ''}
+            </tr></thead><tbody>
+              ${rows.map(row => `<tr>
+                ${sec.columns.map(column => `<td>${cellContent(column, row)}</td>`).join('')}
+                ${hasActions ? `<td><div class="actions">${recordActions(sec, row)}</div></td>` : ''}
+              </tr>`).join('')}
+            </tbody></table></div>`) + pager;
+      } catch (error) {
+        if (request === tableRequest && area.isConnected) area.innerHTML = '<p class="empty-state" role="alert">' + esc(error.message) + '</p>';
         return;
       }
-      const hasActions = account.is_admin || sec.key === 'enrollments';
-      area.innerHTML = `
-        <div class="records-mobile">${rows.map(row => mobileRecord(sec, row, hasActions)).join('')}</div>
-        <div class="table-wrap records-table" tabindex="0" aria-label="${esc(sec.title)}">
-          <table>
-            <thead>
-              <tr>
-                ${sec.columns.map(column => `<th scope="col">${esc(column.label)}</th>`).join('')}
-                ${hasActions ? '<th scope="col">عملیات</th>' : ''}
-              </tr>
-            </thead>
-            <tbody>
-              ${rows.map(row => `
-                <tr>
-                  ${sec.columns.map(column => `<td>${cellContent(column, row)}</td>`).join('')}
-                  ${hasActions ? `<td><div class="actions">${recordActions(sec, row)}</div></td>` : ''}
-                </tr>`).join('')}
-            </tbody>
-          </table>
-        </div>`;
       if (sec.key === 'enrollments') updateReadinessBadges();
     }
 
@@ -2084,14 +2209,17 @@
 
     async function finalizeResults(button, id, term, classScope) {
       const feedback = document.getElementById('finalizationFeedback');
+      const selectedClass = workspaceClass;
       const path = classScope ? '/api/classes/' + id + '/results/finalize'
         : '/api/enrollments/' + id + '/result/finalize';
       button.disabled = true;
       try {
         const response = await api(path, { method: 'POST', body: JSON.stringify({ term }) });
         const outcomes = classScope ? response.outcomes : [response];
-        cache.enrollments = await api('/api/enrollments');
         if (!feedback.isConnected) return;
+        const roster = await api('/api/enrollments?class_id=' + selectedClass);
+        if (!feedback.isConnected) return;
+        cache.enrollments = roster;
         await refreshTableOnly();
         loadResultReadiness();
 
@@ -2158,7 +2286,7 @@
       if (sec.key === 'class-subjects' && filters.class_id) p.set('class_id', filters.class_id);
       if (sec.key === 'enrollments') {
         const query = filters.q.trim().toLowerCase();
-        return cache.enrollments.filter(row => (!workspaceClass || row.class_id == workspaceClass)
+        return cache.enrollments.filter(row => (row.class_id == workspaceClass)
           && [enrolledStudentName(row), row.father_name, row.asas_number].join(' ').toLowerCase().includes(query));
       }
       const qs = p.toString();
@@ -2167,23 +2295,23 @@
 
     function renderToolbarFilters(key) {
       if (key === 'students') {
-        return `<input class="input search-input" type="search" aria-label="جستجوی شاگرد" placeholder="جستجو نام، تخلص، نام پدر یا نمبر اساس..." value="${esc(filters.q)}" oninput="filters.q=this.value; refreshTableOnly()" />`;
+        return `<input class="input search-input" type="search" aria-label="جستجوی شاگرد" placeholder="جستجو نام، تخلص، نام پدر یا نمبر اساس..." value="${esc(filters.q)}" oninput="searchTable(this.value)" />`;
       }
       if (key === 'classes') {
-        return `<select class="select" onchange="filters.academic_year_id=this.value; refreshTableOnly()">
+        return `<select class="select" onchange="filters.academic_year_id=this.value; tablePage=0; refreshTableOnly()">
           <option value="">همه سال‌های درسی</option>
           ${cache['academic-years'].map(y => `<option value="${y.id}" ${filters.academic_year_id == y.id ? 'selected' : ''}>${esc(y.name)}</option>`).join('')}
         </select>`;
       }
       if (key === 'class-subjects') {
-        return `<select class="select" onchange="filters.class_id=this.value; refreshTableOnly()">
-          <option value="">همه کلاس‌ها</option>
+        return `<select class="select" onchange="filters.class_id=this.value; tablePage=0; refreshTableOnly()">
+          <option value="">انتخاب صنف و سال</option>
           ${cache.classes.map(c => `<option value="${c.id}" ${filters.class_id == c.id ? 'selected' : ''}>${esc(c.name)} (${esc(c.academic_year_name)})</option>`).join('')}
         </select>`;
       }
       if (key === 'enrollments') {
         return `<input class="input search-input" type="search" aria-label="جستجوی شاگرد" placeholder="نام یا نمبر اساس"
-          value="${esc(filters.q)}" oninput="filters.q=this.value; refreshTableOnly()">`;
+          value="${esc(filters.q)}" oninput="searchTable(this.value)">`;
       }
       return '';
     }
@@ -2206,7 +2334,16 @@
       showEntityModal();
     }
 
-    function openCreate(membershipId = null) {
+    async function openCreate(membershipId = null) {
+      const section = currentSection;
+      const request = viewRequest;
+      if (section === 'enrollments') {
+        try {
+          const students = await api('/api/students');
+          if (request !== viewRequest) return;
+          cache.students = students;
+        } catch (error) { showToast(error.message, false); return; }
+      }
       membershipAction = null;
       editingId = null;
       const sec = SECTIONS.find(s => s.key === currentSection);
@@ -2217,6 +2354,7 @@
         if (workspaceClass) classSelect.value = workspaceClass;
         if (membershipId) document.getElementById('entity-membership_id').value = membershipId;
       }
+      if (sec.key === 'class-subjects' && filters.class_id) document.getElementById('entity-class_id').value = filters.class_id;
       if (sec.key === 'students') {
         document.getElementById('formGrid').insertAdjacentHTML('afterbegin', '<a class="btn btn-outline" href="#students/bulk" onclick="closeModal()">افزودن جمعی دانش‌آموزان</a>');
       }
@@ -2423,12 +2561,7 @@
         }
         showToast(wasEditing ? 'تغییرات با موفقیت ذخیره شد' : 'رکورد جدید با موفقیت ثبت شد');
         closeModal();
-        const affected = sec.key === 'classes' || sec.key === 'academic-years' || sec.key === 'enrollments'
-          || sec.key === 'teachers' || sec.key === 'subjects' ? [sec.key, 'classes', 'class-subjects', 'enrollments', 'teachers']
-          : [sec.key];
-        await Promise.all([...new Set(affected)].map(async key => {
-          cache[key] = await api(SECTIONS.find(section => section.key === key).api);
-        }));
+        await loadAllData();
         if (!wasEditing && sec.key === 'students') {
           location.hash = '#students/' + record.id;
         } else {
@@ -2466,6 +2599,7 @@
 
     (async () => {
       try {
+        document.getElementById('content').innerHTML = loadingMarkup();
         account = await api('/api/auth/session');
         if (account.must_change_password) {
           location.replace('/login.html');
@@ -2475,6 +2609,7 @@
         initializeWorkspace();
         renderLocation();
       } catch (e) {
+        document.getElementById('content').innerHTML = '<p class="empty-state" role="alert">' + esc(e.message) + '</p>';
         showToast('خطا در اتصال به سرور: ' + e.message, false);
       }
     })();

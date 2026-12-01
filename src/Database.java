@@ -233,6 +233,10 @@ public final class Database {
         // بررسی و اضافه کردن خودکار ستون‌های جدید به دیتابیس موجود بدون حذف داده‌ها
         migrateMemberships();
         migrateSchemaIfNeeded();
+        try (Connection conn = connect(); Statement st = conn.createStatement()) {
+            st.execute("CREATE INDEX IF NOT EXISTS enrollments_by_class ON enrollments(class_id)");
+            st.execute("CREATE INDEX IF NOT EXISTS memberships_by_student ON student_memberships(student_id)");
+        }
         try (Connection conn = connect()) {
             DateSchema.migrate(conn);
             AttendanceTotals.installTriggers(conn);

@@ -641,7 +641,7 @@ function renderBulkStudents(area) {
         }
         record[input.name] = value === '' ? null : value;
       }
-      if (seen.has(record.asas_number) || cache.students.some(s => (s.memberships ?? []).some(m => m.asas_number === record.asas_number)))
+      if (seen.has(record.asas_number))
         return fail(inputs[0], 'ردیف '+(index+1)+': نمبر اساس تکراری است.');
       seen.add(record.asas_number);
       records.push(record);
@@ -658,9 +658,7 @@ function renderBulkStudents(area) {
       form.elements.namedItem('class_id').value = '';
       showToast(status.textContent);
       try {
-        const [students, enrollments] = await Promise.all([api('/api/students'), api('/api/enrollments')]);
-        cache.students = students;
-        cache.enrollments = enrollments;
+        await refreshCounts();
         renderNav();
       }
       catch (error) { status.textContent += ' فهرست را بروزرسانی کنید.'; }
