@@ -1,0 +1,795 @@
+<style>
+    :root {
+      --a4-l-width: 297mm;
+      --a4-l-height: 210mm;
+      --border-color: #000000;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      font-family: 'Vazirmatn', 'Vazir', Tahoma, sans-serif;
+      background-color: #e5e7eb;
+      color: #000000;
+      -webkit-font-smoothing: antialiased;
+    }
+
+
+    .a4-landscape {
+      width: var(--a4-l-width);
+      height: var(--a4-l-height);
+      margin: 0 auto 20px;
+      padding: 4mm 5mm;
+      background: #ffffff;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+
+    .top-section {
+      display: flex;
+      align-items: stretch;
+      justify-content: space-between;
+      gap: 0;
+      flex-shrink: 0;
+    }
+
+    .top-right-area {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-width: 0;
+    }
+
+    .header-main {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4mm;
+      padding: 0 14mm 0.8mm;
+    }
+
+
+    .emblem {
+      width: 15mm;
+      height: 15mm;
+      aspect-ratio: 1 / 1;
+      overflow: hidden;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .emblem img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center;
+      display: block;
+    }
+
+    .header-titles {
+      flex: 1;
+      text-align: center;
+      font-size: 7.3pt;
+      font-weight: 700;
+      line-height: 1.45;
+    }
+
+
+    .class-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border: 1.2px solid var(--border-color);
+      border-bottom: none;
+      border-left: none;
+      padding: 0.6mm 2.5mm;
+      font-size: 6.7pt;
+      font-weight: 700;
+      height: 5mm;
+      white-space: nowrap;
+    }
+
+
+    .summary-mini-wrap {
+      width: 72.3mm;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .summary-mini {
+      width: 100%;
+      height: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      border: 1.2px solid var(--border-color);
+      border-bottom: none;
+    }
+
+    .summary-mini th,
+    .summary-mini td {
+      border: 0.75px solid var(--border-color);
+      text-align: center;
+      vertical-align: middle;
+      font-size: 5.75pt;
+      padding: 0.2mm 0.5mm;
+      line-height: 1.15;
+      height: 3.7mm;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .summary-mini tr:last-child td {
+      border-bottom: none;
+    }
+
+    .summary-mini th {
+      font-weight: 700;
+    }
+
+    .summary-mini td:nth-child(even) {
+      font-weight: 700;
+    }
+
+
+    .ledger-wrap {
+      border: 1.2px solid var(--border-color);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .ledger-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+
+    .ledger-table th,
+    .ledger-table td {
+      border: 0.75px solid var(--border-color);
+      text-align: center;
+      vertical-align: middle;
+      padding: 0.05mm 0.2mm;
+      font-size: 5.75pt;
+      line-height: 1.1;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+
+    .ledger-table th {
+      font-weight: 700;
+    }
+
+
+    .ledger-table tr:first-child th,
+    .ledger-table tr:first-child td {
+      border-top: none;
+    }
+
+    .ledger-table tr:last-child th,
+    .ledger-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    .ledger-table tr th:first-child,
+    .ledger-table tr td:first-child {
+      border-right: none;
+    }
+
+    .ledger-table tr th:last-child,
+    .ledger-table tr td:last-child {
+      border-left: none;
+    }
+
+
+    .v-text {
+      writing-mode: vertical-rl;
+      transform: rotate(180deg);
+      display: inline-block;
+      white-space: nowrap;
+      line-height: 1.05;
+    }
+
+
+    .row-id th,
+    .row-id td {
+      height: 4.1mm;
+      font-size: 5.9pt;
+    }
+
+    .id-val {
+      font-weight: 600;
+    }
+
+    .tazkira-val {
+      font-size: 5.3pt !important;
+      font-weight: 600;
+      letter-spacing: 0.1px;
+    }
+
+
+    .row-subheaders th {
+      height: 11.4mm;
+      font-size: 5.3pt;
+    }
+
+
+    .row-subject th,
+    .row-subject td {
+      height: 4.1mm;
+    }
+
+    .row-subject td {
+      font-weight: 600;
+    }
+
+    .row-total th,
+    .row-total td {
+      height: 4.2mm;
+      font-weight: 700;
+    }
+
+    .row-avg th,
+    .row-avg td {
+      height: 4.1mm;
+      font-size: 5.1pt !important;
+      font-weight: 600;
+    }
+
+    .row-result th,
+    .row-result td,
+    .row-grade th,
+    .row-grade td {
+      height: 4.2mm;
+      font-weight: 700;
+    }
+
+    .small-res {
+      font-size: 4.95pt !important;
+    }
+
+    .row-att th,
+    .row-att td {
+      height: 4.05mm;
+      font-weight: 600;
+    }
+
+
+    .spacer-col {
+      border-top: none !important;
+      border-bottom: none !important;
+      background: #ffffff;
+    }
+
+    .footer-wrap {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      padding-bottom: 1mm;
+    }
+
+    .doc-footer {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 5mm;
+      align-items: end;
+      padding: 0 2mm 1.8mm;
+      font-size: 6.4pt;
+      font-weight: 700;
+    }
+
+    .footer-sig-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      white-space: nowrap;
+    }
+
+    .footer-sig-line {
+      width: 78%;
+      border-bottom: 0.7px dotted #6b7280;
+      margin-bottom: 1.4mm;
+    }
+
+    .page-counter-bar {
+      display: flex;
+      justify-content: flex-end;
+      padding-left: 1mm;
+    }
+
+    .page-counter {
+      font-size: 6.5pt;
+      font-weight: 700;
+    }
+
+
+    @page {
+      size: A4 landscape;
+      margin: 0;
+    }
+
+    @media print {
+      html, body {
+        width: var(--a4-l-width);
+        height: auto;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+
+      .no-print {
+        display: none !important;
+      }
+
+      .a4-landscape {
+        width: var(--a4-l-width);
+        height: calc(var(--a4-l-height) - 1mm);
+        min-height: calc(var(--a4-l-height) - 1mm);
+        max-height: calc(var(--a4-l-height) - 1mm);
+        margin: 0 !important;
+        box-shadow: none !important;
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+    }
+
+    @font-face {
+      font-family: Vazirmatn;
+      src: url('/transcript/Vazirmatn.ttf') format('truetype');
+      font-weight: 100 900;
+      font-display: swap;
+    }
+
+    .ledger-table .spacer-col {
+      position: relative;
+      padding: 0;
+    }
+
+    .ledger-table .spacer-col [data-remarks] {
+      position: absolute;
+      inset: .5mm 0;
+      writing-mode: vertical-rl;
+      transform: rotate(180deg);
+      white-space: nowrap;
+      overflow: hidden;
+      text-align: start;
+      font-weight: 600;
+    }</style>
+<template>
+<div class="a4-landscape report-page">
+
+
+    <header class="top-section">
+      <div class="top-right-area">
+        <div class="header-main">
+          <div class="emblem">
+            <img
+              src="/transcript/Arms-of-the-Islamic-Emirate-of-Afghanistan.svg"
+              alt="نشان امارت اسلامی افغانستان"
+              referrerpolicy="no-referrer"
+            />
+          </div>
+
+          <div class="header-titles">
+            <div>وزارت معارف</div>
+            <div data-province></div>
+            <div data-office></div>
+            <div data-school></div>
+          </div>
+
+          <div class="emblem">
+            <img
+              src="/transcript/MinistryOfEducation-Logo.svg"
+              alt="نشان وزارت معارف"
+              referrerpolicy="no-referrer"
+            />
+          </div>
+        </div>
+
+        <div class="class-bar">
+          <span data-class></span>
+          <span data-year></span>
+          <span data-homeroom></span>
+        </div>
+      </div>
+
+
+      <div class="summary-mini-wrap">
+        <table class="summary-mini">
+          <colgroup>
+            <col style="width: 29%;" />
+            <col style="width: 21%;" />
+            <col style="width: 29%;" />
+            <col style="width: 21%;" />
+          </colgroup>
+          <thead><tr>
+            <th colspan="2">خلص نتایج چهارونیم ماهه</th>
+            <th colspan="2">خلص نتایج سالانه</th>
+          </tr></thead>
+          <tbody data-summary></tbody>
+        </table>
+      </div>
+    </header>
+
+
+    <main class="ledger-wrap">
+      <table class="ledger-table">
+        <colgroup>
+
+          <col style="width: 4.5mm;" />
+          <col style="width: 21.5mm;" />
+
+          <col style="width: 11.26mm;" /><col style="width: 11.26mm;" /><col style="width: 11.26mm;" /><col style="width: 3.5mm;" />
+
+          <col style="width: 11.26mm;" /><col style="width: 11.26mm;" /><col style="width: 11.26mm;" /><col style="width: 3.5mm;" />
+
+          <col style="width: 11.26mm;" /><col style="width: 11.26mm;" /><col style="width: 11.26mm;" /><col style="width: 3.5mm;" />
+
+          <col style="width: 11.26mm;" /><col style="width: 11.26mm;" /><col style="width: 11.26mm;" /><col style="width: 3.5mm;" />
+
+          <col style="width: 11.26mm;" /><col style="width: 11.26mm;" /><col style="width: 11.26mm;" /><col style="width: 3.5mm;" />
+
+          <col style="width: 11.26mm;" /><col style="width: 11.26mm;" /><col style="width: 11.26mm;" /><col style="width: 3.5mm;" />
+
+          <col style="width: 11.26mm;" /><col style="width: 11.26mm;" /><col style="width: 11.26mm;" /><col style="width: 3.5mm;" />
+        </colgroup>
+
+
+        <tr class="row-id" data-field="number">
+          <th colspan="2">شماره</th>
+          <th colspan="3" data-student="0" data-period="0"></th><td rowspan="29" class="spacer-col"><span data-remarks="0"></span></td>
+          <th colspan="3" data-student="1" data-period="0"></th><td rowspan="29" class="spacer-col"><span data-remarks="1"></span></td>
+          <th colspan="3" data-student="2" data-period="0"></th><td rowspan="29" class="spacer-col"><span data-remarks="2"></span></td>
+          <th colspan="3" data-student="3" data-period="0"></th><td rowspan="29" class="spacer-col"><span data-remarks="3"></span></td>
+          <th colspan="3" data-student="4" data-period="0"></th><td rowspan="29" class="spacer-col"><span data-remarks="4"></span></td>
+          <th colspan="3" data-student="5" data-period="0"></th><td rowspan="29" class="spacer-col"><span data-remarks="5"></span></td>
+          <th colspan="3" data-student="6" data-period="0"></th><td rowspan="29" class="spacer-col"><span data-remarks="6"></span></td>
+        </tr>
+
+
+        <tr class="row-id" data-field="first_name">
+          <th rowspan="3"><span class="v-text">شهرت</span></th>
+          <th>اسم</th>
+          <td colspan="3" class="id-val" data-student="0" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="1" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="2" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="3" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="4" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="5" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="6" data-period="0"></td>
+        </tr>
+
+
+        <tr class="row-id" data-field="father_name">
+          <th>نام پدر</th>
+          <td colspan="3" class="id-val" data-student="0" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="1" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="2" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="3" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="4" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="5" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="6" data-period="0"></td>
+        </tr>
+
+
+        <tr class="row-id" data-field="grandfather_name">
+          <th>نام پدر کلان</th>
+          <td colspan="3" class="id-val" data-student="0" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="1" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="2" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="3" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="4" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="5" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="6" data-period="0"></td>
+        </tr>
+
+
+        <tr class="row-id" data-field="asas_number">
+          <th colspan="2">نمبر اساس</th>
+          <td colspan="3" class="id-val" data-student="0" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="1" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="2" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="3" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="4" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="5" data-period="0"></td>
+          <td colspan="3" class="id-val" data-student="6" data-period="0"></td>
+        </tr>
+
+
+        <tr class="row-id" data-field="tazkira">
+          <th colspan="2">نمبر تذکره</th>
+          <td colspan="3" class="tazkira-val" dir="ltr" data-student="0" data-period="0"></td>
+          <td colspan="3" class="tazkira-val" dir="ltr" data-student="1" data-period="0"></td>
+          <td colspan="3" class="tazkira-val" dir="ltr" data-student="2" data-period="0"></td>
+          <td colspan="3" class="tazkira-val" dir="ltr" data-student="3" data-period="0"></td>
+          <td colspan="3" class="tazkira-val" dir="ltr" data-student="4" data-period="0"></td>
+          <td colspan="3" class="tazkira-val" dir="ltr" data-student="5" data-period="0"></td>
+          <td colspan="3" class="tazkira-val" dir="ltr" data-student="6" data-period="0"></td>
+        </tr>
+
+
+        <tr class="row-subheaders">
+          <th colspan="2">&nbsp;</th>
+          <th><span class="v-text">چهارونیم ماهه</span></th><th><span class="v-text">سالانه</span></th><th><span class="v-text">نمرات نهائی</span></th>
+          <th><span class="v-text">چهارونیم ماهه</span></th><th><span class="v-text">سالانه</span></th><th><span class="v-text">نمرات نهائی</span></th>
+          <th><span class="v-text">چهارونیم ماهه</span></th><th><span class="v-text">سالانه</span></th><th><span class="v-text">نمرات نهائی</span></th>
+          <th><span class="v-text">چهارونیم ماهه</span></th><th><span class="v-text">سالانه</span></th><th><span class="v-text">نمرات نهائی</span></th>
+          <th><span class="v-text">چهارونیم ماهه</span></th><th><span class="v-text">سالانه</span></th><th><span class="v-text">نمرات نهائی</span></th>
+          <th><span class="v-text">چهارونیم ماهه</span></th><th><span class="v-text">سالانه</span></th><th><span class="v-text">نمرات نهائی</span></th>
+          <th><span class="v-text">چهارونیم ماهه</span></th><th><span class="v-text">سالانه</span></th><th><span class="v-text">نمرات نهائی</span></th>
+        </tr>
+
+
+        <tr class="row-subject" data-field="subject">
+          <th colspan="2" data-subject-name></th>
+          <td data-student="0" data-period="0"></td><td data-student="0" data-period="1"></td><td data-student="0" data-period="2"></td>
+          <td data-student="1" data-period="0"></td><td data-student="1" data-period="1"></td><td data-student="1" data-period="2"></td>
+          <td data-student="2" data-period="0"></td><td data-student="2" data-period="1"></td><td data-student="2" data-period="2"></td>
+          <td data-student="3" data-period="0"></td><td data-student="3" data-period="1"></td><td data-student="3" data-period="2"></td>
+          <td data-student="4" data-period="0"></td><td data-student="4" data-period="1"></td><td data-student="4" data-period="2"></td>
+          <td data-student="5" data-period="0"></td><td data-student="5" data-period="1"></td><td data-student="5" data-period="2"></td>
+          <td data-student="6" data-period="0"></td><td data-student="6" data-period="1"></td><td data-student="6" data-period="2"></td>
+        </tr>
+        <tr class="row-subject" data-field="subject">
+          <th colspan="2" data-subject-name></th>
+          <td data-student="0" data-period="0"></td><td data-student="0" data-period="1"></td><td data-student="0" data-period="2"></td>
+          <td data-student="1" data-period="0"></td><td data-student="1" data-period="1"></td><td data-student="1" data-period="2"></td>
+          <td data-student="2" data-period="0"></td><td data-student="2" data-period="1"></td><td data-student="2" data-period="2"></td>
+          <td data-student="3" data-period="0"></td><td data-student="3" data-period="1"></td><td data-student="3" data-period="2"></td>
+          <td data-student="4" data-period="0"></td><td data-student="4" data-period="1"></td><td data-student="4" data-period="2"></td>
+          <td data-student="5" data-period="0"></td><td data-student="5" data-period="1"></td><td data-student="5" data-period="2"></td>
+          <td data-student="6" data-period="0"></td><td data-student="6" data-period="1"></td><td data-student="6" data-period="2"></td>
+        </tr>
+        <tr class="row-subject" data-field="subject">
+          <th colspan="2" data-subject-name></th>
+          <td data-student="0" data-period="0"></td><td data-student="0" data-period="1"></td><td data-student="0" data-period="2"></td>
+          <td data-student="1" data-period="0"></td><td data-student="1" data-period="1"></td><td data-student="1" data-period="2"></td>
+          <td data-student="2" data-period="0"></td><td data-student="2" data-period="1"></td><td data-student="2" data-period="2"></td>
+          <td data-student="3" data-period="0"></td><td data-student="3" data-period="1"></td><td data-student="3" data-period="2"></td>
+          <td data-student="4" data-period="0"></td><td data-student="4" data-period="1"></td><td data-student="4" data-period="2"></td>
+          <td data-student="5" data-period="0"></td><td data-student="5" data-period="1"></td><td data-student="5" data-period="2"></td>
+          <td data-student="6" data-period="0"></td><td data-student="6" data-period="1"></td><td data-student="6" data-period="2"></td>
+        </tr>
+        <tr class="row-subject" data-field="subject">
+          <th colspan="2" data-subject-name></th>
+          <td data-student="0" data-period="0"></td><td data-student="0" data-period="1"></td><td data-student="0" data-period="2"></td>
+          <td data-student="1" data-period="0"></td><td data-student="1" data-period="1"></td><td data-student="1" data-period="2"></td>
+          <td data-student="2" data-period="0"></td><td data-student="2" data-period="1"></td><td data-student="2" data-period="2"></td>
+          <td data-student="3" data-period="0"></td><td data-student="3" data-period="1"></td><td data-student="3" data-period="2"></td>
+          <td data-student="4" data-period="0"></td><td data-student="4" data-period="1"></td><td data-student="4" data-period="2"></td>
+          <td data-student="5" data-period="0"></td><td data-student="5" data-period="1"></td><td data-student="5" data-period="2"></td>
+          <td data-student="6" data-period="0"></td><td data-student="6" data-period="1"></td><td data-student="6" data-period="2"></td>
+        </tr>
+        <tr class="row-subject" data-field="subject">
+          <th colspan="2" data-subject-name></th>
+          <td data-student="0" data-period="0"></td><td data-student="0" data-period="1"></td><td data-student="0" data-period="2"></td>
+          <td data-student="1" data-period="0"></td><td data-student="1" data-period="1"></td><td data-student="1" data-period="2"></td>
+          <td data-student="2" data-period="0"></td><td data-student="2" data-period="1"></td><td data-student="2" data-period="2"></td>
+          <td data-student="3" data-period="0"></td><td data-student="3" data-period="1"></td><td data-student="3" data-period="2"></td>
+          <td data-student="4" data-period="0"></td><td data-student="4" data-period="1"></td><td data-student="4" data-period="2"></td>
+          <td data-student="5" data-period="0"></td><td data-student="5" data-period="1"></td><td data-student="5" data-period="2"></td>
+          <td data-student="6" data-period="0"></td><td data-student="6" data-period="1"></td><td data-student="6" data-period="2"></td>
+        </tr>
+        <tr class="row-subject" data-field="subject">
+          <th colspan="2" data-subject-name></th>
+          <td data-student="0" data-period="0"></td><td data-student="0" data-period="1"></td><td data-student="0" data-period="2"></td>
+          <td data-student="1" data-period="0"></td><td data-student="1" data-period="1"></td><td data-student="1" data-period="2"></td>
+          <td data-student="2" data-period="0"></td><td data-student="2" data-period="1"></td><td data-student="2" data-period="2"></td>
+          <td data-student="3" data-period="0"></td><td data-student="3" data-period="1"></td><td data-student="3" data-period="2"></td>
+          <td data-student="4" data-period="0"></td><td data-student="4" data-period="1"></td><td data-student="4" data-period="2"></td>
+          <td data-student="5" data-period="0"></td><td data-student="5" data-period="1"></td><td data-student="5" data-period="2"></td>
+          <td data-student="6" data-period="0"></td><td data-student="6" data-period="1"></td><td data-student="6" data-period="2"></td>
+        </tr>
+        <tr class="row-subject" data-field="subject">
+          <th colspan="2" data-subject-name></th>
+          <td data-student="0" data-period="0"></td><td data-student="0" data-period="1"></td><td data-student="0" data-period="2"></td>
+          <td data-student="1" data-period="0"></td><td data-student="1" data-period="1"></td><td data-student="1" data-period="2"></td>
+          <td data-student="2" data-period="0"></td><td data-student="2" data-period="1"></td><td data-student="2" data-period="2"></td>
+          <td data-student="3" data-period="0"></td><td data-student="3" data-period="1"></td><td data-student="3" data-period="2"></td>
+          <td data-student="4" data-period="0"></td><td data-student="4" data-period="1"></td><td data-student="4" data-period="2"></td>
+          <td data-student="5" data-period="0"></td><td data-student="5" data-period="1"></td><td data-student="5" data-period="2"></td>
+          <td data-student="6" data-period="0"></td><td data-student="6" data-period="1"></td><td data-student="6" data-period="2"></td>
+        </tr>
+        <tr class="row-subject" data-field="subject">
+          <th colspan="2" data-subject-name></th>
+          <td data-student="0" data-period="0"></td><td data-student="0" data-period="1"></td><td data-student="0" data-period="2"></td>
+          <td data-student="1" data-period="0"></td><td data-student="1" data-period="1"></td><td data-student="1" data-period="2"></td>
+          <td data-student="2" data-period="0"></td><td data-student="2" data-period="1"></td><td data-student="2" data-period="2"></td>
+          <td data-student="3" data-period="0"></td><td data-student="3" data-period="1"></td><td data-student="3" data-period="2"></td>
+          <td data-student="4" data-period="0"></td><td data-student="4" data-period="1"></td><td data-student="4" data-period="2"></td>
+          <td data-student="5" data-period="0"></td><td data-student="5" data-period="1"></td><td data-student="5" data-period="2"></td>
+          <td data-student="6" data-period="0"></td><td data-student="6" data-period="1"></td><td data-student="6" data-period="2"></td>
+        </tr>
+        <tr class="row-subject" data-field="subject">
+          <th colspan="2" data-subject-name></th>
+          <td data-student="0" data-period="0"></td><td data-student="0" data-period="1"></td><td data-student="0" data-period="2"></td>
+          <td data-student="1" data-period="0"></td><td data-student="1" data-period="1"></td><td data-student="1" data-period="2"></td>
+          <td data-student="2" data-period="0"></td><td data-student="2" data-period="1"></td><td data-student="2" data-period="2"></td>
+          <td data-student="3" data-period="0"></td><td data-student="3" data-period="1"></td><td data-student="3" data-period="2"></td>
+          <td data-student="4" data-period="0"></td><td data-student="4" data-period="1"></td><td data-student="4" data-period="2"></td>
+          <td data-student="5" data-period="0"></td><td data-student="5" data-period="1"></td><td data-student="5" data-period="2"></td>
+          <td data-student="6" data-period="0"></td><td data-student="6" data-period="1"></td><td data-student="6" data-period="2"></td>
+        </tr>
+        <tr class="row-subject" data-field="subject">
+          <th colspan="2" data-subject-name></th>
+          <td data-student="0" data-period="0"></td><td data-student="0" data-period="1"></td><td data-student="0" data-period="2"></td>
+          <td data-student="1" data-period="0"></td><td data-student="1" data-period="1"></td><td data-student="1" data-period="2"></td>
+          <td data-student="2" data-period="0"></td><td data-student="2" data-period="1"></td><td data-student="2" data-period="2"></td>
+          <td data-student="3" data-period="0"></td><td data-student="3" data-period="1"></td><td data-student="3" data-period="2"></td>
+          <td data-student="4" data-period="0"></td><td data-student="4" data-period="1"></td><td data-student="4" data-period="2"></td>
+          <td data-student="5" data-period="0"></td><td data-student="5" data-period="1"></td><td data-student="5" data-period="2"></td>
+          <td data-student="6" data-period="0"></td><td data-student="6" data-period="1"></td><td data-student="6" data-period="2"></td>
+        </tr>
+        <tr class="row-subject" data-field="subject">
+          <th colspan="2" data-subject-name></th>
+          <td data-student="0" data-period="0"></td><td data-student="0" data-period="1"></td><td data-student="0" data-period="2"></td>
+          <td data-student="1" data-period="0"></td><td data-student="1" data-period="1"></td><td data-student="1" data-period="2"></td>
+          <td data-student="2" data-period="0"></td><td data-student="2" data-period="1"></td><td data-student="2" data-period="2"></td>
+          <td data-student="3" data-period="0"></td><td data-student="3" data-period="1"></td><td data-student="3" data-period="2"></td>
+          <td data-student="4" data-period="0"></td><td data-student="4" data-period="1"></td><td data-student="4" data-period="2"></td>
+          <td data-student="5" data-period="0"></td><td data-student="5" data-period="1"></td><td data-student="5" data-period="2"></td>
+          <td data-student="6" data-period="0"></td><td data-student="6" data-period="1"></td><td data-student="6" data-period="2"></td>
+        </tr>
+        <tr class="row-subject" data-field="subject">
+          <th colspan="2" data-subject-name></th>
+          <td data-student="0" data-period="0"></td><td data-student="0" data-period="1"></td><td data-student="0" data-period="2"></td>
+          <td data-student="1" data-period="0"></td><td data-student="1" data-period="1"></td><td data-student="1" data-period="2"></td>
+          <td data-student="2" data-period="0"></td><td data-student="2" data-period="1"></td><td data-student="2" data-period="2"></td>
+          <td data-student="3" data-period="0"></td><td data-student="3" data-period="1"></td><td data-student="3" data-period="2"></td>
+          <td data-student="4" data-period="0"></td><td data-student="4" data-period="1"></td><td data-student="4" data-period="2"></td>
+          <td data-student="5" data-period="0"></td><td data-student="5" data-period="1"></td><td data-student="5" data-period="2"></td>
+          <td data-student="6" data-period="0"></td><td data-student="6" data-period="1"></td><td data-student="6" data-period="2"></td>
+        </tr>
+        <tr class="row-subject" data-field="subject">
+          <th colspan="2" data-subject-name></th>
+          <td data-student="0" data-period="0"></td><td data-student="0" data-period="1"></td><td data-student="0" data-period="2"></td>
+          <td data-student="1" data-period="0"></td><td data-student="1" data-period="1"></td><td data-student="1" data-period="2"></td>
+          <td data-student="2" data-period="0"></td><td data-student="2" data-period="1"></td><td data-student="2" data-period="2"></td>
+          <td data-student="3" data-period="0"></td><td data-student="3" data-period="1"></td><td data-student="3" data-period="2"></td>
+          <td data-student="4" data-period="0"></td><td data-student="4" data-period="1"></td><td data-student="4" data-period="2"></td>
+          <td data-student="5" data-period="0"></td><td data-student="5" data-period="1"></td><td data-student="5" data-period="2"></td>
+          <td data-student="6" data-period="0"></td><td data-student="6" data-period="1"></td><td data-student="6" data-period="2"></td>
+        </tr>
+
+
+        <tr class="row-total" data-field="total_score">
+          <th colspan="2">مجموعه نمرات</th>
+          <td data-student="0" data-period="0"></td><td data-student="0" data-period="1"></td><td data-student="0" data-period="2"></td>
+          <td data-student="1" data-period="0"></td><td data-student="1" data-period="1"></td><td data-student="1" data-period="2"></td>
+          <td data-student="2" data-period="0"></td><td data-student="2" data-period="1"></td><td data-student="2" data-period="2"></td>
+          <td data-student="3" data-period="0"></td><td data-student="3" data-period="1"></td><td data-student="3" data-period="2"></td>
+          <td data-student="4" data-period="0"></td><td data-student="4" data-period="1"></td><td data-student="4" data-period="2"></td>
+          <td data-student="5" data-period="0"></td><td data-student="5" data-period="1"></td><td data-student="5" data-period="2"></td>
+          <td data-student="6" data-period="0"></td><td data-student="6" data-period="1"></td><td data-student="6" data-period="2"></td>
+        </tr>
+        <tr class="row-avg" data-field="average_score">
+          <th colspan="2">اوسط نمرات</th>
+          <td data-student="0" data-period="0"></td><td data-student="0" data-period="1"></td><td data-student="0" data-period="2"></td>
+          <td data-student="1" data-period="0"></td><td data-student="1" data-period="1"></td><td data-student="1" data-period="2"></td>
+          <td data-student="2" data-period="0"></td><td data-student="2" data-period="1"></td><td data-student="2" data-period="2"></td>
+          <td data-student="3" data-period="0"></td><td data-student="3" data-period="1"></td><td data-student="3" data-period="2"></td>
+          <td data-student="4" data-period="0"></td><td data-student="4" data-period="1"></td><td data-student="4" data-period="2"></td>
+          <td data-student="5" data-period="0"></td><td data-student="5" data-period="1"></td><td data-student="5" data-period="2"></td>
+          <td data-student="6" data-period="0"></td><td data-student="6" data-period="1"></td><td data-student="6" data-period="2"></td>
+        </tr>
+        <tr class="row-result" data-field="result_code">
+          <th colspan="2">نتیجه</th>
+          <td class="small-res" data-student="0" data-period="0"></td><td colspan="2" data-student="0" data-period="1"></td>
+          <td class="small-res" data-student="1" data-period="0"></td><td colspan="2" data-student="1" data-period="1"></td>
+          <td class="small-res" data-student="2" data-period="0"></td><td colspan="2" data-student="2" data-period="1"></td>
+          <td class="small-res" data-student="3" data-period="0"></td><td colspan="2" data-student="3" data-period="1"></td>
+          <td class="small-res" data-student="4" data-period="0"></td><td colspan="2" data-student="4" data-period="1"></td>
+          <td class="small-res" data-student="5" data-period="0"></td><td colspan="2" data-student="5" data-period="1"></td>
+          <td class="small-res" data-student="6" data-period="0"></td><td colspan="2" data-student="6" data-period="1"></td>
+        </tr>
+        <tr class="row-grade" data-field="letter_grade_code">
+          <th colspan="2">درجه</th>
+          <td data-student="0" data-period="0"></td><td colspan="2" data-student="0" data-period="1"></td>
+          <td data-student="1" data-period="0"></td><td colspan="2" data-student="1" data-period="1"></td>
+          <td data-student="2" data-period="0"></td><td colspan="2" data-student="2" data-period="1"></td>
+          <td data-student="3" data-period="0"></td><td colspan="2" data-student="3" data-period="1"></td>
+          <td data-student="4" data-period="0"></td><td colspan="2" data-student="4" data-period="1"></td>
+          <td data-student="5" data-period="0"></td><td colspan="2" data-student="5" data-period="1"></td>
+          <td data-student="6" data-period="0"></td><td colspan="2" data-student="6" data-period="1"></td>
+        </tr>
+
+
+        <tr class="row-att" data-field="days">
+          <th rowspan="5"><span class="v-text">ضوابط حاضری</span></th>
+          <th>ایام سال تعلیمی</th>
+          <td data-student="0" data-period="0"></td><td data-student="0" data-period="1"></td><td data-student="0" data-period="2"></td>
+          <td data-student="1" data-period="0"></td><td data-student="1" data-period="1"></td><td data-student="1" data-period="2"></td>
+          <td data-student="2" data-period="0"></td><td data-student="2" data-period="1"></td><td data-student="2" data-period="2"></td>
+          <td data-student="3" data-period="0"></td><td data-student="3" data-period="1"></td><td data-student="3" data-period="2"></td>
+          <td data-student="4" data-period="0"></td><td data-student="4" data-period="1"></td><td data-student="4" data-period="2"></td>
+          <td data-student="5" data-period="0"></td><td data-student="5" data-period="1"></td><td data-student="5" data-period="2"></td>
+          <td data-student="6" data-period="0"></td><td data-student="6" data-period="1"></td><td data-student="6" data-period="2"></td>
+        </tr>
+        <tr class="row-att" data-field="present">
+          <th>حاضر</th>
+          <td data-student="0" data-period="0"></td><td data-student="0" data-period="1"></td><td data-student="0" data-period="2"></td>
+          <td data-student="1" data-period="0"></td><td data-student="1" data-period="1"></td><td data-student="1" data-period="2"></td>
+          <td data-student="2" data-period="0"></td><td data-student="2" data-period="1"></td><td data-student="2" data-period="2"></td>
+          <td data-student="3" data-period="0"></td><td data-student="3" data-period="1"></td><td data-student="3" data-period="2"></td>
+          <td data-student="4" data-period="0"></td><td data-student="4" data-period="1"></td><td data-student="4" data-period="2"></td>
+          <td data-student="5" data-period="0"></td><td data-student="5" data-period="1"></td><td data-student="5" data-period="2"></td>
+          <td data-student="6" data-period="0"></td><td data-student="6" data-period="1"></td><td data-student="6" data-period="2"></td>
+        </tr>
+        <tr class="row-att" data-field="absent">
+          <th>غیرحاضر</th>
+          <td data-student="0" data-period="0"></td><td data-student="0" data-period="1"></td><td data-student="0" data-period="2"></td>
+          <td data-student="1" data-period="0"></td><td data-student="1" data-period="1"></td><td data-student="1" data-period="2"></td>
+          <td data-student="2" data-period="0"></td><td data-student="2" data-period="1"></td><td data-student="2" data-period="2"></td>
+          <td data-student="3" data-period="0"></td><td data-student="3" data-period="1"></td><td data-student="3" data-period="2"></td>
+          <td data-student="4" data-period="0"></td><td data-student="4" data-period="1"></td><td data-student="4" data-period="2"></td>
+          <td data-student="5" data-period="0"></td><td data-student="5" data-period="1"></td><td data-student="5" data-period="2"></td>
+          <td data-student="6" data-period="0"></td><td data-student="6" data-period="1"></td><td data-student="6" data-period="2"></td>
+        </tr>
+        <tr class="row-att" data-field="sick">
+          <th>مریض</th>
+          <td data-student="0" data-period="0"></td><td data-student="0" data-period="1"></td><td data-student="0" data-period="2"></td>
+          <td data-student="1" data-period="0"></td><td data-student="1" data-period="1"></td><td data-student="1" data-period="2"></td>
+          <td data-student="2" data-period="0"></td><td data-student="2" data-period="1"></td><td data-student="2" data-period="2"></td>
+          <td data-student="3" data-period="0"></td><td data-student="3" data-period="1"></td><td data-student="3" data-period="2"></td>
+          <td data-student="4" data-period="0"></td><td data-student="4" data-period="1"></td><td data-student="4" data-period="2"></td>
+          <td data-student="5" data-period="0"></td><td data-student="5" data-period="1"></td><td data-student="5" data-period="2"></td>
+          <td data-student="6" data-period="0"></td><td data-student="6" data-period="1"></td><td data-student="6" data-period="2"></td>
+        </tr>
+        <tr class="row-att" data-field="leave">
+          <th>رخصت</th>
+          <td data-student="0" data-period="0"></td><td data-student="0" data-period="1"></td><td data-student="0" data-period="2"></td>
+          <td data-student="1" data-period="0"></td><td data-student="1" data-period="1"></td><td data-student="1" data-period="2"></td>
+          <td data-student="2" data-period="0"></td><td data-student="2" data-period="1"></td><td data-student="2" data-period="2"></td>
+          <td data-student="3" data-period="0"></td><td data-student="3" data-period="1"></td><td data-student="3" data-period="2"></td>
+          <td data-student="4" data-period="0"></td><td data-student="4" data-period="1"></td><td data-student="4" data-period="2"></td>
+          <td data-student="5" data-period="0"></td><td data-student="5" data-period="1"></td><td data-student="5" data-period="2"></td>
+          <td data-student="6" data-period="0"></td><td data-student="6" data-period="1"></td><td data-student="6" data-period="2"></td>
+        </tr>
+      </table>
+    </main>
+
+
+    <footer class="footer-wrap">
+      <div class="doc-footer">
+        <div class="footer-sig-item">
+          <div class="footer-sig-line"></div>
+          <span>امضاء نگران</span>
+        </div>
+        <div class="footer-sig-item">
+          <div class="footer-sig-line"></div>
+          <span>امضاء سرمعلم</span>
+        </div>
+        <div class="footer-sig-item">
+          <div class="footer-sig-line"></div>
+          <span data-principal-label></span>
+        </div>
+        <div class="footer-sig-item">
+          <div class="footer-sig-line"></div>
+          <span>عضو علمی و انکشاف مسلکی</span>
+        </div>
+        <div class="footer-sig-item">
+          <div class="footer-sig-line"></div>
+          <span data-office-label></span>
+        </div>
+      </div>
+      <div class="page-counter-bar">
+        <span class="page-counter" data-page></span>
+      </div>
+    </footer>
+
+  </div>
+</template>

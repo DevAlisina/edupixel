@@ -111,7 +111,7 @@ async function renderGradeSheets(data) {
   }
 }
 
-function renderSummary(page, data, annual) {
+function renderSummary(page, data, annual, includeFirstDeprived = true) {
   const summary = page.querySelector('[data-summary]');
   const first = data.enrollments.map(student => student.report.term_1);
   const second = data.enrollments.map(student => ({
@@ -130,7 +130,7 @@ function renderSummary(page, data, annual) {
     ['تلاش بیشتر', 'NEEDS_MORE_EFFORT', 'تکرار صنف', 'REPEAT_CLASS'],
     ['معذرتی', 'EXCUSED', 'مشروط', 'CONDITIONAL'],
     ['غایب', 'ABSENT', 'معذرتی', 'EXCUSED'],
-    ['محروم', 'DEPRIVED', 'محروم', 'DEPRIVED']
+    [includeFirstDeprived ? 'محروم' : '', includeFirstDeprived ? 'DEPRIVED' : null, 'محروم', 'DEPRIVED']
   ];
   for (const [label1, code1, label2, code2] of groups) {
     const row = summary.insertRow();
@@ -234,9 +234,86 @@ function reportAcademicYear(classroom) {
   return year;
 }
 
+
+function fillPrimaryLedger(page, data, students, offset, subjects, annual) {
+  const days = data.classroom;
+  const attendanceKeys = ['present', 'absent', 'sick', 'leave'];
+  const entries = students.map((student, index) => {
+    const report = student.report;
+    const first = attendanceKeys.map((key, i) => attendance(student, 'term1', key, i));
+    const second = attendanceKeys.map((key, i) => attendance(student, 'term2', key, i));
+    return {
+      number: number(offset + index + 1),
+      first_name: student.first_name,
+      father_name: student.father_name,
+      grandfather_name: student.grandfather_name,
+      asas_number: student.asas_number,
+      tazkira: student.electronic_tazkira_number || student.paper_tazkira_number,
+      marks: new Map(report.subjects.map(subject => [subject.subject_id, subject])),
+      total_score: [report.term_1?.total_score, report.term_2?.total_score, report.summary?.total_score],
+      average_score: [report.term_1?.average_score, report.term_2?.average_score, report.summary?.average_score],
+      result_code: [resultName(report.term_1?.result_code, days.grade_level),
+        resultName(report.summary?.result_code, days.grade_level)],
+      letter_grade_code: [letters[report.term_1?.letter_grade_code], letters[report.summary?.letter_grade_code]],
+      days: [days.term1_instructional_days, days.term2_instructional_days, annualInstructionalDays(days)],
+      ...Object.fromEntries(attendanceKeys.map((key, i) => [key, [first[i], second[i],
+        first[i] == null || second[i] == null ? null : first[i] + second[i]]])),
+      remarks: annual ? student.term2_remarks : student.term1_remarks
+    };
+  });
+
+  let subjectIndex = 0;
+  for (const row of page.querySelectorAll('.ledger-table tr[data-field]')) {
+    const field = row.dataset.field;
+    const subject = field === 'subject' ? subjects[subjectIndex++] : null;
+    if (field === 'subject') row.querySelector('[data-subject-name]').textContent = subject?.subject_name ?? '';
+    for (const target of row.querySelectorAll('[data-student]')) {
+      const entry = entries[Number(target.dataset.student)];
+      if (!entry) continue;
+      const period = Number(target.dataset.period);
+      if (period > 0 && !annual) continue;
+      if (field === 'subject') {
+        const key = ['term1_score', 'term2_score', 'final_score'][period];
+        target.textContent = number(entry.marks.get(subject?.subject_id)?.[key]);
+      } else {
+        const value = entry[field];
+        target.textContent = Array.isArray(value)
+          ? (field === 'result_code' || field === 'letter_grade_code' ? value[period] ?? '' : number(value[period]))
+          : value ?? '';
+      }
+    }
+  }
+  for (const target of page.querySelectorAll('[data-remarks]')) {
+    target.textContent = entries[Number(target.dataset.remarks)]?.remarks ?? '';
+  }
+}
+
+async function renderGrade1To6(data) {
+  const annual = data.term === 'TERM_2';
+  const layout = await loadUpperTemplate('grade1-6');
+  const year = reportAcademicYear(data.classroom);
+  const capacity = 7;
+  for (const [index, students] of chunks(data.enrollments, capacity).entries()) {
+    for (const subjects of chunks(data.subjects, 13)) {
+      const page = layout.content.firstElementChild.cloneNode(true);
+      fillHeading(page, data);
+      fill(page, 'class', 'صنف: ' + data.classroom.name);
+      fill(page, 'year', 'سال تعلیمی: ' + year);
+      fill(page, 'homeroom', 'نگران صنف: ' + (data.classroom.homeroom_teacher_name ?? ''));
+      fill(page, 'page', 'صفحه ' + number(pages.children.length + 1));
+      fill(page, 'principal-label', 'تائیدی آمر ' + (data.settings.school_name ?? ''));
+      fill(page, 'office-label', 'تائید آمریت ' + (data.settings.education_office ?? ''));
+      renderSummary(page, data, annual, false);
+      fillPrimaryLedger(page, data, students, index * capacity, subjects, annual);
+      pages.append(page);
+      await preview.checkpoint();
+    }
+  }
+}
+
 async function renderResults(data) {
   const annual = data.term === 'TERM_2';
-  const layout = await loadUpperTemplate('grade1-9');
+  const layout = await loadUpperTemplate('grade7-9');
   const year = reportAcademicYear(data.classroom);
   for (const [index, students] of chunks(data.enrollments, 4).entries()) {
     for (const group of chunks(data.subjects, 20)) {
@@ -609,6 +686,7 @@ async function load() {
   else if (grade12) await renderGrade12(data);
   else if (kind === 'summary' && ['10', '11'].includes(grade)) await renderUpperSummary(data, false);
   else if (kind === 'results' && ['10', '11'].includes(grade)) await renderGrade10And11(data);
+  else if (kind === 'results' && ['1', '2', '3', '4', '5', '6'].includes(grade)) await renderGrade1To6(data);
   else await render[kind](data);
 
   if (grade12 && term === 'TERM_2' && ['results', 'summary'].includes(kind)) {
@@ -636,3 +714,4 @@ load().catch(error => {
   feedback.textContent = error.message;
   feedback.classList.add('error');
 });
+

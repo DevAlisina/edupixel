@@ -1979,7 +1979,7 @@ public class Main {
             case "/transcript/", "/transcript/index.html" -> "transcript/index.html";
             case "/reports/grades.html", "/reports/results.html", "/reports/subjects.html", "/reports/summary.html",
                  "/reports/cover.html", "/reports/review.html", "/reports/result-lists.html", "/reports/preview.js", "/reports/grade12-template.html", "/reports/grade10-11-template.html", "/reports/grade12-summary-template.html", "/reports/grade10-11-summary-template.html", "/reports/grade12.js", "/reports/grade10-11-review-template.html", "/reports/grade12-review-template.html",
-                 "/reports/grade1-9-template.html", "/reports/grade12-statistics.html", "/reports/grade12-statistics-all.html",
+                 "/reports/grade1-6-template.html", "/reports/grade7-9-template.html", "/reports/grade12-statistics.html", "/reports/grade12-statistics-all.html",
                  "/reports/student-record.html", "/reports/student-record.js",
                  "/transcript/academic-year.js", "/solar-date-picker.js",
                  "/transcript/preview.js", "/pdf-export.js", "/print/preview.js", "/print/preview.css",
