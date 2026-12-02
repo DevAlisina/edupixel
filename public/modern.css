@@ -586,3 +586,51 @@ body.has-desktop-shell #excel-import-page { height: calc(100vh - var(--edupixel-
     flex: none;
   }
 }
+
+/* Contextual help and shared full-workspace data grid. */
+.ui-hub-heading { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--ui-scale) * 8px); }
+.ui-hub-actions { margin-top: calc(var(--ui-scale) * 24px); }
+.ui-guide-section { margin-top: calc(var(--ui-scale) * 32px); }
+.ui-guide-section h2 { scroll-margin-top: calc(var(--page-bar-height) + var(--edupixel-host-inset-top, 0px) + 16px); }
+.ui-page-help-content > * + * { margin-top: calc(var(--ui-scale) * 12px); }
+html:has(body.grid-view) { overflow: hidden; }
+body.grid-view, body.has-desktop-shell.grid-view:not(.password-view):not(.excel-import-view) { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+body.grid-view > footer { display: none; }
+body.grid-view > main.ui-grid-page:not([hidden]) {
+  display: flex; flex-direction: column; flex: 1 1 0; min-height: 0;
+  width: 100%; max-width: none; margin: 0; padding: var(--page-bar-height) 0 0;
+}
+body.grid-view.grid-toolbar-view > main.ui-grid-page:not([hidden]) {
+  padding-top: calc(var(--page-bar-height) + var(--toolbar-height));
+}
+.ui-grid-page > .ui-workspace-caption { flex: none; padding: calc(var(--ui-scale) * 7px) var(--page-bar-padding); margin: 0; }
+.ui-grid-page .ui-grid-content { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; min-width: 0; margin: 0; }
+.ui-grid-page .ui-empty-state { flex: none; padding: calc(var(--ui-scale) * 8px) var(--page-bar-padding); }
+.ui-grid-page .ui-student-pager { flex: none; margin: 0; padding: calc(var(--ui-scale) * 5px) var(--page-bar-padding); }
+.ui-grid-page .ui-data-grid {
+  --grid-row-height: calc(var(--ui-scale) * 52px);
+  --grid-extra-column: calc(var(--ui-scale) * 164px);
+  flex: 1 1 0; min-height: 0; min-width: 0; width: 100%; max-height: none;
+  background-color: var(--surface);
+  background-image: repeating-linear-gradient(to bottom, transparent 0 calc(var(--grid-row-height) - 1px), var(--table-line) calc(var(--grid-row-height) - 1px) var(--grid-row-height)), var(--grid-column-lines, none), repeating-linear-gradient(to left, transparent 0 calc(var(--grid-extra-column) - 1px), var(--table-line) calc(var(--grid-extra-column) - 1px) var(--grid-extra-column));
+  background-size: auto, var(--grid-table-width, 0px) 100%, max(0px, calc(100% - var(--grid-table-width, 0px))) 100%;
+  background-position: right top calc(var(--ui-scale) * 52px), right top, left top;
+  background-repeat: repeat, no-repeat, no-repeat;
+  background-attachment: local;
+}
+.ui-grid-page .ui-data-grid:has(.ui-table--identity) { --grid-row-height: calc(var(--ui-scale) * 112px); }
+.ui-grid-page .ui-data-grid .ui-table {
+  table-layout: fixed; width: var(--grid-table-width, 0px) !important;
+  min-width: 0 !important; background: var(--surface);
+}
+.ui-grid-page .ui-data-grid .ui-table :is(th,td) {
+  width: auto !important; min-width: 0 !important;
+  height: var(--grid-row-height); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  border-inline-end: 1px solid var(--table-line); border-bottom: 1px solid var(--table-line);
+  vertical-align: middle;
+}
+.ui-grid-page .ui-data-grid .ui-table th { height: calc(var(--ui-scale) * 52px); }
+.ui-grid-page .ui-data-grid .ui-table td { padding-block: calc(var(--ui-scale) * 4px); }
+.ui-grid-page .ui-data-grid .ui-table-input, .ui-grid-page .ui-data-grid .ui-table-select { min-width: 0; }
+.ui-grid-page .ui-data-grid .ui-photo-editor { gap: 2px; }
+.ui-grid-page .ui-data-grid .ui-photo-editor .ui-photo--small { width: calc(var(--ui-scale) * 30px); }

@@ -144,6 +144,7 @@ const modernHost = (() => {
           { id: 'page:extended', label: 'صفحات گسترده' }
         ] },
         { id: 'test.help', label: 'راهنما', items: [
+          { id: 'page:help', label: 'راهنما' },
           { id: 'test.message', label: 'آزمایش ارتباط با میزبان' }
         ] }
       ] : [],

@@ -4,7 +4,7 @@
       school: 'school', subjects: 'book-open-01', people: 'user-group',
       register: 'user-add-01', attendance: 'calendar-check-in-01', grades: 'notebook-01',
       print: 'printer', key: 'key-01', logout: 'logout-01', close: 'cancel-01',
-      profile: 'user-03', next: 'arrow-left-01', home: 'home-01', add: 'add-01', back: 'arrow-right-01', edit: 'edit-02'
+      profile: 'user-03', next: 'arrow-left-01', home: 'home-01', add: 'add-01', back: 'arrow-right-01', edit: 'edit-02', help: 'help-circle'
     };
     const workflow = [
       ['school-settings', 'پیکربندی مکتب', 'settings'],
@@ -22,6 +22,7 @@
     ];
     const account = [
       ['settings', 'تنظیمات', 'settings'],
+      ['help', 'راهنما', 'help'],
       ['password', 'تغییر گذرواژه', 'key'],
       ['logout', 'خروج از حساب کاربری', 'logout']
     ];
@@ -172,6 +173,32 @@
     };
     Guide.render(byId('classSetupGuide'), setupSteps, 'تبریک! شما کلاس‌های خود را موفقانه ساختید! :)');
     Guide.render(byId('studentSetupGuide'), studentSetupSteps, 'تبریک! شما موفقانه دانش‌آموز ساختید و اطلاعات کامل آن را مدیریت کردید!');
+    byId('classActions').innerHTML = List.renderRows(setupSteps.map(step => step.destination === 'class-records' ? ['class-records','کلاس‌ها','school'] : step.action), 'actions');
+    byId('studentActions').innerHTML = List.renderRows(studentSetupSteps.slice(1).map(step => step.destination === 'student-records' ? ['student-records','اطلاعات هویتی دانش‌آموزان','people'] : step.destination === 'enrollments' ? ['enrollments','ثبت‌نام‌ها','register'] : step.action), 'actions');
+    const pageHelp = new Map();
+    for (const main of document.querySelectorAll('main')) {
+      const content = [...main.querySelectorAll(':scope > .ui-operation-intro:not(.ui-workspace-caption), :scope > .ui-subject-examples, :scope > .extended-intro')];
+      if (content.length) {
+        pageHelp.set(main, content);
+        content.forEach(node => node.remove());
+      }
+    }
+    for (const [id, steps] of [['classes-page', setupSteps], ['students-page', studentSetupSteps]]) {
+      pageHelp.set(byId(id), steps.map(step => {
+        const p = document.createElement('p'); p.textContent = step.description; return p;
+      }));
+    }
+    for (const id of ['classes-page', 'students-page', 'extended-page']) {
+      const page = byId(id), heading = page.querySelector('h1');
+      const bar = document.createElement('div'); bar.className = 'ui-hub-heading';
+      heading.before(bar); bar.append(heading);
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'ui-icon-button'; button.dataset.icon = 'help';
+      button.setAttribute('aria-label', 'راهنمای صفحه'); button.setAttribute('aria-haspopup', 'dialog');
+      button.setAttribute('aria-controls', 'pageHelpModal');
+      button.addEventListener('click', () => showPageHelp(page, button));
+      bar.append(button);
+    }
     document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = icon(el.dataset.icon));
     function updateIcons() {
       document.querySelectorAll('.icon').forEach(el => {
@@ -472,19 +499,37 @@
     classroom.native.addEventListener('change', updateExtendedWorkspace);
     term.native.addEventListener('change', updateExtendedWorkspace);
     updateExtendedWorkspace();
+    const pageHelpModal = new ModalComponent(byId('pageHelpModal'));
+    function showPageHelp(page, trigger) {
+      const content = pageHelp.get(page);
+      if (!content) return;
+      byId('pageHelpTitle').textContent = 'راهنما — ' + (page.getAttribute('aria-label') || page.querySelector('h1')?.textContent || '');
+      byId('pageHelpContent').replaceChildren(...content.map(node => node.cloneNode(true)));
+      pageHelpModal.show(trigger);
+    }
     const modal = new ModalComponent(byId('profileModal'));
     const trigger = byId('profileButton');
     trigger.addEventListener('click', () => modal.show(trigger));
     class EditableTable {
       static instances = [];
 
-      constructor({ container, body, empty, actions, columns, rows = [], createRow, prepareCommit, validateRow, onCommit, onInvalid, onCancel, onRowOpen, rowLinkKey = 'first_name', rowLinkHash, fixedRows = false, pageSize = 0 }) {
-        Object.assign(this, { container, body, empty, actions, columns, rows, createRow, prepareCommit, validateRow, onCommit, onInvalid, onCancel, onRowOpen, rowLinkKey, rowLinkHash, fixedRows, pageSize });
+      constructor({ container, body, empty, actions, columns, rows = [], createRow, prepareCommit, validateRow, onCommit, onInvalid, onCancel, onRowOpen, rowLinkKey = 'first_name', rowLinkHash, fixedRows = false, pageSize = 0, appendGuard, appendAction, appendOnly = false }) {
+        Object.assign(this, { container, body, empty, actions, columns, rows, createRow, prepareCommit, validateRow, onCommit, onInvalid, onCancel, onRowOpen, rowLinkKey, rowLinkHash, fixedRows, pageSize, appendGuard, appendAction, appendOnly });
         EditableTable.instances.push(this);
         this.draft = null;
         this.selection = null;
         this.pageIndex = 0;
         this.selectionRows = new Map();
+        this.implicitRows = new Map();
+        this.table = body.closest('table');
+        this.gridPage = container.closest('main');
+        this.gridPage.classList.add('ui-grid-page');
+        container.classList.add('ui-data-grid');
+        container.parentElement.classList.add('ui-grid-content');
+        this.columnGroup = document.createElement('colgroup');
+        this.table.prepend(this.columnGroup);
+        container.addEventListener('click', event => this.onBlankGridClick(event));
+        body.addEventListener('keydown', event => this.onGridTab(event));
         this.editors = [];
         this.controls = [];
         container.addEventListener('ui-table:edit', () => this.beginEdit());
@@ -526,24 +571,91 @@
         if (this.confirmButton.textContent !== label) this.confirmButton.textContent = label;
       }
 
+      syncGridColumns() {
+        const widths = this.columns.map(column => {
+          if (column.key === 'photo') return 126;
+          if (column.key === 'id') return 78;
+          if (column.key === 'studentId' || column.key === 'student') return 200;
+          if (column.key === 'exception') return 100;
+          if (column.type === 'number' || column.inputMode === 'numeric') return 112;
+          return 164;
+        });
+        const signature = widths.join(',');
+        if (signature === this.gridSignature) return;
+        this.gridSignature = signature;
+        this.gridWidths = widths;
+        let total = 0;
+        const stops = [];
+        const length = n => 'calc(var(--ui-scale) * ' + n + 'px)';
+        this.columnGroup.replaceChildren(...widths.map(width => {
+          const col = document.createElement('col'); col.style.width = length(width);
+          stops.push('var(--surface) ' + length(total), 'var(--surface) calc(' + length(total + width) + ' - 1px)', 'var(--table-line) calc(' + length(total + width) + ' - 1px)', 'var(--table-line) ' + length(total + width));
+          total += width; return col;
+        }));
+        this.table.style.setProperty('--grid-table-width', length(total));
+        this.container.style.setProperty('--grid-table-width', length(total));
+        this.container.style.setProperty('--grid-column-lines', stops.length ? 'linear-gradient(to left, ' + stops.join(',') + ')' : 'none');
+      }
+
+      get canAppendRows() { return !this.fixedRows && !this.selection && this.editScope == null && !this.saving; }
+
+      onBlankGridClick(event) {
+        if (event.target !== this.container || this.selection || this.saving || this.editScope != null || (this.fixedRows && !this.appendAction)) return;
+        if (!modernReady || !canEditTable(this)) return;
+        const rect = this.table.getBoundingClientRect();
+        if (event.clientY < rect.bottom || event.clientX < rect.left || event.clientX >= rect.right) return;
+        if (this.appendAction) { this.appendAction(this.container); return; }
+        let offset = getComputedStyle(this.table).direction === 'rtl' ? rect.right - event.clientX : event.clientX - rect.left;
+        const scale = rect.width / this.gridWidths.reduce((sum, width) => sum + width, 0);
+        let columnIndex = 0;
+        while (columnIndex < this.gridWidths.length - 1 && offset > this.gridWidths[columnIndex] * scale) offset -= this.gridWidths[columnIndex++] * scale;
+        this.addRow({columnIndex, implicit: true});
+      }
+
+      onGridTab(event) {
+        if (event.defaultPrevented || event.key !== 'Tab' || event.shiftKey || !this.editing || !this.canAppendRows) return;
+        const lastRow = this.body.lastElementChild;
+        if (!lastRow || !lastRow.contains(event.target)) return;
+        const controls = [...lastRow.querySelectorAll('input:not([type="hidden"]), button, select, textarea, [tabindex="0"]')].filter(el => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length);
+        if (event.target !== controls[controls.length - 1]) return;
+        if (!modernReady || !canEditTable(this)) return;
+        event.preventDefault();
+        this.addRow({implicit: true});
+      }
+
       beginEdit(id = null) {
         if (this.editing || this.selection || this.saving || !modernReady || !canEditTable(this)) return;
         this.editScope = id;
+        this.implicitRows.clear();
         this.draft = this.rows.filter(row => id == null || row.id === id).map(row => ({ ...row }));
         this.render();
       }
 
-      addRow() {
-        if (this.selection || this.editScope != null) return;
+      addRow({columnIndex = null, implicit = false} = {}) {
+        if (this.selection || this.editScope != null || !modernReady || this.saving || !canEditTable(this)) return;
         if (this.fixedRows) { if (this.rows.length) this.beginEdit(); return; }
-        if (!modernReady || this.saving || !canEditTable(this)) return;
-        if (!this.editing) { if(this===studentTable){this.editScope=null;this.draft=[];} else this.beginEdit(); }
-        this.draft.push(this.createRow());
-        this.render();
-        const last = this.controls.find(entry => entry.index === this.draft.length - 1);
-        if (last) {
-          last.control.focus({ preventScroll: true });
-          last.control.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        if (this.appendGuard && !this.appendGuard()) return;
+        const wasEditing = this.editing;
+        if (!wasEditing) {
+          this.editScope = null;
+          this.implicitRows.clear();
+          this.draft = this.appendOnly ? [] : this.rows.map(row => ({...row}));
+        }
+        const row = this.createRow();
+        this.draft.push(row);
+        if (implicit) this.implicitRows.set(row, JSON.stringify(row));
+        if (wasEditing) {
+          const tr = document.createElement('tr');
+          this.columns.forEach(column => tr.append(this.makeCell(column, row, this.draft.length - 1)));
+          this.body.append(tr);
+        } else this.render();
+        const last = this.body.lastElementChild;
+        const focusable = cell => cell?.querySelector('input:not([type="hidden"]), button:not([disabled]), select:not([disabled]), textarea:not([disabled])');
+        const entries = this.controls.filter(entry => entry.index === this.draft.length - 1);
+        const control = (columnIndex == null ? null : entries.find(entry => entry.column === this.columns[columnIndex])?.control || focusable(last?.cells[columnIndex])) || entries[0]?.control || focusable(last);
+        if (control) {
+          control.focus({preventScroll: true});
+          control.scrollIntoView({block: 'nearest', inline: 'nearest'});
         }
       }
 
@@ -665,7 +777,8 @@
       render() {
         this.clearEditors();
         const data = this.editing ? this.draft : this.rows;
-        this.container.hidden = !this.editing && data.length === 0;
+        this.container.hidden = false;
+        this.syncGridColumns();
         if (this.empty) this.empty.hidden = this.editing || data.length > 0;
         this.container.classList.toggle('is-editing', this.editing);
         this.container.classList.toggle('is-selecting', Boolean(this.selection));
@@ -674,7 +787,11 @@
         this.selectionRows.clear();
         visible.forEach((row, index) => {
           const tr = document.createElement('tr');
-          this.columns.forEach(column => tr.append(this.makeCell(column, row, index)));
+          this.columns.forEach(column => {
+            const cell = this.makeCell(column, row, index);
+            if (!this.editing && !column.renderCell) cell.title = cell.textContent;
+            tr.append(cell);
+          });
           if (this.selection) {
             tr.dataset.record = row.id; tr.tabIndex = 0; tr.setAttribute('aria-selected', String(this.selection.ids.has(row.id)));
             this.selectionRows.set(String(row.id), {id: row.id, element: tr});
@@ -700,6 +817,16 @@
 
       async commit() {
         if (!this.editing || this.saving || !modernReady) return;
+        let trimmed = false;
+        while (this.draft.length) {
+          const row = this.draft[this.draft.length - 1];
+          if (!this.implicitRows.has(row) || this.implicitRows.get(row) !== JSON.stringify(row)) break;
+          this.implicitRows.delete(row); this.draft.pop(); trimmed = true;
+        }
+        if (trimmed) {
+          if (!this.draft.length) { this.cancel(); return; }
+          this.render();
+        }
         const invalid = this.controls
           .filter(({ index, column }) => column.required && !String(this.draft[index][column.key] ?? '').trim())
           .map(entry => ({ ...entry }));
@@ -732,7 +859,7 @@
         this.actions.querySelectorAll('button').forEach(button=>button.disabled=true);
         try {
           await persistTable(this, cleaned);
-          this.draft=null; this.editScope=null;
+          this.draft=null; this.editScope=null; this.implicitRows.clear();
           await reloadModernData();
           if(this===studentTable&&scoped!=null)openStudentProfile(scoped);
           else renderPage(readRoute());
@@ -750,6 +877,7 @@
         const scoped = this.editScope;
         this.draft = null;
         this.editScope = null;
+        this.implicitRows.clear();
         this.render();
         if (this.onCancel) this.onCancel(scoped);
       }
@@ -1014,7 +1142,7 @@
     let profileId = null;
     const studentTable = new EditableTable({
       container: byId('studentTableContainer'), body: byId('studentTableBody'), empty: byId('studentEmpty'), actions: byId('studentTableActions'),
-      columns: identityColumns, pageSize: 50,
+      columns: identityColumns, pageSize: 50, appendOnly: true,
       createRow: () => ({id:null, ...Object.fromEntries(identityFields.map(([key]) => [key,'']))}),
       validateRow(row,index,rows) {
         const issues = [];
@@ -1392,7 +1520,7 @@
       if (previous && String(previous.studentId)!==String(row.studentId) && (Object.values(previous.finalized||{}).some(Boolean) || ['TERM_1','TERM_2'].some(p=>attendanceStore.has(periodKey(row.id,p))||markStore.has(periodKey(row.id,p))))) issues.push({key:'studentId',message:'این ثبت‌نام دارای سوابق است؛ تغییر دانش‌آموز امکان‌پذیر نیست.'});
       return issues;
     };
-    const enrollmentTable = new EditableTable({...tableElements('enrollment'),columns:enrollmentColumns,
+    const enrollmentTable = new EditableTable({...tableElements('enrollment'),columns:enrollmentColumns,appendGuard:canAppendEnrollment,
       rowLinkKey:'studentId',rowLinkHash:row=>'#enrollment-profile/'+row.id,onRowOpen:row=>{enrollmentProfileId=row.id; navigate('enrollment-profile');},
       createRow:()=>({id:null,studentId:'',finalized:{},term1_remarks:'',term2_remarks:''}),validateRow:enrollmentValidate,onInvalid:academicInvalid,
       prepareCommit:rows=>rows.map(row=>({...row,id:row.id ?? ++nextEnrollmentId,membershipNumber:row.membershipNumber??(studentTable.rows.find(st=>String(st.id)===String(row.studentId))?.membershipNumber||1)})),
@@ -1408,11 +1536,12 @@
       if (!selectedClass()) {toast('ابتدا سال تعلیمی و یک کلاس ثبت‌شده را در صفحه خانه انتخاب کنید.');navigate('dashboard');return false;}
       return true;
     }
-    function addEnrollment() {
-      if (!guardClass()) return;
-      if (!studentTable.rows.length) {toast('ابتدا اطلاعات هویتی دانش‌آموز را ثبت کنید.');navigate('student-records');return;}
-      enrollmentTable.addRow();
+    function canAppendEnrollment() {
+      if (!guardClass()) return false;
+      if (!studentTable.rows.length) {toast('ابتدا اطلاعات هویتی دانش‌آموز را ثبت کنید.');navigate('student-records');return false;}
+      return true;
     }
+    function addEnrollment() { enrollmentTable.addRow(); }
     async function removeEnrollments(ids) {
       if(!ids.length){toast('حداقل یک ثبت‌نام را انتخاب کنید.');return false;}
       if(!confirm('ثبت‌نام‌ها و نمرات و ضوابط مرتبط حذف شوند؟'))return false;
@@ -1552,7 +1681,7 @@
     const userTable = new EditableTable({
       container:byId('userTableContainer'),body:byId('userTableBody'),empty:byId('userEmpty'),actions:byId('userTableActions'),rows:managedUsers,
       columns:[{key:'id',label:'شناسه',readonly:true},{key:'username',label:'نام کاربری',readonly:true,dir:'auto'},{key:'status',label:'وضعیت',readonly:true},{key:'created',label:'تاریخ ثبت',readonly:true,dir:'ltr'},{key:'updated',label:'تاریخ آخرین تغییر شمسی',readonly:true,dir:'ltr'}],
-      fixedRows:true,createRow:()=>({}),rowLinkKey:'username',rowLinkHash:()=> '#users',onRowOpen:row=>openUser(row.id)
+      fixedRows:true,appendAction:trigger=>openUser(null,trigger),createRow:()=>({}),rowLinkKey:'username',rowLinkHash:()=> '#users',onRowOpen:row=>openUser(row.id)
     });
     function openUser(id,trigger) {
       const row = managedUsers.find(item=>item.id===id);
@@ -1728,6 +1857,7 @@
     }
 
     const pages = {
+      help: {element:byId('help-page'), title:'راهنما | ادوپیکسل',hash:'#help',parent:'dashboard',breadcrumb:'راهنما'},
       'excel-import': {element:byId('excel-import-page'),title:'ورود اطلاعات از اکسل | ادوپیکسل',hash:'#excel-import'},
       users: {element:byId('users-page'), title:'کاربران | ادوپیکسل',hash:'#users',parent:'dashboard',breadcrumb:'کاربران',addLabel:'افزودن کاربر',add:trigger=>openUser(null,trigger)},
       'school-settings': {element:byId('school-settings-page'),title:'پیکربندی مکتب | ادوپیکسل',hash:'#school-settings',parent:'dashboard',breadcrumb:'پیکربندی مکتب'},
@@ -1794,6 +1924,8 @@
         this.element = element;
         this.breadcrumb = byId('operationBreadcrumb');
         this.addButton = byId('operationAdd');
+        this.helpButton = byId('operationHelp');
+        this.helpButton.addEventListener('click', () => { if (this.page) showPageHelp(this.page.element, this.helpButton); });
         this.backButton = byId('operationBack');
         this.backButton.addEventListener('click', () => { if (this.page) navigate(this.page.parent); });
         this.addButton.addEventListener('click', () => {
@@ -1820,6 +1952,7 @@
         current.setAttribute('aria-current', 'page');
         current.textContent = page.breadcrumb;
         this.breadcrumb.replaceChildren(link, separator, current);
+        this.helpButton.hidden = !pageHelp.has(page.element);
         this.addButton.hidden = !page.add || !canEditPage(page) || (page === pages['student-records'] && studentTable.editScope != null);
         this.addButton.setAttribute('aria-label', page.addLabel || 'افزودن');
       }
@@ -1836,6 +1969,7 @@
       if (!Object.prototype.hasOwnProperty.call(pages, destination) || !allowedPage(destination)) destination = 'dashboard';
       if (SelectComponent.active) SelectComponent.active.close();
       if (modal.open) modal.close();
+      if (pageHelpModal.open) pageHelpModal.close();
       if (classSubjectAssignments.modal.open) classSubjectAssignments.modal.close();
       if (studentActionForm.modal.open) studentActionForm.modal.close();
       if (finalizeModal.open) finalizeModal.close();
@@ -1860,6 +1994,9 @@
       if(destination==='subjects')subjectTable.render();
       if (destination === 'class-subjects') classSubjectAssignments.render();
       EditableTable.updateLayouts();
+      const activeGrid = pages[destination].element.classList.contains('ui-grid-page');
+      document.body.classList.toggle('grid-view', activeGrid);
+      document.body.classList.toggle('grid-toolbar-view', activeGrid && Boolean(document.querySelector('.ui-toolbar:not([hidden])')));
       pageBar.render(pages[destination]);
       let root = destination; while (pages[root].parent) root = pages[root].parent;
       bottomNavigation.select(root);
@@ -1909,12 +2046,13 @@
       }
       const setupAction = setupSteps.concat(studentSetupSteps).find(step => step.action[0] === id);
       if (setupAction) {
+        if (id === 'guide/classes') { navigate('help'); byId('classGuideTitle').scrollIntoView({block:'start'}); return; }
         if (setupAction.destination) navigate(setupAction.destination);
         else toast(setupAction.action[1] + ' — پیش‌نمایش طراحی');
         return;
       }
       if (modal.open) modal.close();
-      if (['users','school-settings','settings','password'].includes(id)) { navigate(id); return; }
+      if (['users','school-settings','settings','password','help'].includes(id)) { navigate(id); return; }
       if(id==='logout'){logoutModern();return;}
       if(id==='print'){navigate('extended');return;}
       if (id === 'students') { navigate('student-records'); return; }
@@ -1922,7 +2060,7 @@
         navigate('class-records');
         return;
       }
-      if (['teachers', 'academic-years', 'subjects', 'class-subjects'].includes(id)) {
+      if (['teachers', 'academic-years', 'subjects', 'class-subjects','class-records','student-records'].includes(id)) {
         navigate(id);
         return;
       }

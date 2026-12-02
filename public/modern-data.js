@@ -114,7 +114,7 @@ function canWriteSubject(classId,subjectId){
 }
 
 function allowedPage(destination){
-  return !!modernAccount&&(modernAccount.is_admin||['dashboard','students','classes','class-records','student-records','student-profile','enrollments','enrollment-profile','attendance','grades','extended','password'].includes(destination));
+  return !!modernAccount&&(modernAccount.is_admin||['dashboard','help','students','classes','class-records','student-records','student-profile','enrollments','enrollment-profile','attendance','grades','extended','password'].includes(destination));
 }
 
 function canEditPage(page){

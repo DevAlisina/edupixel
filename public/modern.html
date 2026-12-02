@@ -17,6 +17,7 @@
     <path d="M4 12L20 12" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
     <path d="M4 19L20 19" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
   </symbol>
+  <symbol id="help" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.5"/><path d="M9.5 9a2.5 2.5 0 1 1 4.1 1.9c-1 .8-1.6 1.4-1.6 2.6M12 16.8v.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
   <symbol id="add" viewBox="0 0 24 24" fill="none">
     <path d="M12.001 4.00101V20.001" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
     <path d="M20.001 12.001L4.00098 12.001" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
@@ -145,6 +146,7 @@
   <header id="operationBar" class="ui-page-bar" hidden>
     <button type="button" class="ui-icon-button ui-back" id="operationBack" aria-label="بازگشت" data-icon="back"></button>
     <nav class="ui-breadcrumb" aria-label="مسیر صفحه" id="operationBreadcrumb"></nav>
+    <button type="button" class="ui-icon-button" id="operationHelp" hidden aria-label="راهنمای صفحه" aria-haspopup="dialog" aria-controls="pageHelpModal" data-icon="help"></button>
     <button type="button" class="ui-icon-button" id="operationAdd" aria-label="افزودن استاد" data-icon="add"></button>
   </header>
   <div class="ui-toolbar" id="enrollmentToolbar" hidden><div class="ui-toolbar-track" role="toolbar" aria-label="عملیات ثبت‌نام‌ها"></div></div>
@@ -188,11 +190,16 @@
   </main>
   <main id="classes-page" hidden>
     <h1 tabindex="-1">کلاس‌ها</h1>
-    <div class="setup-guide" id="classSetupGuide"></div>
+    <div class="ui-list ui-list--actions ui-hub-actions" id="classActions"></div>
   </main>
   <main id="students-page" hidden>
     <h1 tabindex="-1">دانش‌آموز</h1>
-    <div class="setup-guide" id="studentSetupGuide"></div>
+    <div class="ui-list ui-list--actions ui-hub-actions" id="studentActions"></div>
+  </main>
+  <main id="help-page" class="ui-operation-page" aria-label="راهنما" hidden>
+    <h1 tabindex="-1">راهنمای ادوپیکسل</h1>
+    <section class="ui-guide-section" aria-labelledby="classGuideTitle"><h2 id="classGuideTitle">مراحل تنظیم کلاس‌ها</h2><div class="setup-guide" id="classSetupGuide"></div></section>
+    <section class="ui-guide-section" aria-labelledby="studentGuideTitle"><h2 id="studentGuideTitle">مراحل مدیریت دانش‌آموزان</h2><div class="setup-guide" id="studentSetupGuide"></div></section>
   </main>
   <main id="extended-page" hidden>
     <h1 tabindex="-1">صفحات گسترده</h1>
@@ -359,6 +366,10 @@
     <button type="button" class="ui-bottom-nav-item" data-nav="extended" aria-label="گسترده" title="گسترده"><span data-icon="print"></span><span>گسترده</span></button>
   </nav>
   <dialog class="ui-modal ui-assignment-modal" id="finalizeModal" aria-labelledby="finalizeTitle"><div class="ui-modal-toolbar"><h2 class="ui-modal-title" id="finalizeTitle">دوره</h2><button type="button" data-modal-close aria-label="بستن" class="close" data-icon="close"></button></div><div class="ui-modal-content" id="finalizeContent"></div></dialog>
+  <dialog class="ui-modal ui-form-modal" id="pageHelpModal" aria-labelledby="pageHelpTitle">
+    <div class="ui-modal-toolbar"><h2 class="ui-modal-title" id="pageHelpTitle">راهنما</h2><button type="button" data-modal-close aria-label="بستن" class="close" data-icon="close"></button></div>
+    <div class="ui-modal-content ui-page-help-content" id="pageHelpContent"></div>
+  </dialog>
   <dialog class="ui-modal" id="profileModal" aria-labelledby="profileName">
     <div class="ui-modal-toolbar">
       <button id="closeModal" data-modal-close type="button" aria-label="بستن منو" class="close" data-icon="close"></button>
