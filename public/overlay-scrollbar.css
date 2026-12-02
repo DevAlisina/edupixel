@@ -1,0 +1,72 @@
+/* Optional native-scroll overlay. No application layout rules. */
+[data-overlay-scroll-native] {
+  scrollbar-width: none !important;
+  scrollbar-gutter: auto !important;
+}
+[data-overlay-scroll-native]::-webkit-scrollbar { display: none !important; }
+
+[data-overlay-scrollbar] {
+  --os-indicator: 2px;
+  --os-thumb-width: 6px;
+  --os-thumb-color: rgba(100, 100, 100, .75);
+  --os-track-color: rgba(128, 128, 128, .14);
+  position: fixed;
+  z-index: 5;
+  box-sizing: border-box;
+  direction: ltr;
+  color: var(--overlay-scroll-thumb, var(--os-thumb-color));
+  background: transparent;
+  border-radius: 8px;
+  outline: none;
+  pointer-events: auto;
+  touch-action: auto;
+  user-select: none;
+  transition: background-color 120ms ease;
+}
+[data-overlay-scrollbar][hidden] { display: none !important; }
+[data-overlay-scrollbar]:is(:hover, :focus-visible, [data-dragging], [data-scrolling]) {
+  background: var(--overlay-scroll-track, var(--os-track-color));
+}
+[data-overlay-scrollbar]:focus-visible { outline: 1px solid currentColor; outline-offset: -1px; }
+[data-overlay-scrollbar] > div { position: absolute; box-sizing: border-box; }
+[data-overlay-scroll-thumb] { pointer-events: auto; }
+[data-overlay-scroll-thumb]::before {
+  content: "";
+  position: absolute;
+  background: currentColor;
+  border-radius: 999px;
+  transition: width 120ms ease, height 120ms ease;
+}
+[data-overlay-scrollbar="vertical"] > [data-overlay-scroll-thumb] { inset-inline: 0; }
+[data-overlay-scrollbar="vertical"] > [data-overlay-scroll-thumb]::before {
+  width: var(--os-indicator); inset-block: 0; left: 7px; transform: translateX(-50%);
+}
+[data-overlay-scrollbar="horizontal"] > [data-overlay-scroll-thumb] { inset-block: 0; }
+[data-overlay-scrollbar="horizontal"] > [data-overlay-scroll-thumb]::before {
+  height: var(--os-indicator); inset-inline: 0; top: 8px; transform: translateY(-50%);
+}
+[data-overlay-scrollbar="vertical"]:is(:hover, :focus-visible, [data-dragging], [data-scrolling]) > [data-overlay-scroll-thumb]::before {
+  width: var(--os-thumb-width);
+}
+[data-overlay-scrollbar="horizontal"]:is(:hover, :focus-visible, [data-dragging], [data-scrolling]) > [data-overlay-scroll-thumb]::before {
+  height: var(--os-thumb-width);
+}
+[data-overlay-scroll-arrow] { display: grid; place-items: center; width: 16px; height: 16px; opacity: 0; }
+[data-overlay-scrollbar]:is(:hover, :focus-visible, [data-dragging], [data-scrolling]) > [data-overlay-scroll-arrow] { opacity: 1; }
+[data-overlay-scroll-arrow]:hover { background: var(--overlay-scroll-track, var(--os-track-color)); border-radius: 4px; }
+[data-overlay-scroll-arrow]::before {
+  content: ""; width: 5px; height: 5px;
+  border-top: 1.5px solid currentColor; border-left: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+[data-overlay-scrollbar="vertical"] > [data-overlay-scroll-arrow="start"] { top: 0; }
+[data-overlay-scrollbar="vertical"] > [data-overlay-scroll-arrow="end"] { bottom: 0; }
+[data-overlay-scrollbar="vertical"] > [data-overlay-scroll-arrow="end"]::before { transform: rotate(225deg); }
+[data-overlay-scrollbar="horizontal"] > [data-overlay-scroll-arrow="start"] { left: 0; }
+[data-overlay-scrollbar="horizontal"] > [data-overlay-scroll-arrow="end"] { right: 0; }
+[data-overlay-scrollbar="horizontal"] > [data-overlay-scroll-arrow="start"]::before { transform: rotate(-45deg); }
+[data-overlay-scrollbar="horizontal"] > [data-overlay-scroll-arrow="end"]::before { transform: rotate(135deg); }
+[data-overlay-scrollbar][data-compact] > [data-overlay-scroll-arrow] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  [data-overlay-scrollbar], [data-overlay-scrollbar] > [data-overlay-scroll-thumb]::before { transition: none; }
+}

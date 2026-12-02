@@ -14,10 +14,59 @@ import time
 from urllib.parse import urlsplit
 
 
-HOME = """<!doctype html><meta charset="utf-8"><script>
+HOME = """<!doctype html><meta charset="utf-8">
+<link rel="stylesheet" href="/overlay-scrollbar.css">
+<script src="/overlay-scrollbar.js"></script><script>
+async function testOverlayScrollbars() {
+    const settle = () => new Promise(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const scroller = document.createElement('div');
+    scroller.setAttribute('data-overlay-scroll', '');
+    scroller.dir = 'rtl';
+    scroller.style.cssText = 'position:fixed;left:20px;top:20px;width:200px;height:120px;overflow:auto';
+    const content = document.createElement('div');
+    content.style.cssText = 'width:500px;height:500px';
+    scroller.append(content);
+    document.body.append(scroller);
+    const controller = OverlayScrollbar.observe();
+    try {
+        await settle();
+        const nativeHidden = () => scroller.hasAttribute('data-overlay-scroll-native');
+        if (!matchMedia('(any-pointer: fine)').matches || matchMedia('(forced-colors: active)').matches)
+            return !nativeHidden();
+        const bar = scroller.querySelector('[data-overlay-scrollbar="vertical"]');
+        const horizontal = scroller.querySelector('[data-overlay-scrollbar="horizontal"]');
+        if (!nativeHidden() || !bar || !horizontal || bar.hidden || horizontal.hidden ||
+            scroller.clientWidth !== 200 || scroller.clientHeight !== 120 ||
+            Math.abs(bar.getBoundingClientRect().left - scroller.getBoundingClientRect().left) > 1)
+            return false;
+        scroller.scrollTop = 100;
+        scroller.scrollLeft = -100;
+        await settle();
+        if (+bar.getAttribute('aria-valuenow') <= 0 || +horizontal.getAttribute('aria-valuenow') <= 0)
+            return false;
+        bar.dispatchEvent(new KeyboardEvent('keydown', {key:'End', bubbles:true, cancelable:true}));
+        await settle();
+        if (scroller.scrollTop !== 380) return false;
+        scroller.dir = 'ltr';
+        await settle();
+        if (Math.abs(bar.getBoundingClientRect().right - scroller.getBoundingClientRect().right) > 1)
+            return false;
+        content.style.cssText = 'width:50px;height:50px';
+        await settle();
+        if (!bar.hidden || !horizontal.hidden) return false;
+        controller.destroy();
+        return !nativeHidden() && !scroller.querySelector('[data-overlay-scrollbar]');
+    } finally {
+        controller.destroy();
+        scroller.remove();
+    }
+}
+
 window.addEventListener('DOMContentLoaded', async () => {
     const result = {};
     try {
+        result.overlayScrollbars = await testOverlayScrollbars();
         const host = window.EduPixel?.host;
         result.hostContract = host?.version === 1 && !window.EduPixel.pdf;
         result.inactive = !document.querySelector('[data-edupixel-shell]');
@@ -230,6 +279,14 @@ def main():
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             path = urlsplit(self.path).path
+            if path in ("/overlay-scrollbar.js", "/overlay-scrollbar.css"):
+                content = (Path(__file__).resolve().parents[1] / "public" / path[1:]).read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/css" if path.endswith(".css") else "text/javascript")
+                self.send_header("Content-Length", str(len(content)))
+                self.end_headers()
+                self.wfile.write(content)
+                return
             if path == "/window-state":
                 content = json.dumps(window_state(proc.pid)).encode()
                 self.send_response(200)
@@ -285,7 +342,7 @@ def main():
                                 invalidMethod=True, iframeExcluded=True, hostContract=True, inactive=True,
                                 versionRejected=True, connected=True, detached=True, modalIsolation=True, invalidBackdrop=True,
                                 preference=True, windowCommandExcluded=True, maximizedWorkArea=True, separateViews=True,
-                                roundedNativeFrame=True, flatMaximizedFrame=True)
+                                roundedNativeFrame=True, flatMaximizedFrame=True, overlayScrollbars=True)
                 assert result == expected, result
                 print("Verified desktop host contract and sandboxed PDF bridge, route restriction, IPC and validation")
             except Exception:

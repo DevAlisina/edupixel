@@ -7,6 +7,8 @@
       --blue-tint: #eff4ff;
       --text: #202832;
       --muted: #626b77;
+      --overlay-scroll-thumb: #626b77c0;
+      --overlay-scroll-track: #626b7724;
       --line: #e0e4eb;
       --control: #929dab;
       --radius: calc(var(--ui-scale) * 7px);
@@ -543,6 +545,8 @@ body.has-desktop-shell #excel-import-page { height: calc(100vh - var(--edupixel-
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --overlay-scroll-thumb: #acb6c4c0;
+  --overlay-scroll-track: #acb6c426;
   --blue: #a3bcff; --blue-deep: #365bb5; --blue-tint: #303e58;
   --text: #e8edf2; --muted: #acb6c4; --line: #414a55; --control: #758194;
   --surface: #20252b; --surface-subtle: #2b323b; --sidebar-surface: #272d35;
@@ -571,10 +575,6 @@ body.has-desktop-shell #excel-import-page { height: calc(100vh - var(--edupixel-
     overflow-y: auto;
     overflow-x: hidden;
     scrollbar-gutter: stable;
-    direction: ltr;
-  }
-  body.has-desktop-shell:not(.password-view):not(.excel-import-view) > :not([dir]) {
-    direction: rtl;
   }
   body.has-desktop-shell:not(.password-view):not(.excel-import-view) > main {
     flex: 1 0 auto;

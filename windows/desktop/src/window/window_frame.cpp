@@ -139,7 +139,7 @@ void WindowFrame::UpdateShadow() {
     auto* data = static_cast<DWORD*>(pixels);
     std::memset(data, 0, static_cast<size_t>(size.cx) * size.cy * sizeof(DWORD));
     const double halfWidth = width / 2.0, halfHeight = height / 2.0;
-    const int peakAlpha = focused_ ? 26 : 12;
+    const int peakAlpha = focused_ ? 38 : 24;
     for (int y = 0; y < size.cy; ++y) {
         const double dy = std::max(0.0, std::abs(y + 0.5 - spread - halfHeight) - halfHeight + radius);
         for (int x = 0; x < size.cx; ++x) {
