@@ -890,7 +890,7 @@
           { key: 'term1_instructional_days', label: 'ایام تعلیمی چهار و نیم ماهه' },
           { key: 'term2_instructional_days', label: 'ایام تعلیمی سالانه' },
           { key: 'term1_deprivation_days', label: 'ایام محرومی چهار و نیم ماهه' },
-          { key: 'deprivation_days', label: 'ایام محرومی سالانه (روز)', render: r => `<b>${r.deprivation_days ?? 56}</b>` },
+          { key: 'deprivation_days', label: 'ایام محرومی سالانه (روز)', render: r => `<b>${r.deprivation_days ?? '-'}</b>` },
           { key: 'homeroom_teacher_name', label: 'استاد نگران (هوم‌روم)' },
           {"key":"committee_member_1","label":"هیئت اول"},
           {"key":"committee_member_2","label":"هیئت دوم"},
@@ -906,8 +906,8 @@
           { name: 'academic_year_id', label: 'سال درسی', type: 'select', required: true, options: () => cache['academic-years'].map(y => ({ value: y.id, label: y.name })) },
           { name: 'term1_instructional_days', label: 'ایام تعلیمی چهار و نیم ماهه (روز)', type: 'number', min: 0, nullable: true },
           { name: 'term2_instructional_days', label: 'ایام تعلیمی سالانه (روز)', type: 'number', min: 0, nullable: true },
-          { name: 'term1_deprivation_days', label: 'ایام محرومی چهار و نیم ماهه (روز)', type: 'number', min: 0, defaultVal: 28, required: true },
-          { name: 'deprivation_days', label: 'ایام محرومی سالانه (روز)', type: 'number', min: 0, defaultVal: 56, required: true },
+          { name: 'term1_deprivation_days', label: 'ایام محرومی چهار و نیم ماهه (روز)', type: 'number', min: 0, nullable: true },
+          { name: 'deprivation_days', label: 'ایام محرومی سالانه (روز)', type: 'number', min: 0, nullable: true },
           { name: 'homeroom_teacher_id', label: 'استاد نگران (هوم‌روم)', type: 'select', nullable: true, options: () => cache.teachers.map(t => ({ value: t.id, label: t.full_name })) },
           {"name":"committee_member_1","label":"هیئت اول"},
           {"name":"committee_member_2","label":"هیئت دوم"},
@@ -1419,7 +1419,7 @@
     function updateAttendanceTotal(form) {
       const expected = attendanceTarget(form);
       const total = [...new FormData(form).values()].reduce((sum, value) => sum + Number(value), 0);
-      form.querySelector('[data-attendance-total]').textContent = form.querySelector('[data-exception]').checked ? `جمع ${total} روز · استثنا` : expected == null ? 'ایام تعلیمی تعیین نشده است.' : `جمع ${total} از ${expected} روز`;
+      form.querySelector('[data-attendance-total]').textContent = expected == null ? 'ایام تعلیمی تعیین نشده است.' : form.querySelector('[data-exception]').checked ? `جمع ${total} روز · استثنا` : `جمع ${total} از ${expected} روز`;
     }
 
     async function saveAttendance(event) {
@@ -1435,7 +1435,7 @@
       const counts = Object.values(values);
       const exception = form.querySelector('[data-exception]').checked;
       if (counts.length !== 4 || counts.some(value => !Number.isSafeInteger(value) || value < 0)
-          || (!exception && (expected == null || counts.reduce((sum, value) => sum + value, 0) !== expected))) {
+          || expected == null || (!exception && counts.reduce((sum, value) => sum + value, 0) !== expected)) {
         status.textContent = expected == null ? 'ایام تعلیمی این دوره باید در تنظیمات صنف تعیین شود.'
           : `جمع هر چهار مقدار حاضری باید برابر با ${expected} روز باشد.`;
         return;

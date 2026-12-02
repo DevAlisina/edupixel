@@ -175,6 +175,10 @@ async function renderBulkEntry(area, type) {
     <div class="bulk-body" aria-live="polite">در حال آماده‌سازی جدول…</div>
   </section>`;
   const body = area.querySelector('.bulk-body');
+  if (!grades && expected == null) {
+    body.textContent = 'ابتدا ایام تعلیمی این دوره را در اطلاعات صنف تعیین کنید.';
+    return;
+  }
   const picker = area.querySelector('[data-subject-picker]');
   if (picker) picker.onchange = () => {
     if (!allowWorkspaceChange()) {
@@ -390,7 +394,8 @@ async function loadResultReadiness() {
         const complete = keys.every((key, index) => row[period + '_' + key] > 0 || (row[period + '_attendance_mask'] & (1 << index)));
         const days = data.classroom[period + '_instructional_days'];
         if (!complete) problems.push('حاضری ' + label + ' ناقص');
-        if (!row[period+'_attendance_exception'] && days == null && period === 'term2') problems.push('ایام تعلیمی سالانه تعیین نشده');
+        if (days == null) problems.push('ایام تعلیمی ' + label + ' تعیین نشده');
+        if (data.classroom[period === 'term1' ? 'term1_deprivation_days' : 'deprivation_days'] == null) problems.push('ایام محرومی ' + label + ' تعیین نشده');
         if (!row[period+'_attendance_exception'] && days != null && complete && keys.reduce((sum, key) => sum + row[period + '_' + key], 0) !== days) {
           problems.push('جمع حاضری ' + label + ' نیازمند اصلاح');
         }

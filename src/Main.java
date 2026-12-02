@@ -676,8 +676,8 @@ public class Main {
                 }
                 case "POST" -> {
                     var body = readJsonBody(ex);
-                    long deprivationDays = optLong(body, "deprivation_days", 56L);
-                    long firstDeprivationDays = firstDeprivationDays(body, 28L);
+                    Long deprivationDays = instructionalDays(body, "deprivation_days");
+                    Long firstDeprivationDays = instructionalDays(body, "term1_deprivation_days");
                     long id = Database.insertAndReturnId("""
                         INSERT INTO classes (name, grade_level, section_group, academic_year_id, homeroom_teacher_id,
                                              deprivation_days, term1_deprivation_days, term1_instructional_days, term2_instructional_days, shift,
@@ -723,8 +723,7 @@ public class Main {
                     String sectionGroup = body.containsKey("section_group") ? reqStr(body, "section_group") : asStr(existing.get("section_group"));
                     long ayId = body.containsKey("academic_year_id") ? reqLong(body, "academic_year_id") : asLong(existing.get("academic_year_id"));
                     Long hrId = body.containsKey("homeroom_teacher_id") ? optLong(body, "homeroom_teacher_id") : asLong(existing.get("homeroom_teacher_id"));
-                    long deprivationDays = body.containsKey("deprivation_days")
-                        ? optLong(body, "deprivation_days", 56L) : asLongDef(existing.get("deprivation_days"), 56L);
+                    Long deprivationDays = editedInstructionalDays(body, existing, "deprivation_days");
 
                     Database.execute("""
                         UPDATE classes
@@ -733,7 +732,7 @@ public class Main {
                             committee_member_1 = ?, committee_member_2 = ?, committee_member_3 = ?, academic_director = ?, head_teacher = ?
                         WHERE id = ?
                     """, name, gradeLevel, sectionGroup, ayId, hrId, deprivationDays,
-                        firstDeprivationDays(body, asLongDef(existing.get("term1_deprivation_days"), 28L)),
+                        editedInstructionalDays(body, existing, "term1_deprivation_days"),
                         editedInstructionalDays(body, existing, "term1_instructional_days"),
                         editedInstructionalDays(body, existing, "term2_instructional_days"), body.containsKey("shift") ? optStr(body,"shift") : existing.get("shift"),
                         classStaff(body, existing, "committee_member_1"), classStaff(body, existing, "committee_member_2"),
@@ -756,13 +755,6 @@ public class Main {
             throw new IllegalArgumentException("نام مسئول باید متن تک‌خطی باشد.");
         }
         return value.strip();
-    }
-
-    private static long firstDeprivationDays(Map<String, Object> body, long fallback) {
-        if (!body.containsKey("term1_deprivation_days")) return fallback;
-        Long value = instructionalDays(body, "term1_deprivation_days");
-        if (value == null) throw new IllegalArgumentException("ایام محرومی چهار و نیم ماهه را تعیین کنید.");
-        return value;
     }
 
     private static Long editedInstructionalDays(Map<String, Object> body, Map<String, Object> existing, String key) {
@@ -1557,7 +1549,10 @@ public class Main {
             counts[i] = patch[i] == null ? asLong(existing.get(term + "_" + fields.get(i))) : patch[i];
             recorded |= counts[i] != 0;
         }
-        if (asLong(existing.get(term + "_attendance_exception")) == 0 && (touched != 0 || recorded)) AttendanceTotals.validate(conn, classId, term, counts);
+        if (touched != 0 || recorded) {
+            if (asLong(existing.get(term + "_attendance_exception")) == 0) AttendanceTotals.validate(conn, classId, term, counts);
+            else AttendanceTotals.requireDays(conn, classId, term);
+        }
     }
 
     private static boolean attendanceChanged(Map<String, Object> existing, String key, Long value) {
@@ -1624,7 +1619,11 @@ public class Main {
             var enrollment = rows.getFirst();
             if (annual && !annualAllowed(Enums.Term1Status.valueOf((String) enrollment.get("term1_status")))) return 0;
             boolean exception = body.containsKey("exception") ? Boolean.TRUE.equals(body.get("exception")) : asLong(enrollment.get(prefix + "_attendance_exception")) == 1;
-            if (!exception && recordedMask != 0) AttendanceTotals.validate(conn, asLong(enrollment.get("class_id")), prefix, present, absent, sick, leave);
+            if (recordedMask != 0) {
+                long classId = asLong(enrollment.get("class_id"));
+                if (exception) AttendanceTotals.requireDays(conn, classId, prefix);
+                else AttendanceTotals.validate(conn, classId, prefix, present, absent, sick, leave);
+            }
             return Database.execute(conn, sql, present, absent, sick, leave,
                 recordedMask, exception ? 1 : 0, id, annual ? 1 : 0);
         });

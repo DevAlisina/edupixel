@@ -1145,7 +1145,7 @@
         { key: 'group', label: 'گروه', type: 'text', required: true, maxLength: 30 },
         {key:'shift',label:'شیفت',type:'text',maxLength:60},
         { key: 'yearId', label: 'سال تعلیمی', type: 'select', required: true, options: yearOptions },
-        ...classNumberColumns.map(([key, label]) => ({ key, label, type: 'text', required: true, inputMode: 'numeric', dir: 'ltr', maxLength: 4 })),
+        ...classNumberColumns.map(([key, label]) => ({ key, label, type: 'text', inputMode: 'numeric', dir: 'ltr', maxLength: 4 })),
         { key: 'teacherId', label: 'استاد نگران', type: 'select', options: teacherOptions },
         { key: 'committee1', label: 'هیئت اول', type: 'text', maxLength: 150 },
         { key: 'committee2', label: 'هیئت دوم', type: 'text', maxLength: 150 },
@@ -1733,6 +1733,7 @@
         const invalid=attendanceKeys.filter(key=>row[key]!==''&&integerValue(row[key])===null);
         if(invalid.length)return invalid.map(key=>({key,message:'روزها باید عدد صحیح نامنفی باشند.'}));
         const expected=selectedClass()?.[term.value==='TERM_1'?'term1Days':'annualDays'];
+        if(expected==null||expected==='')return [{key:'present',message:'ابتدا ایام تعلیمی این دوره را در اطلاعات صنف تعیین کنید.'}];
         const total=attendanceKeys.reduce((sum,key)=>sum+(integerValue(row[key])??0),0);
         return !row.exception && expected!=null && total!==Number(expected) ? [{key:'present',message:'مجموع روزها باید برابر ایام دوره ('+expected+') باشد؛ برای دانش‌آموز استثنا سوئیچ را فعال کنید.'}] : [];
       },
@@ -1771,7 +1772,7 @@
       const tr=document.createElement('tr');for(const [index,column] of marksTable.columns.entries()){const th=document.createElement('th');th.scope='col';if(index===0&&!annual){th.className='ui-marks-corner';th.innerHTML='<span>نمره</span><span>درس</span>';}else th.textContent=column.label;tr.append(th);}
       byId('marksHead').replaceChildren(tr);marksTable.render();
     }
-    function editAttendance(){if(!guardClass())return;if(!attendanceTable.rows.length){navigate('enrollments');return;}attendanceTable.beginEdit();}
+    function editAttendance(){if(!guardClass())return;const days=selectedClass()?.[term.value==='TERM_1'?'term1Days':'annualDays'];if(days==null||days===''){toast('ابتدا ایام تعلیمی این دوره را در اطلاعات صنف تعیین کنید.');return;}if(!attendanceTable.rows.length){navigate('enrollments');return;}attendanceTable.beginEdit();}
     function editMarks(){if(!guardClass())return;if(!marksTable.rows.length){navigate(currentEnrollments().length?'class-subjects':'enrollments');return;}marksTable.beginEdit();}
     byId('enrollmentEmptyAdd').addEventListener('click',addEnrollment);
     byId('enrollmentProfileEmptyAdd').addEventListener('click',()=>navigate('enrollments'));

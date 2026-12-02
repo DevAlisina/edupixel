@@ -86,8 +86,8 @@ public final class Database {
                     shift TEXT,
                     academic_year_id INTEGER NOT NULL,
                     homeroom_teacher_id INTEGER,
-                    deprivation_days INTEGER NOT NULL DEFAULT 56 CHECK (deprivation_days >= 0),
-                    term1_deprivation_days INTEGER NOT NULL DEFAULT 28 CHECK (typeof(term1_deprivation_days) = 'integer' AND term1_deprivation_days >= 0),
+                    deprivation_days INTEGER CHECK (deprivation_days IS NULL OR (typeof(deprivation_days) = 'integer' AND deprivation_days >= 0)),
+                    term1_deprivation_days INTEGER CHECK (term1_deprivation_days IS NULL OR (typeof(term1_deprivation_days) = 'integer' AND term1_deprivation_days >= 0)),
                     FOREIGN KEY (academic_year_id) REFERENCES academic_years(id) ON DELETE RESTRICT,
                     FOREIGN KEY (homeroom_teacher_id) REFERENCES teachers(id) ON DELETE SET NULL,
                     UNIQUE (grade_level, section_group, academic_year_id)
@@ -233,6 +233,7 @@ public final class Database {
         // بررسی و اضافه کردن خودکار ستون‌های جدید به دیتابیس موجود بدون حذف داده‌ها
         migrateMemberships();
         migrateSchemaIfNeeded();
+        migrateOptionalClassDays();
         try (Connection conn = connect(); Statement st = conn.createStatement()) {
             st.execute("CREATE INDEX IF NOT EXISTS enrollments_by_class ON enrollments(class_id)");
             st.execute("CREATE INDEX IF NOT EXISTS memberships_by_student ON student_memberships(student_id)");
@@ -301,6 +302,50 @@ public final class Database {
                         st.execute(sql.replace("national_id", "electronic_tazkira_number"));
                 }
                 if (!queryList(conn, "PRAGMA foreign_key_check").isEmpty()) throw new SQLException("Membership migration violated foreign keys");
+                st.execute("COMMIT");
+            } catch (SQLException | RuntimeException e) {
+                st.execute("ROLLBACK");
+                throw e;
+            }
+            st.execute("PRAGMA legacy_alter_table = OFF");
+            st.execute("PRAGMA foreign_keys = ON");
+        }
+    }
+
+    private static void migrateOptionalClassDays() throws SQLException {
+        try (Connection conn = connect(); Statement st = conn.createStatement()) {
+            var info = queryList(conn, "PRAGMA table_info(classes)");
+            if (info.stream().noneMatch(row -> Set.of("deprivation_days", "term1_deprivation_days").contains(row.get("name"))
+                    && ((Number) row.get("notnull")).intValue() != 0)) return;
+            st.execute("PRAGMA foreign_keys = OFF");
+            st.execute("PRAGMA legacy_alter_table = ON");
+            st.execute("BEGIN IMMEDIATE");
+            try {
+                String ddl = (String) queryList(conn, "SELECT sql FROM sqlite_schema WHERE name='classes'").getFirst().get("sql");
+                var objects = queryList(conn, "SELECT sql FROM sqlite_schema WHERE tbl_name='classes' AND type IN ('trigger','index') AND sql IS NOT NULL");
+                var sequence = queryList(conn, "SELECT seq FROM sqlite_sequence WHERE name='classes'");
+                String columns = String.join(",", info.stream().map(row -> (String) row.get("name")).toList());
+                String newDDL = ddl.substring(ddl.indexOf('('))
+                    .replaceAll("(?i)\\bdeprivation_days\\s+INTEGER\\s+NOT NULL\\s+DEFAULT\\s+\\d+(?:\\s+CHECK\\s*\\(deprivation_days\\s*>=\\s*0\\))?",
+                        "deprivation_days INTEGER CHECK (deprivation_days IS NULL OR (typeof(deprivation_days) = 'integer' AND deprivation_days >= 0))")
+                    .replaceAll("(?i)\\bterm1_deprivation_days\\s+INTEGER\\s+NOT NULL\\s+DEFAULT\\s+\\d+", "term1_deprivation_days INTEGER")
+                    .replace("CHECK (typeof(term1_deprivation_days) = 'integer' AND term1_deprivation_days >= 0)",
+                        "CHECK (term1_deprivation_days IS NULL OR (typeof(term1_deprivation_days) = 'integer' AND term1_deprivation_days >= 0))");
+                st.execute("CREATE TABLE classes_optional_days " + newDDL);
+                st.execute("INSERT INTO classes_optional_days (" + columns + ") SELECT " + columns + " FROM classes");
+                st.execute("DROP TABLE classes");
+                st.execute("ALTER TABLE classes_optional_days RENAME TO classes");
+                for (var object : objects) st.execute((String) object.get("sql"));
+                if (!sequence.isEmpty()) {
+                    execute(conn, "DELETE FROM sqlite_sequence WHERE name='classes'");
+                    execute(conn, "INSERT INTO sqlite_sequence(name,seq) VALUES ('classes',?)", sequence.getFirst().get("seq"));
+                }
+                for (var column : queryList(conn, "PRAGMA table_info(classes)")) {
+                    if (Set.of("deprivation_days", "term1_deprivation_days").contains(column.get("name"))
+                            && ((Number) column.get("notnull")).intValue() != 0)
+                        throw new SQLException("Class days migration failed to remove NOT NULL");
+                }
+                if (!queryList(conn, "PRAGMA foreign_key_check").isEmpty()) throw new SQLException("Class days migration violated foreign keys");
                 st.execute("COMMIT");
             } catch (SQLException | RuntimeException e) {
                 st.execute("ROLLBACK");
@@ -407,8 +452,8 @@ public final class Database {
             addColumnIfNotExists(conn, "students", "grandfather_name_en TEXT", "grandfather_name_en");
 
             // ۱. اضافه کردن ضوابط ایام محرومی و ایام تعلیمی به صنف‌ها
-            addColumnIfNotExists(conn, "classes", "deprivation_days INTEGER NOT NULL DEFAULT 56", "deprivation_days");
-            addColumnIfNotExists(conn, "classes", "term1_deprivation_days INTEGER NOT NULL DEFAULT 28 CHECK (typeof(term1_deprivation_days) = 'integer' AND term1_deprivation_days >= 0)", "term1_deprivation_days");
+            addColumnIfNotExists(conn, "classes", "deprivation_days INTEGER CHECK (deprivation_days IS NULL OR (typeof(deprivation_days) = 'integer' AND deprivation_days >= 0))", "deprivation_days");
+            addColumnIfNotExists(conn, "classes", "term1_deprivation_days INTEGER CHECK (term1_deprivation_days IS NULL OR (typeof(term1_deprivation_days) = 'integer' AND term1_deprivation_days >= 0))", "term1_deprivation_days");
 
             if (tableHasColumn(conn, "classes", "instructional_days")) {
                 try (var statement = conn.createStatement()) {

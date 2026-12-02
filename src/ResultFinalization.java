@@ -20,15 +20,23 @@ final class ResultFinalization {
         if (!first && "DEPRIVED".equals(firstStatus)) {
             return outcome(enrollmentId, "administrative", null, null);
         }
-        if (!first && ("REGISTERED".equals(firstStatus) || requiresReview(rows, true))) {
+        if (!first && "REGISTERED".equals(firstStatus)) {
             return outcome(enrollmentId, "incomplete", "TERM_1_PENDING", current);
         }
         if ("ABSENT".equals(current) || "TRANSFERRED_OUT".equals(current)) {
             return outcome(enrollmentId, "administrative", null, current);
         }
+        var missingDays = missingClassDays(enrollment, first);
+        if (missingDays != null) {
+            var response = outcome(enrollmentId, "incomplete", missingDays[0], current);
+            response.put("error", missingDays[1]);
+            return response;
+        }
+        if (!first && requiresReview(rows, true)) {
+            return outcome(enrollmentId, "incomplete", "TERM_1_PENDING", current);
+        }
         String scoreField = first ? "term1_score" : "term2_score";
         boolean empty = rows.stream().allMatch(row -> row.get(scoreField) == null);
-        boolean deprived = isDeprived(enrollment, first);
         if (enrollment.get("subject_id") == null || !empty && rows.stream().anyMatch(row ->
             (first || ((Number) enrollment.get("annual_exception")).intValue()==0) && row.get("term1_score") == null || (!first && row.get("term2_score") == null))) {
             return outcome(enrollmentId, "incomplete", "MISSING_GRADES", current);
@@ -43,11 +51,7 @@ final class ResultFinalization {
             return response;
         }
 
-        if (!first && ((Number) enrollment.get("term2_attendance_exception")).intValue()==0 && enrollment.get("term2_instructional_days") == null) {
-            var response = outcome(enrollmentId, "incomplete", "MISSING_TERM_2_INSTRUCTIONAL_DAYS", current);
-            response.put("error", "ابتدا ایام تعلیمی سالانه صنف را تعیین کنید.");
-            return response;
-        }
+        boolean deprived = isDeprived(enrollment, first);
         for (String prefix : first ? List.of("term1") : List.of("term1", "term2")) {
             if (((Number) enrollment.get(prefix + "_attendance_exception")).intValue()==1) continue;
             if (enrollment.get(prefix + "_instructional_days") instanceof Number expected) {
@@ -98,6 +102,19 @@ final class ResultFinalization {
         return outcome(enrollmentId, "finalized", null, calculated);
     }
 
+    private static String[] missingClassDays(Map<String, Object> enrollment, boolean first) {
+        for (String prefix : first ? List.of("term1") : List.of("term1", "term2")) {
+            boolean term1 = prefix.equals("term1");
+            String label = term1 ? "چهار و نیم ماهه" : "سالانه";
+            String code = term1 ? "TERM_1" : "TERM_2";
+            if (enrollment.get(prefix + "_instructional_days") == null)
+                return new String[]{"MISSING_" + code + "_INSTRUCTIONAL_DAYS", "ابتدا ایام تعلیمی " + label + " صنف را تعیین کنید."};
+            if (enrollment.get(term1 ? "term1_deprivation_days" : "deprivation_days") == null)
+                return new String[]{"MISSING_" + code + "_DEPRIVATION_DAYS", "ابتدا ایام محرومی " + label + " صنف را تعیین کنید."};
+        }
+        return null;
+    }
+
     private static boolean isDeprived(Map<String, Object> enrollment, boolean first) {
         long threshold = ((Number) enrollment.get(first ? "term1_deprivation_days" : "deprivation_days")).longValue();
         long firstAbsent = ((Number) enrollment.get("term1_absent")).longValue();
@@ -112,8 +129,11 @@ final class ResultFinalization {
         if (status == null || List.of("REGISTERED", "ABSENT", "TRANSFERRED_OUT").contains(status)) {
             return false;
         }
-        if (isDeprived(enrollment, first) != "DEPRIVED".equals(status)) return true;
         Object saved = enrollment.get(prefix + "_result_signature");
+        // Legacy saved decisions remain readable; configured decisions must be reviewed if settings are cleared.
+        if (missingClassDays(enrollment, first) != null && saved != null) return true;
+        if (enrollment.get(first ? "term1_deprivation_days" : "deprivation_days") instanceof Number
+                && isDeprived(enrollment, first) != "DEPRIVED".equals(status)) return true;
         // Legacy decisions have no input snapshot. Preserve their saved status until an operator recalculates.
         return saved != null && !saved.equals(signature(rows, first));
     }

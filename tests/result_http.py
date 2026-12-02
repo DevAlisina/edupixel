@@ -34,8 +34,8 @@ def request(path, method="GET", body=None, client=CLIENT):
 def run_cases(db, examples):
     db.executescript("""
         INSERT INTO academic_years(id,name,start_date,end_date) VALUES (1,'Test','2025-01-01','2025-12-31');
-        INSERT INTO classes(id,name,grade_level,section_group,academic_year_id,deprivation_days)
-            VALUES (1,'Test','3','A',1,7), (2,'Empty','3','B',1,56);
+        INSERT INTO classes(id,name,grade_level,section_group,academic_year_id,deprivation_days,term1_deprivation_days)
+            VALUES (1,'Test','3','A',1,7,28), (2,'Empty','3','B',1,56,28);
         INSERT INTO students(id,first_name,father_name) VALUES (1,'Test','Test');
         INSERT INTO student_memberships(id,student_id,asas_number) VALUES (1,1,'1');
         INSERT INTO enrollments(id,membership_id,class_id) VALUES (1,1,1), (2,1,2);
@@ -95,11 +95,17 @@ def run_cases(db, examples):
     })
     assert code == 201 and created["term1_instructional_days"] == 60 and "instructional_days" not in created
     class_path = f"classes/{created['id']}"
-    assert created["term1_deprivation_days"] == 28
+    assert created["term1_deprivation_days"] is None and created["term2_instructional_days"] is None
+    code, blank_class = request("classes", "POST", {"name":"Unconfigured", "grade_level":"3", "section_group":"D", "academic_year_id":1})
+    assert code == 201 and all(blank_class[key] is None for key in ("term1_instructional_days", "term2_instructional_days", "term1_deprivation_days", "deprivation_days"))
+    assert request(f"classes/{blank_class['id']}", "DELETE")[0] == 200
     assert request(class_path, "PATCH", {"deprivation_days": 10, "term1_deprivation_days": 12})[1]["term1_instructional_days"] == 60
     assert request(class_path)[1]["term1_deprivation_days"] == 12
-    for invalid in (-1, 1.5, None):
-        assert request(class_path, "PATCH", {"term1_deprivation_days": invalid})[0] == 400
+    for field in ("term1_deprivation_days", "deprivation_days"):
+        for invalid in (-1, 1.5, "invalid"):
+            assert request(class_path, "PATCH", {field: invalid})[0] == 400
+        assert request(class_path, "PATCH", {field: 0})[1][field] == 0
+        assert request(class_path, "PATCH", {field: None})[1][field] is None
     for invalid in (-1, 1.5, "invalid"):
         assert request(class_path, "PATCH", {"term1_instructional_days": invalid})[0] == 400
     assert request(class_path, "PUT", {"term1_instructional_days": 0})[1]["term1_instructional_days"] == 0
@@ -251,6 +257,7 @@ def run_cases(db, examples):
     assert request(path, "PATCH", {**attendance, "absent": 1.5})[0] == 400
     assert request(path, "PATCH", {**attendance, "leave": -1})[0] == 400
     assert request(path, "PATCH", attendance)[0] == 400
+    assert request(path, "PATCH", {**attendance, "exception": True})[0] == 400
     try:
         db.execute("UPDATE enrollments SET term1_present = 90 WHERE id = 1")
     except sqlite3.IntegrityError:
@@ -310,6 +317,9 @@ def run_cases(db, examples):
     grade = request("grades?enrollment_id=1&term=TERM_1")[1][0]
     assert request(f"grades/{grade['id']}", "PATCH", {"score": 40})[0] == 200
     assert request("enrollments/1")[1]["term1_status"] == "REGISTERED"
+    assert request("classes/1", "PATCH", {"term1_deprivation_days": None})[0] == 200
+    assert request(finalize, "POST", {"term": "TERM_1"})[1]["reason"] == "MISSING_TERM_1_DEPRIVATION_DAYS"
+    assert request("classes/1", "PATCH", {"term1_deprivation_days": 28})[0] == 200
     assert request(finalize, "POST", {"term": "TERM_1"})[1]["result_code"] == "SUCCESSFUL"
     assert request("enrollments/1")[1]["term2_status"] == "REGISTERED"
     assert request(finalize, "POST", {"term": "TERM_1"})[1]["status"] == "already_finalized"
@@ -322,6 +332,9 @@ def run_cases(db, examples):
     att = {**annual_attendance, "present": 120, "absent": 0, "exception": True}
     assert request(path, "PATCH", att)[0] == 200
     assert request(path, "PATCH", {**att, "exception": False})[0] == 400
+    assert request("classes/1", "PATCH", {"deprivation_days": None})[0] == 200
+    assert request(finalize, "POST", {"term":"TERM_2"})[1]["reason"] == "MISSING_TERM_2_DEPRIVATION_DAYS"
+    assert request("classes/1", "PATCH", {"deprivation_days": 7})[0] == 200
     assert request(finalize, "POST", {"term":"TERM_2"})[1]["result_code"] == "PROMOTED"
     assert result()["summary"]["average_score"] == 95 and result()["term_2"]["score_scale"] == 100
     assert all(s["term1_score"] is None and s["final_score"] == 95 for s in result()["subjects"])
@@ -417,12 +430,17 @@ def run_cases(db, examples):
            term1_present=80, term1_absent=2, term1_sick=1, term1_leave=0)
     db.commit()
     status, incomplete = request(finalize, "POST", {"term": "TERM_1"})
+    assert status == 409 and incomplete["reason"] == "MISSING_TERM_1_INSTRUCTIONAL_DAYS"
+    assert request("classes/1", "PATCH", {"term1_instructional_days": 84})[0] == 200
+    status, incomplete = request(finalize, "POST", {"term": "TERM_1"})
     assert status == 409 and incomplete["reason"] == "MISSING_ATTENDANCE"
     assert "چهار و نیم ماهه (رخصت)" in incomplete["error"] and "سالانه" not in incomplete["error"]
     enroll(term1_leave=1)
     db.commit()
     status, finalized = request(finalize, "POST", {"term": "TERM_1"})
     assert status == 200 and finalized["status"] == "finalized"
+    # Clear this fixture before the access tests use a different class-day total.
+    db.execute("UPDATE enrollments SET term1_attendance_mask=0,term1_present=0,term1_absent=0,term1_sick=0,term1_leave=0 WHERE id=1")
 
 
     db.executescript("""
@@ -694,9 +712,9 @@ def run_membership_cases(db):
         INSERT INTO academic_years(id,name,start_date,end_date) VALUES
             (901,'Record first','2023-04-01','2023-12-01'), (902,'Record second','2024-04-01','2024-12-01'),
             (903,'Record third','2025-04-01','2025-12-01');
-        INSERT INTO classes(id,name,grade_level,section_group,academic_year_id,deprivation_days,
+        INSERT INTO classes(id,name,grade_level,section_group,academic_year_id,deprivation_days,term1_deprivation_days,
                             term1_instructional_days,term2_instructional_days)
-            VALUES (901,'Grade 4 A','4','A',901,56,0,0), (902,'Grade 5 B','5','B',902,56,0,0), (903,'Grade 6 A','6','A',903,56,0,0);
+            VALUES (901,'Grade 4 A','4','A',901,56,28,0,0), (902,'Grade 5 B','5','B',902,56,28,0,0), (903,'Grade 6 A','6','A',903,56,28,0,0);
         INSERT INTO class_subjects(id,class_id,subject_id,sort_order) VALUES
             (901,901,1,1),(902,901,2,2),(903,902,2,1),(904,902,3,2),(905,903,3,1),(906,903,4,2);
     """)

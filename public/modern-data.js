@@ -185,7 +185,7 @@ async function refreshAcademicData(draw=true){
       else if(result.term_1_needs_review||(period==='TERM_2'&&result.term_2_needs_review))label='نیازمند بررسی مجدد';
       else if(summary.result_code)label='قطعی';
       else if(summary.subject_count>0&&safeArray(result.subjects).every(s=>(s.term1_score!=null||(period==='TERM_2'&&row.annual_exception))&&(period==='TERM_1'||s.term2_score!=null))&&
-        (period==='TERM_1'?['term1']:['term1','term2']).every(p=>attendanceKeys.every((k,i)=>row[p+'_'+k]>0||(row[p+'_attendance_mask']&(1<<i)))&&(row[p+'_attendance_exception']||attendanceKeys.reduce((n,k)=>n+row[p+'_'+k],0)===report.classroom[p+'_instructional_days'])))label='آمادهٔ قطعی‌سازی';
+        (period==='TERM_1'?['term1']:['term1','term2']).every(p=>report.classroom[p+'_instructional_days']!=null&&report.classroom[p==='term1'?'term1_deprivation_days':'deprivation_days']!=null&&attendanceKeys.every((k,i)=>row[p+'_'+k]>0||(row[p+'_attendance_mask']&(1<<i)))&&(row[p+'_attendance_exception']||attendanceKeys.reduce((n,k)=>n+row[p+'_'+k],0)===report.classroom[p+'_instructional_days'])))label='آمادهٔ قطعی‌سازی';
       readinessLabels.set(row.id,label);
     }
     academicLoadedKey=id+':'+period;

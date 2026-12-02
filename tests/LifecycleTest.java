@@ -19,6 +19,18 @@ public class LifecycleTest {
                             || !"".equals(enrollment.get("term2_remarks"))) {
                         throw new AssertionError("Existing enrollment remarks were not migrated");
                     }
+                    var classroom = Database.queryOne("SELECT * FROM classes WHERE id=1");
+                    if (((Number) classroom.get("term1_deprivation_days")).longValue() != 28
+                            || ((Number) classroom.get("deprivation_days")).longValue() != 56
+                            || !"Test".equals(classroom.get("name"))) throw new AssertionError("Class days migration lost data");
+                    Database.execute("UPDATE classes SET term1_deprivation_days=NULL, deprivation_days=NULL WHERE id=1");
+                    classroom = Database.queryOne("SELECT * FROM classes WHERE id=1");
+                    if (classroom.get("term1_deprivation_days") != null || classroom.get("deprivation_days") != null
+                            || !Database.queryList("PRAGMA foreign_key_check").isEmpty())
+                        throw new AssertionError("Class days migration did not preserve nullable fields and foreign keys");
+                    if (((Number) Database.queryOne("SELECT seq FROM sqlite_sequence WHERE name='classes'").get("seq")).longValue() != 100)
+                        throw new AssertionError("Class ID sequence not preserved");
+                    System.out.println("Optional class days migration passed");
                     testGradeBatch(port, client);
                     testReportTerms();
                 }
@@ -31,6 +43,7 @@ public class LifecycleTest {
                     Database.execute("INSERT INTO students (id, first_name, father_name) VALUES (1, 'Test', 'Parent')");
                     Database.execute("INSERT INTO student_memberships(id,student_id,asas_number) VALUES (1,1,'99999')");
                     Database.execute("INSERT INTO enrollments (id, membership_id, class_id) VALUES (1, 1, 1)");
+                    restoreLegacyClassDays();
                     Database.execute("ALTER TABLE enrollments DROP COLUMN term1_remarks");
                     Database.execute("ALTER TABLE enrollments DROP COLUMN term2_remarks");
                     Database.execute("ALTER TABLE users DROP COLUMN avatar_ref");
@@ -87,6 +100,28 @@ public class LifecycleTest {
             Main.stop();
             System.out.println("Lifecycle and network settings tests passed");
         } finally { Main.stop(); try(var paths=Files.walk(root)){ for(var p:paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(p); } }
+    }
+
+    private static void restoreLegacyClassDays() throws Exception {
+        // Recreate the schema from the previous release before restarting the server.
+        try (var conn = Database.connect(); var st = conn.createStatement()) {
+            st.execute("PRAGMA foreign_keys=OFF");
+            st.execute("PRAGMA legacy_alter_table=ON");
+            var ddl = (String) Database.queryList(conn, "SELECT sql FROM sqlite_schema WHERE name='classes'").getFirst().get("sql");
+            var objects = Database.queryList(conn, "SELECT sql FROM sqlite_schema WHERE tbl_name='classes' AND type IN ('trigger','index') AND sql IS NOT NULL");
+            st.execute("UPDATE classes SET term1_deprivation_days=28,deprivation_days=56 WHERE id=1");
+            String legacy = ddl.substring(ddl.indexOf('('))
+                .replace("deprivation_days INTEGER CHECK (deprivation_days IS NULL OR (typeof(deprivation_days) = 'integer' AND deprivation_days >= 0))",
+                    "deprivation_days INTEGER NOT NULL DEFAULT 56 CHECK (deprivation_days >= 0)")
+                .replace("term1_deprivation_days INTEGER CHECK (term1_deprivation_days IS NULL OR (typeof(term1_deprivation_days) = 'integer' AND term1_deprivation_days >= 0))",
+                    "term1_deprivation_days INTEGER NOT NULL DEFAULT 28 CHECK (typeof(term1_deprivation_days) = 'integer' AND term1_deprivation_days >= 0)");
+            st.execute("CREATE TABLE classes_legacy " + legacy);
+            st.execute("INSERT INTO classes_legacy SELECT * FROM classes");
+            st.execute("DROP TABLE classes");
+            st.execute("ALTER TABLE classes_legacy RENAME TO classes");
+            for (var object : objects) st.execute((String) object.get("sql"));
+            st.execute("UPDATE sqlite_sequence SET seq=100 WHERE name='classes'");
+        }
     }
 
     private static void testGradeBatch(int port, HttpClient client) throws Exception {
