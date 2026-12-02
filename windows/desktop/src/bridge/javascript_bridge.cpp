@@ -265,7 +265,7 @@ bool JavaScriptBridge::OnQuery(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame
         callback->Failure(403, "NATIVE_BRIDGE_FORBIDDEN");
         return true;
     }
-    if (persistent || request.length() > (report ? 4096 : 65536)) {
+    if (persistent || request.length() > (report ? 4096u : 65536u)) {
         callback->Failure(400, "INVALID_REQUEST");
         return true;
     }
@@ -282,10 +282,10 @@ bool JavaScriptBridge::OnQuery(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame
         }
         const auto token = std::to_string(query_id);
         if (shell && method == "theme.read") {
-            wchar_t value[16]{}; DWORD size = sizeof(value);
+            wchar_t themeValue[16]{}; DWORD size = sizeof(themeValue);
             const auto status = RegGetValueW(HKEY_CURRENT_USER, L"Software\\EduPixel\\Desktop", L"Theme",
-                RRF_RT_REG_SZ, nullptr, value, &size);
-            callback->Success(status == ERROR_SUCCESS ? CefString(value) : CefString("system"));
+                RRF_RT_REG_SZ, nullptr, themeValue, &size);
+            callback->Success(status == ERROR_SUCCESS ? CefString(themeValue) : CefString("system"));
             return true;
         }
         if (shell && method == "theme.write") {
