@@ -1430,20 +1430,50 @@
     function addStudentRow() { studentTable.container.dispatchEvent(new Event('ui-table:add')); }
     byId('studentEmptyAdd').addEventListener('click',addStudentRow);
     function openStudentProfile(id) { profileId = Number(id); navigate('student-profile'); }
+    // Presentation-only grouping; labels remain shared with the student records table.
+    const studentProfileIdentityGroups = [
+      ['asas_number','first_name_en','last_name_en','father_name_en','grandfather_name_en','birth_date','father_occupation','disability_type','father_tongue','father_education_level'],
+      ['electronic_tazkira_number','paper_tazkira_number',['paper_tazkira_volume','paper_tazkira_page','paper_tazkira_record'],'brother_name','paternal_uncle_name','paternal_cousin_name','orphan_type','mother_tongue'],
+      ['maternal_uncle_name','maternal_cousin_name','relative_phone','guardian_phone','permanent_residence','current_residence','blood_group','father_tazkira_number']
+    ];
+    const studentProfileAdmissionGroups = [
+      ['admission_year','admission_grade','admission_section'],
+      ['admission_type','admission_date'],
+      ['admission_letter_number','admission_authority']
+    ];
+    const studentProfileLabels = new Map(identityFields);
+    const detailValue = value => value == null || value === '' ? '—' : String(value);
+    function studentProfilePairs(row, group) {
+      return group.map(key => Array.isArray(key)
+        ? ['جلد، صفحه، شماره ثبت',key.map((field,index) => ['جلد','صفحه','شماره ثبت'][index]+': '+detailValue(row[field])).join(' · ')]
+        : [studentProfileLabels.get(key),row[key]]);
+    }
+    function createStudentDetailTable(pairs) {
+      const wrap=document.createElement('div');
+      wrap.className='ui-detail-table-wrap';
+      const table=document.createElement('table');
+      table.className='ui-table ui-detail-table';
+      for (const [label,value] of pairs) {
+        const group=table.createTBody(), th=document.createElement('th');
+        th.scope='rowgroup'; th.textContent=label;
+        group.insertRow().append(th);
+        const td=group.insertRow().insertCell();
+        td.dir='auto'; td.textContent=detailValue(value);
+      }
+      wrap.append(table);
+      return wrap;
+    }
     function renderStudentProfile() {
       const row = studentTable.rows.find(item=>item.id===profileId);
-      const head = byId('studentProfileIdentity'), details = byId('studentProfileDetails');
-      head.replaceChildren(); details.replaceChildren(); byId('membershipHistory').replaceChildren();
+      const head = byId('studentProfileIdentity'), details = byId('studentProfileDetails'), admission = byId('studentProfileAdmission');
+      head.replaceChildren(); details.replaceChildren(); admission.replaceChildren(); byId('membershipHistory').replaceChildren();
       if (!row) { head.textContent='دانش‌آموز یافت نشد.'; return; }
       const text = document.createElement('div'), name = document.createElement('h1'), family = document.createElement('p');
       name.textContent=[row.first_name,row.last_name].filter(Boolean).join(' ');
       family.textContent='نام پدر: '+(row.father_name||'—')+' · نام پدر بزرگ: '+(row.grandfather_name||'—');
       text.append(name,family); head.append(photoView(row.photo),text);
-      for (const [key,label] of identityFields.slice(5)) {
-        const titleRow=document.createElement('tr'), valueRow=document.createElement('tr'), th=document.createElement('th'), td=document.createElement('td');
-        th.scope='row'; th.textContent=label; td.dir='auto'; td.textContent=row[key]||'—';
-        titleRow.append(th); valueRow.append(td); details.append(titleRow,valueRow);
-      }
+      details.append(...studentProfileIdentityGroups.map(group=>createStudentDetailTable(studentProfilePairs(row,group))));
+      admission.append(...studentProfileAdmissionGroups.map(group=>createStudentDetailTable(studentProfilePairs(row,group))));
       renderMembershipHistory(row);
     }
     class ToolbarComponent {
@@ -2105,11 +2135,14 @@
         const registrations=[...enrollmentStore].flatMap(([cid,records])=>records.filter(record=>String(record.studentId)===String(student.id)&&(record.membershipNumber||1)===m.membershipNumber).map(record=>({classroom:classTable.rows.find(c=>c.id===cid),record}))).filter(e=>e.classroom).sort((a,b)=>String(academicYearTable.rows.find(y=>String(y.id)===String(a.classroom.yearId))?.name||'').localeCompare(String(academicYearTable.rows.find(y=>String(y.id)===String(b.classroom.yearId))?.name||'')));
         const first=registrations[0]?.classroom,year=academicYearTable.rows.find(y=>String(y.id)===String(first?.yearId));
         const born=solarDateKey(student.birth_date)==null?'':normalizeSolarDate(student.birth_date),admitted=solarDateKey(m.admission_date)==null?'':normalizeSolarDate(m.admission_date);let age='—';if(born&&admitted&&solarDateKey(born)!=null&&solarDateKey(admitted)!=null){const b=born.split('/'),a=admitted.split('/');const years=Number(a[0])-Number(b[0])-(a.slice(1).join('/')<b.slice(1).join('/')?1:0);if(years>=0)age=years.toLocaleString('fa-AF');}else if(born&&/^\d{4}$/.test(String(m.admission_year||'').replace(/[۰-۹٠-٩]/g,d=>String(d.charCodeAt(0)&15)))){const years=Number(String(m.admission_year).replace(/[۰-۹٠-٩]/g,d=>String(d.charCodeAt(0)&15)))-Number(born.slice(0,4));if(years>=0)age=years.toLocaleString('fa-AF')+' (تقریبی)';}
-        function detailTable(pairs){const wrap=document.createElement('div');wrap.className='ui-detail-table-wrap';const table=document.createElement('table');table.className='ui-table ui-detail-table';for(const [label,value] of pairs){const tr=table.insertRow(),th=document.createElement('th');th.scope='row';th.textContent=label;tr.append(th);const td=table.insertRow().insertCell();td.textContent=value==null||value===''?'—':value;}wrap.append(table);return wrap;}
-        section.append(detailTable([['نوع',m.admission_type],['تاریخ',m.admission_date],['سن',age],['صنف',m.admission_grade||first?.grade],['شعبه',m.admission_section||first?.group],['شماره مکتوب',m.admission_letter_number],['مرجع',m.admission_authority]]));
-        const sub=document.createElement('h4');sub.textContent='انفکاک';section.append(sub,detailTable([['تاریخ',m.withdrawal?.date],['شماره',m.withdrawal?.letter],['مرجع',m.withdrawal?.authority]]));
-        const heading=document.createElement('h4');heading.textContent='ثبت‌نام‌ها';section.append(heading);
-        const wrap=document.createElement('div');wrap.className='ui-detail-table-wrap';const table=document.createElement('table');table.className='ui-table';const tr=table.createTHead().insertRow();for(const label of ['صنف','سال تعلیمی']){const th=document.createElement('th');th.textContent=label;tr.append(th);}const body=table.createTBody();for(const {classroom:cls} of registrations){const row=body.insertRow();row.insertCell().textContent=cls.name;row.insertCell().textContent=academicYearTable.rows.find(y=>String(y.id)===String(cls.yearId))?.name||'—';}if(!registrations.length){const cell=body.insertRow().insertCell();cell.colSpan=2;cell.textContent='ثبت‌نامی وجود ندارد.';}wrap.append(table);section.append(wrap);root.append(section);
+        const grid=document.createElement('div');grid.className='ui-student-profile-grid';
+        function subgroup(label,content){
+          const block=document.createElement('section'),heading=document.createElement('h4');
+          heading.textContent=label;block.append(heading,content);grid.append(block);
+        }
+        subgroup('شمولیت',createStudentDetailTable([['سال',m.admission_year||year?.name],['نوع',m.admission_type],['تاریخ',m.admission_date],['سن',age],['صنف',m.admission_grade||first?.grade],['شعبه',m.admission_section||first?.group],['شماره مکتوب',m.admission_letter_number],['مرجع',m.admission_authority]]));
+        subgroup('انفکاک',createStudentDetailTable([['تاریخ',m.withdrawal?.date],['شماره',m.withdrawal?.letter],['مرجع',m.withdrawal?.authority]]));
+        const wrap=document.createElement('div');wrap.className='ui-detail-table-wrap';const table=document.createElement('table');table.className='ui-table ui-detail-table';const tr=table.createTHead().insertRow();for(const label of ['صنف','سال تعلیمی']){const th=document.createElement('th');th.scope='col';th.textContent=label;tr.append(th);}const body=table.createTBody();for(const {classroom:cls} of registrations){const row=body.insertRow();row.insertCell().textContent=cls.name;row.insertCell().textContent=academicYearTable.rows.find(y=>String(y.id)===String(cls.yearId))?.name||'—';}if(!registrations.length){const cell=body.insertRow().insertCell();cell.colSpan=2;cell.textContent='ثبت‌نامی وجود ندارد.';}wrap.append(table);subgroup('ثبت‌نام‌ها',wrap);section.append(grid);root.append(section);
       }
     }
     function openExistingPreview(path){window.open(new URL(path,location.origin).href,'_blank','noopener');}

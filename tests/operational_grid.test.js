@@ -261,3 +261,54 @@ test('record actions mount into existing toolbar components without creating a p
   actions[1][0].run();actions[1][1].run();
   assert.equal(edits,1);assert.equal(selections,1);
 });
+
+test('student profile groups cover every identity and admission field exactly once',()=>{
+  const fields=source.match(/    const identityFields = .*?;\n/)[0];
+  const layout=source.slice(source.indexOf('    const studentProfileIdentityGroups'),source.indexOf('    function createStudentDetailTable'));
+  const {identityFields,studentProfileIdentityGroups,studentProfileAdmissionGroups,studentProfilePairs}=vm.runInNewContext(fields+layout+'\n({identityFields,studentProfileIdentityGroups,studentProfileAdmissionGroups,studentProfilePairs})');
+  const actual=[...studentProfileIdentityGroups.flat(2),...studentProfileAdmissionGroups.flat()];
+  assert.deepEqual(actual.sort(),Array.from(identityFields.slice(5),([key])=>key).sort());
+  assert.deepEqual(Array.from(studentProfileIdentityGroups,group=>group.length),[10,8,8]);
+  assert.equal(studentProfileIdentityGroups[0][0],'asas_number');
+  assert.equal(studentProfileIdentityGroups[2][3],'guardian_phone');
+  assert.equal(studentProfileAdmissionGroups.flat().join(','),'admission_year,admission_grade,admission_section,admission_type,admission_date,admission_letter_number,admission_authority');
+  const documentFields=studentProfileIdentityGroups[1][2];
+  const [label,value]=studentProfilePairs({paper_tazkira_volume:0,paper_tazkira_record:'123'},[documentFields])[0];
+  assert.equal(label,'جلد، صفحه، شماره ثبت');
+  assert.equal(value,'جلد: 0 · صفحه: — · شماره ثبت: 123');
+});
+
+test('student profile renders all groups and history, clearing stale records when missing',()=>{
+  function element(tag){
+    return {tag,children:[],textContent:'',append(...nodes){this.children.push(...nodes)},
+      replaceChildren(...nodes){this.children=nodes;this.textContent=''},
+      createTBody(){const node=element('tbody');this.append(node);return node},
+      createTHead(){const node=element('thead');this.append(node);return node},
+      insertRow(){const node=element('tr');this.append(node);return node},
+      insertCell(){const node=element('td');this.append(node);return node}};
+  }
+  const ids=Object.fromEntries(['studentProfileIdentity','studentProfileDetails','studentProfileAdmission','membershipHistory'].map(id=>[id,element('div')]));
+  const student={id:7,first_name:'علی',father_name:'پدر',asas_number:100,admission_year:1405,membershipNumber:2,membershipHistory:[{membershipNumber:1,asas_number:99,withdrawal:{date:'1404/01/01'}}]};
+  const scope={document:{createElement:element},byId:id=>ids[id],photoView:()=>element('photo'),
+    studentTable:{rows:[student]},profileId:7,solarDateKey:()=>null,normalizeSolarDate:v=>v,
+    enrollmentStore:new Map([[4,[{studentId:7,membershipNumber:2}]]]),classTable:{rows:[{id:4,yearId:1,name:'صنف نهم',grade:9,group:'A'}]},academicYearTable:{rows:[{id:1,name:'1405'}]}};
+  const fields=source.match(/    const identityFields = .*?;\n/)[0];
+  const layout=source.slice(source.indexOf('    const studentProfileIdentityGroups'),source.indexOf('    class ToolbarComponent'));
+  const history=source.slice(source.indexOf('    function membershipSnapshot'),source.indexOf('    function openExistingPreview'));
+  const render=vm.runInNewContext(fields+layout+history+'\nrenderStudentProfile',scope);
+  render();
+  assert.equal(ids.studentProfileIdentity.children[0].tag,'photo');
+  assert.equal(ids.studentProfileIdentity.children[1].children[0].textContent,'علی');
+  assert.equal(ids.studentProfileDetails.children.length,3);
+  assert.equal(ids.studentProfileAdmission.children.length,3);
+  assert.equal(ids.membershipHistory.children.length,2);
+  for(const record of ids.membershipHistory.children){
+    assert.equal(record.children[1].className,'ui-student-profile-grid');
+    assert.deepEqual(record.children[1].children.map(group=>group.children[0].textContent),['شمولیت','انفکاک','ثبت‌نام‌ها']);
+  }
+  const registrationCell=ids.membershipHistory.children[1].children[1].children[2].children[1].children[0].children[1].children[0].children[0];
+  assert.equal(registrationCell.textContent,'صنف نهم');
+  scope.profileId=8;render();
+  assert.equal(ids.studentProfileIdentity.textContent,'دانش‌آموز یافت نشد.');
+  for(const id of ['studentProfileDetails','studentProfileAdmission','membershipHistory'])assert.equal(ids[id].children.length,0);
+});

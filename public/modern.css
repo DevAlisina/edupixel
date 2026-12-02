@@ -432,6 +432,25 @@
     .ui-detail-table td { min-height: calc(var(--ui-scale) * 44px); overflow-wrap: anywhere; }
     .ui-detail-table tr:last-child td { border-bottom: 0; }
     .ui-detail-table-wrap { border: 1px solid var(--table-line); }
+    /* Student profile only: retain the logical RTL groups as the viewport narrows. */
+    #student-profile-page { max-width: calc(var(--ui-scale) * 1440px); }
+    #student-profile-page .ui-student-profile-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      align-items: start;
+      gap: calc(var(--ui-scale) * 18px);
+      margin-top: calc(var(--ui-scale) * 12px);
+    }
+    #student-profile-page .ui-student-profile-grid > * { min-width: 0; }
+    #student-profile-page .ui-membership-section .ui-student-profile-grid h4 { margin-top: 0; }
+    #student-profile-page .ui-detail-table tbody:not(:last-child) tr:last-child td { border-bottom: 1px solid var(--table-line); }
+    @media (max-width: 1050px) {
+      #student-profile-page .ui-student-profile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 680px) {
+      #student-profile-page .ui-student-profile-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+
     @media (max-width: 560px) { .ui-operation-page--toolbar { padding-top: calc(var(--page-bar-height) + var(--toolbar-height) + calc(var(--ui-scale) * 24px)); } .ui-student-identity { gap: calc(var(--ui-scale) * 13px); } .ui-student-identity h1 { font-size: max(11px, calc(var(--ui-scale) * 19px)); } }
     .ui-workspace-caption { color: var(--muted); font-size: max(11px, calc(var(--ui-scale) * 13px)); }
     .ui-academic-table, .ui-table-scroll.is-editing .ui-academic-table { min-width: calc(var(--ui-scale) * 610px); }
