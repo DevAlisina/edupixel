@@ -123,3 +123,80 @@ test('Enter respects widget activation, IME composition and handled events',()=>
   assert.equal(g.key(0,1,'Enter').defaultPrevented,undefined);
   assert.equal(g.t.focused,undefined);
 });
+
+test('option providers and indexed label lookups are shared within a render',()=>{
+  const table=Object.create(EditableTable.prototype);
+  table.optionCache=new Map();
+  let calls=0;
+  const column={options:()=>{calls++;return [{value:1,label:'One'},{value:2,label:'Two'}]}};
+  assert.equal(table.optionLabel(column,'1'),'One');
+  assert.equal(table.optionLabel(column,2),'Two');
+  assert.equal(table.optionLabel(column,3),undefined);
+  assert.equal(calls,1);
+  table.optionCache.clear();
+  assert.equal(table.optionLabel(column,1),'One');
+  assert.equal(calls,2);
+});
+
+test('entering and leaving selection reuses rendered rows',()=>{
+  const table=Object.create(EditableTable.prototype);
+  table.rows=[{id:1}];table.renderedRows=table.rows;table.draft=null;
+  const attributes=new Map();
+  const element={setAttribute:(k,v)=>attributes.set(k,v),removeAttribute:k=>attributes.delete(k)};
+  table.selectionRows=new Map([['1',{id:1,element}]]);
+  table.container={classList:{toggle(){}}};
+  table.updateSelectionCount=()=>{};table.updateLayout=()=>{};
+  table.render=()=>assert.fail('selection must not rebuild rows');
+  assert.equal(table.beginSelection(()=>{}),true);
+  assert.equal(attributes.get('aria-selected'),'false');
+  table.toggleSelection(1);
+  assert.equal(attributes.get('aria-selected'),'true');
+  table.endSelection();
+  assert.equal(attributes.has('aria-selected'),false);
+});
+
+test('unchanged SVG geometry does not write a second path',()=>{
+  const table=grid();let writes=0;
+  table.gridPath.setAttribute=()=>writes++;
+  table.paintGridLines();table.paintGridLines();
+  assert.equal(writes,1);
+});
+
+test('student index is rebuilt only when the source array changes',()=>{
+  const start=source.indexOf('    let indexedStudentRows');
+  const end=source.indexOf('    const assignedSubjects',start);
+  const students={rows:[{id:1,first_name:'A',father_name:'B'}]};
+  const api=vm.runInNewContext(source.slice(start,end)+'\n({studentIndex,studentOptions,studentName})',{studentTable:students});
+  assert.equal(api.studentName(1),'A - B');
+  assert.equal(api.studentOptions(),api.studentOptions());
+  const first=api.studentIndex();
+  students.rows=[{id:1,first_name:'C'}];
+  assert.notEqual(api.studentIndex(),first);
+  assert.equal(api.studentOptions()[1].label,'C');
+});
+
+test('typing in a cell does not query layout or scan controls',()=>{
+  const table=Object.create(EditableTable.prototype);
+  const event={key:'a',get target(){assert.fail('ordinary typing should not inspect the grid');}};
+  table.onGridKey(event);
+});
+
+test('grade save prepares all requests once and retains original period after awaiting',async()=>{
+  const data=fs.readFileSync(require.resolve('../public/modern-data.js'),'utf8');
+  const start=data.indexOf('async function persistTable(');
+  const end=data.indexOf('\nasync function',start+1);
+  const marksTable={},term={value:'TERM_1'},requests=[];
+  let subjectCalls=0;
+  const ctx={marksTable,attendanceTable:{},term,classKey:()=>7,canEditTable:()=>true,
+    currentEnrollments:()=>[{id:1},{id:2}],assignedSubjects:()=>{subjectCalls++;return [{id:3}];},
+    assignmentRows:[{id:4,class_id:7,subject_id:3}],markStore:new Map(),annualExceptions:new Map(),
+    numberOrNull:v=>v==null||v===''?null:Number(v),periodKey:(id,period)=>id+':'+period,
+    modernApi:async(path,method,body)=>{requests.push(body);term.value='TERM_2';}};
+  const persist=vm.runInNewContext(data.slice(start,end)+'\npersistTable',ctx);
+  await persist(marksTable,[{id:3,student_1:'10',student_2:'20'}]);
+  assert.equal(subjectCalls,1);
+  assert.equal(JSON.stringify(requests),JSON.stringify([
+    {enrollment_id:1,term:'TERM_1',scores:{4:10}},
+    {enrollment_id:2,term:'TERM_1',scores:{4:20}}
+  ]));
+});

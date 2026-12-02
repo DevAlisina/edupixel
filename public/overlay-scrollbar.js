@@ -27,7 +27,7 @@
     return { max, inset, thumb, travel: Math.max(0, available - thumb) };
   }
 
-  function observe({selector = '[data-overlay-scroll]', label = axis =>
+  function observe({selector = '[data-overlay-scroll]', ignoreMutation = () => false, label = axis =>
     axis === 'vertical' ? 'Vertical scroll' : 'Horizontal scroll'} = {}) {
     const doc = global.document, root = doc.documentElement;
     if (!global.ResizeObserver || !global.MutationObserver || !global.matchMedia)
@@ -35,11 +35,14 @@
     const entries = new Map();
     const fine = global.matchMedia('(any-pointer: fine)');
     const forced = global.matchMedia('(forced-colors: active)');
-    let frame = 0, dirty = true, destroyed = false;
+    let frame = 0, dirty = true, fullUpdate = true, destroyed = false;
+    const scrollTargets = new Set();
 
-    function schedule(rescan = false) {
+    function schedule(rescan = false, scrollTarget = null) {
       if (destroyed) return;
       dirty ||= rescan;
+      if (scrollTarget) scrollTargets.add(scrollTarget);
+      else fullUpdate = true;
       if (!frame) frame = global.requestAnimationFrame(update);
     }
 
@@ -124,7 +127,7 @@
         // Native scroll is the sole source of truth, including RTL negative scrollLeft.
         if (vertical) el.scrollTop = value;
         else el.scrollLeft = entry.config.rtl ? value - metrics.max : value;
-        schedule();
+        schedule(false, el);
       }
       function stop() {
         drag = null;
@@ -230,8 +233,12 @@
         for (const el of selected) if (!entries.has(el)) mount(el);
         for (const entry of entries.values()) observeChildren(entry);
       }
+      const all = fullUpdate, targets = [...scrollTargets];
+      fullUpdate = false; scrollTargets.clear();
       for (const entry of entries.values()) {
-        const {el} = entry, config = eligible(el);
+        const {el} = entry;
+        if (!all && !targets.some(target => target === el || target.contains?.(el))) continue;
+        const config = eligible(el);
         if (!config) { if (entry.config) release(entry); continue; }
         entry.config = config;
         if (!el.id) {
@@ -241,7 +248,7 @@
         for (const [axis, enabled] of [['vertical', config.y], ['horizontal', config.x]]) {
           if (enabled) {
             const b = entry.bars[axis] ||= makeBar(entry, axis);
-            b.bar.setAttribute('aria-controls', el.id);
+            if (b.bar.getAttribute('aria-controls') !== el.id) b.bar.setAttribute('aria-controls', el.id);
             if (b.bar.parentElement !== config.host) config.host.append(b.bar);
           } else if (entry.bars[axis]) {
             entry.bars[axis].destroy(); delete entry.bars[axis];
@@ -251,7 +258,7 @@
         if (Object.values(entry.bars).some(b => global.getComputedStyle(b.bar).position !== 'fixed')) {
           release(entry); continue;
         }
-        el.setAttribute(MARK, '');
+        if (!el.hasAttribute(MARK)) el.setAttribute(MARK, '');
         const b = box(el, config.isRoot);
         const width = b.right - b.left, height = b.bottom - b.top;
         const hasX = config.x && el.scrollWidth > width;
@@ -277,11 +284,11 @@
           for (const b of Object.values(entry.bars)) b.scrolling(false);
         }, 550);
       }
-      schedule();
+      schedule(false, event.target === doc ? root : event.target);
     }
     const mutation = new global.MutationObserver(records => {
       if (records.some(r => {
-        if (r.target.closest?.('[' + BAR + ']') || r.attributeName === MARK) return false;
+        if (r.target.closest?.('[' + BAR + ']') || r.attributeName === MARK || ignoreMutation(r)) return false;
         if (r.type === 'childList') {
           const changed = [...r.addedNodes, ...r.removedNodes];
           return changed.some(n => !n.hasAttribute?.(BAR)) ||

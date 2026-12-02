@@ -271,6 +271,7 @@
 
       renderOptions() {
         this.panel.replaceChildren();
+        this.highlightedRow = null;
         this.rows = Array.from(this.native.options, (option, index) => {
           const row = document.createElement('div');
           row.className = 'ui-select-option';
@@ -346,6 +347,7 @@
 
       close() {
         this.panel.hidden = true;
+        if (this.rows) { this.panel.replaceChildren(); this.rows = null; this.highlightedRow = null; }
         this.button.setAttribute('aria-expanded', 'false');
         this.button.removeAttribute('aria-activedescendant');
         this.field.classList.remove('is-open');
@@ -372,7 +374,11 @@
       highlight(index) {
         if (!this.rows || !this.rows[index]) return;
         this.index = index;
-        this.rows.forEach((row, i) => row.classList.toggle('is-highlighted', index === i));
+        if (this.highlightedRow !== this.rows[index]) {
+          this.highlightedRow?.classList.remove('is-highlighted');
+          this.highlightedRow = this.rows[index];
+          this.highlightedRow.classList.add('is-highlighted');
+        }
         const row = this.rows[index];
         this.button.setAttribute('aria-activedescendant', row.id);
         if (row.offsetTop < this.panel.scrollTop) this.panel.scrollTop = row.offsetTop;
@@ -514,8 +520,8 @@
     class EditableTable {
       static instances = [];
 
-      constructor({ container, body, empty, actions, columns, rows = [], createRow, prepareCommit, validateRow, onCommit, onInvalid, onCancel, onRowOpen, rowLinkKey = 'first_name', rowLinkHash, fixedRows = false, pageSize = 0, appendGuard, appendAction, appendOnly = false }) {
-        Object.assign(this, { container, body, empty, actions, columns, rows, createRow, prepareCommit, validateRow, onCommit, onInvalid, onCancel, onRowOpen, rowLinkKey, rowLinkHash, fixedRows, pageSize, appendGuard, appendAction, appendOnly });
+      constructor({ container, body, empty, actions, columns, rows = [], createRow, prepareCommit, validateRow, prepareValidation, onCommit, onInvalid, onCancel, onRowOpen, rowLinkKey = 'first_name', rowLinkHash, fixedRows = false, pageSize = 0, appendGuard, appendAction, appendOnly = false }) {
+        Object.assign(this, { container, body, empty, actions, columns, rows, createRow, prepareCommit, validateRow, prepareValidation, onCommit, onInvalid, onCancel, onRowOpen, rowLinkKey, rowLinkHash, fixedRows, pageSize, appendGuard, appendAction, appendOnly });
         EditableTable.instances.push(this);
         this.draft = null;
         this.selection = null;
@@ -671,7 +677,8 @@
           }
           for (let y = bottom + rowSize; y <= height; y += rowSize) horizontal(y, 0, width);
         }
-        this.gridPath.setAttribute('d', paths.join(' '));
+        const path = paths.join(' ');
+        if (path !== this.lastGridPath) { this.gridPath.setAttribute('d', path); this.lastGridPath = path; }
       }
 
       get canAppendRows() { return !this.fixedRows && !this.selection && this.editScope == null && !this.saving; }
@@ -699,6 +706,7 @@
       }
 
       onGridKey(event) {
+        if (event.key !== 'Enter' && event.key !== 'Tab') return;
         if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.metaKey
             || !this.editing || this.saving || !modernReady || !canEditTable(this)) return;
         const cell = event.target.closest('td');
@@ -751,6 +759,7 @@
         this.draft.push(row);
         if (implicit) this.implicitRows.set(row, JSON.stringify(row));
         if (wasEditing) {
+          this.optionCache.clear();
           const tr = document.createElement('tr');
           this.columns.forEach(column => tr.append(this.makeCell(column, row, this.draft.length - 1)));
           this.body.append(tr);
@@ -764,7 +773,29 @@
       beginSelection(confirm, onEnd) {
         if (this.editing || this.selection || !this.rows.length) return false;
         this.selection = {ids: new Set(), confirm, onEnd};
-        this.render(); return true;
+        if (this.renderedRows !== this.rows) this.render(); else this.updateSelectionMode(); return true;
+      }
+      updateSelectionMode() {
+        this.container.classList.toggle('is-selecting', Boolean(this.selection));
+        for (const entry of this.selectionRows.values()) this.syncSelectionRow(entry);
+        this.updateSelectionCount();
+        this.updateLayout();
+      }
+      syncSelectionRow({id, element, link, cell}) {
+        if (this.selection) {
+          element.tabIndex = 0;
+          element.setAttribute('aria-selected', String(this.selection.ids.has(id)));
+          if (link && link.parentNode === cell) {
+            const content = document.createTextNode(link.textContent);
+            if (link.dir) {
+              const span = document.createElement('span'); span.dir = link.dir; span.append(content); cell.replaceChildren(span);
+            } else cell.replaceChildren(content);
+          }
+        } else {
+          element.removeAttribute('tabindex');
+          element.removeAttribute('aria-selected');
+          if (link && link.parentNode !== cell) cell.replaceChildren(link);
+        }
       }
       toggleSelection(id) {
         if (!this.selection) return;
@@ -784,7 +815,7 @@
       }
       endSelection() {
         if (!this.selection) return;
-        const callback = this.selection.onEnd; this.selection = null; this.render(); callback?.();
+        const callback = this.selection.onEnd; this.selection = null; if (this.renderedRows !== this.rows) this.render(); else this.updateSelectionMode(); callback?.();
       }
       static updateLayouts() {
         let anyVisible = false;
@@ -808,7 +839,15 @@
       }
 
       optionsFor(column) {
-        return typeof column.options === 'function' ? column.options() : (column.options || []);
+        if (!this.optionCache.has(column)) {
+          const options = typeof column.options === 'function' ? column.options() : (column.options || []);
+          this.optionCache.set(column, {options, labels: new Map(options.map(option => [String(option.value), option.label]))});
+        }
+        return this.optionCache.get(column).options;
+      }
+      optionLabel(column, value) {
+        this.optionsFor(column);
+        return this.optionCache.get(column).labels.get(String(value));
       }
 
       makeCell(column, row, index) {
@@ -817,7 +856,7 @@
         if (!this.editing || column.readonly || (column.key==='studentId' && row.id!=null) || (this.body.id==='studentTableBody'&&column.key==='asas_number'&&row.id!=null)) {
           const value = row[column.key];
           const label = column.type === 'select'
-            ? this.optionsFor(column).find(option => String(option.value) === String(value))?.label
+            ? this.optionLabel(column, value)
             : undefined;
           const text = value === '' || value == null ? '—' : (label ?? value);
           if (column.dir) {
@@ -883,8 +922,11 @@
       }
 
       render() {
+        if (this.saving && this.editing) return;
         this.clearEditors();
+        this.optionCache = new Map();
         const data = this.editing ? this.draft : this.rows;
+        this.renderedRows = this.editing ? null : this.rows;
         this.container.hidden = false;
         this.syncGridColumns();
         if (this.empty) this.empty.hidden = this.editing || data.length > 0;
@@ -900,22 +942,25 @@
             if (!this.editing && !column.renderCell) cell.title = cell.textContent;
             tr.append(cell);
           });
-          if (this.selection) {
-            tr.dataset.record = row.id; tr.tabIndex = 0; tr.setAttribute('aria-selected', String(this.selection.ids.has(row.id)));
-            this.selectionRows.set(String(row.id), {id: row.id, element: tr});
-          } else if (!this.editing && this.onRowOpen) {
+          if (!this.editing) {
             tr.dataset.record = row.id;
-            tr.addEventListener('click', event => { if (!event.target.closest('a,button,input')) this.onRowOpen(row); });
-            const cell = tr.cells[this.columns.findIndex(column => column.key === this.rowLinkKey)];
-            if (cell) {
-              const link = document.createElement('a');
-              link.className = 'ui-record-link'; link.href = this.rowLinkHash ? this.rowLinkHash(row) : '#student-profile/' + row.id;
-              link.textContent = cell.textContent;
-              const contentDirection = cell.firstElementChild?.getAttribute('dir');
-              if (contentDirection) link.dir = contentDirection;
-              link.addEventListener('click', event => { event.preventDefault(); this.onRowOpen(row); });
-              cell.replaceChildren(link);
+            const entry = {id: row.id, element: tr};
+            this.selectionRows.set(String(row.id), entry);
+            if (this.onRowOpen) {
+              tr.addEventListener('click', event => { if (!this.selection && !event.target.closest('a,button,input')) this.onRowOpen(row); });
+              const cell = tr.cells[this.columns.findIndex(column => column.key === this.rowLinkKey)];
+              if (cell) {
+                const link = document.createElement('a');
+                link.className = 'ui-record-link'; link.href = this.rowLinkHash ? this.rowLinkHash(row) : '#student-profile/' + row.id;
+                link.textContent = cell.textContent;
+                const contentDirection = cell.firstElementChild?.getAttribute('dir');
+                if (contentDirection) link.dir = contentDirection;
+                link.addEventListener('click', event => { event.preventDefault(); if (!this.selection) this.onRowOpen(row); });
+                cell.replaceChildren(link);
+                Object.assign(entry, {link, cell});
+              }
             }
+            this.syncSelectionRow(entry);
           }
           fragment.append(tr);
         });
@@ -928,25 +973,35 @@
 
       async commit() {
         if (!this.editing || this.saving || !modernReady) return;
-        let trimmed = false;
-        while (this.draft.length) {
-          const row = this.draft[this.draft.length - 1];
-          if (!this.implicitRows.has(row) || this.implicitRows.get(row) !== JSON.stringify(row)) break;
-          this.implicitRows.delete(row); this.draft.pop(); trimmed = true;
-        }
+        const beforeTrim = this.draft.length;
+        this.draft = this.draft.filter(row => {
+          if (!this.implicitRows.has(row) || this.implicitRows.get(row) !== JSON.stringify(row)) return true;
+          this.implicitRows.delete(row); return false;
+        });
+        const trimmed = this.draft.length !== beforeTrim;
         if (trimmed) {
           if (!this.draft.length) { this.cancel(); return; }
           this.render();
         }
-        const invalid = this.controls
-          .filter(({ index, column }) => column.required && !String(this.draft[index][column.key] ?? '').trim())
-          .map(entry => ({ ...entry }));
-        this.controls.forEach(entry => { if (entry.control.validity && !entry.control.validity.valid && !invalid.some(item=>item.control===entry.control)) invalid.push({...entry,message:entry.control.validationMessage}); });
+        const invalid = [], invalidControls = new Set(), controlsByRow = new Map();
+        const addInvalid = (entry, message) => {
+          if (!entry || invalidControls.has(entry.control)) return;
+          invalidControls.add(entry.control);
+          invalid.push({...entry, message});
+        };
+        for (const entry of this.controls) {
+          if (!controlsByRow.has(entry.index)) controlsByRow.set(entry.index, new Map());
+          controlsByRow.get(entry.index).set(entry.column.key, entry);
+          if (entry.column.required && !String(this.draft[entry.index][entry.column.key] ?? '').trim()) addInvalid(entry);
+        }
+        for (const entry of this.controls) {
+          if (entry.control.validity && !entry.control.validity.valid) addInvalid(entry, entry.control.validationMessage);
+        }
         if (this.validateRow) {
+          const validationContext = this.prepareValidation?.(this.draft);
           this.draft.forEach((row, index) => {
-            this.validateRow(row, index, this.draft).forEach(issue => {
-              const entry = this.controls.find(item => item.index === index && item.column.key === issue.key);
-              if (entry && !invalid.some(item => item.control === entry.control)) invalid.push({ ...entry, message: issue.message });
+            this.validateRow(row, index, this.draft, validationContext).forEach(issue => {
+              addInvalid(controlsByRow.get(index)?.get(issue.key), issue.message);
             });
           });
         }
@@ -967,11 +1022,15 @@
         });
         const scoped = this.editScope;
         this.saving = true;
+        SelectComponent.active?.close();
         this.actions.querySelectorAll('button').forEach(button=>button.disabled=true);
+        this.body.inert = true;
+        const enabled = [...this.body.querySelectorAll('input,button,select,textarea')].filter(control => !control.disabled);
+        enabled.forEach(control => control.disabled = true);
         try {
           await persistTable(this, cleaned);
           this.draft=null; this.editScope=null; this.implicitRows.clear();
-          await reloadModernData();
+          await refreshAfterTableSave(this);
           if(this===studentTable&&scoped!=null)openStudentProfile(scoped);
           else renderPage(readRoute());
           toast('اطلاعات ذخیره شد.');
@@ -979,19 +1038,28 @@
           toast(error.message);
         } finally {
           this.saving=false;
+          this.body.inert = false;
+          enabled.forEach(control => control.disabled = false);
           this.actions.querySelectorAll('button').forEach(button=>button.disabled=false);
         }
       }
 
       cancel() {
-        if (!this.editing) return;
+        if (!this.editing || this.saving) return;
         const scoped = this.editScope;
+        for (const row of this.draft) if (row.photoFile) URL.revokeObjectURL(row.photo);
         this.draft = null;
         this.editScope = null;
         this.implicitRows.clear();
         this.render();
         if (this.onCancel) this.onCancel(scoped);
       }
+    }
+
+    function countKeys(keys) {
+      const counts = new Map();
+      for (const key of keys) if (key) counts.set(key, (counts.get(key) || 0) + 1);
+      return counts;
     }
 
     function assignTableIds(rows) {
@@ -1255,9 +1323,10 @@
         { key: 'name', label: 'نام', type: 'text', required: true, maxLength: 120 }
       ],
       createRow: () => ({ id: null, name: '' }),
-      validateRow(row, index, rows) {
+      prepareValidation: rows => countKeys(rows.map(row => subjectNameKey(row.name))),
+      validateRow(row, index, rows, counts) {
         const key = subjectNameKey(row.name);
-        return key && rows.some((other, i) => i !== index && subjectNameKey(other.name) === key)
+        return key && counts.get(key) > 1
           ? [{ key: 'name', message: 'نام درس باید یکتا باشد؛ این درس بیش از یک بار وارد شده است.' }]
           : [];
       },
@@ -1312,10 +1381,11 @@
       picker.addEventListener('change', () => {
         const file = picker.files[0]; if (!file) return;
         if (!['image/png','image/jpeg'].includes(file.type) || file.size > 5*1024*1024) { toast('عکس باید JPG یا PNG و حداکثر ۵ مگابایت باشد.'); picker.value = ''; return; }
+        if (row.photoFile) URL.revokeObjectURL(row.photo);
         row.photoFile=file; row.photo = URL.createObjectURL(file);
         wrap.firstElementChild.replaceWith(photoView(row.photo,true)); remove.hidden = false;
       });
-      remove.addEventListener('click', () => { row.photo = row.photo_path || ''; row.photoFile=null; picker.value = ''; wrap.firstElementChild.replaceWith(photoView(row.photo,true)); remove.hidden = true; });
+      remove.addEventListener('click', () => { if (row.photoFile) URL.revokeObjectURL(row.photo); row.photo = row.photo_path || ''; row.photoFile=null; picker.value = ''; wrap.firstElementChild.replaceWith(photoView(row.photo,true)); remove.hidden = true; });
       wrap.append(preview,picker,remove); cell.append(wrap);
     }
     const identityFields = [["photo", "عکس"], ["first_name", "نام"], ["last_name", "نام خانوادگی"], ["father_name", "نام پدر"], ["grandfather_name", "نام پدر بزرگ"], ["first_name_en", "نام انگلیسی"], ["last_name_en", "نام خانوادگی انگلیسی"], ["father_name_en", "نام پدر انگلیسی"], ["grandfather_name_en", "نام پدر بزرگ انگلیسی"], ["father_occupation", "شغل پدر"], ["birth_date", "تاریخ تولد"], ["asas_number", "شناسه اساس"], ["admission_year", "سال شمولیت"], ["admission_grade", "صنف شمولیت"], ["admission_section", "شعبه شمولیت"], ["permanent_residence", "سکونت اصلی"], ["current_residence", "سکونت فعلی"], ["electronic_tazkira_number", "شناسه تذکره الکترونیک"], ["paper_tazkira_number", "شناسه تذکره کاغذی"], ["paper_tazkira_volume", "جلد تذکره کاغذی"], ["paper_tazkira_page", "صفحه تذکره کاغذی"], ["paper_tazkira_record", "ثبت تذکره کاغذی"], ["brother_name", "نام برادر"], ["paternal_uncle_name", "نام کاکا"], ["paternal_cousin_name", "نام پسر کاکا"], ["maternal_uncle_name", "نام ماما"], ["maternal_cousin_name", "نام پسر ماما"], ["relative_phone", "شماره تماس آشنایان"], ["blood_group", "گروه خون"], ["disability_type", "معلولیت"], ["orphan_type", "یتیم"], ["mother_tongue", "زبان مادری"], ["father_tongue", "زبان پدری"], ["father_tazkira_number", "شناسه تذکره پدر"], ["guardian_phone", "شماره تماس سرپرست"], ["admission_type", "نوع شمولیت"], ["admission_date", "تاریخ شمولیت"], ["admission_letter_number", "نمبر مکتوب شمولیت"], ["admission_authority", "مرجع شمولیت"], ["father_education_level", "درجه تحصیل پدر"]];
@@ -1331,16 +1401,22 @@
       if (key === 'admission_type' || key === 'blood_group') { column.type='select'; column.options=key==='admission_type'?admissionOptions:bloodOptions; }
       return column;
     });
+    const asasKey = value => String(value || '').trim().replace(/[۰-۹٠-٩]/g, digit => String(digit.charCodeAt(0)&15));
+    const studentAsasKeys = row => new Set([row.asas_number, ...(row.membershipHistory||[]).map(m=>m.asas_number)].map(asasKey));
     let profileId = null;
     const studentTable = new EditableTable({
       container: byId('studentTableContainer'), body: byId('studentTableBody'), empty: byId('studentEmpty'), actions: byId('studentTableActions'),
       columns: identityColumns, pageSize: 50, appendOnly: true,
       createRow: () => ({id:null, ...Object.fromEntries(identityFields.map(([key]) => [key,'']))}),
-      validateRow(row,index,rows) {
+      prepareValidation(rows) {
+        const editedIds = new Set(rows.map(row => row.id));
+        const others = studentTable.rows.filter(row => !editedIds.has(row.id));
+        return countKeys([...rows, ...others].flatMap(row => [...studentAsasKeys(row)]));
+      },
+      validateRow(row,index,rows,counts) {
         const issues = [];
-        const asas = value => String(value || '').trim().replace(/[۰-۹٠-٩]/g, digit => String(digit.charCodeAt(0)&15));
-        const duplicates = [...rows.filter((_,i)=>i!==index), ...(studentTable.editScope != null ? studentTable.rows.filter(other=>other.id!==row.id) : [])];
-        if (asas(row.asas_number) && duplicates.some(other=>[other.asas_number,...(other.membershipHistory||[]).map(m=>m.asas_number)].some(n=>asas(n)===asas(row.asas_number)))) issues.push({key:'asas_number',message:'شناسه اساس باید یکتا باشد.'});
+        const key = asasKey(row.asas_number);
+        if (key && counts.get(key) > 1) issues.push({key:'asas_number',message:'شناسه اساس باید یکتا باشد.'});
         for (const key of ['birth_date','admission_date']) if (row[key] && solarDateKey(row[key])===null) issues.push({key,message:'تاریخ شمسی معتبر وارد کنید.'});
         if (row.admission_year && (integerValue(row.admission_year) === null || String(row.admission_year).length!==4)) issues.push({key:'admission_year',message:'سال شمولیت باید چهار رقم باشد.'});
         return issues;
@@ -1671,11 +1747,23 @@
     const currentEnrollments = () => enrollmentStore.get(classKey()) || [];
     const periodName = period => period === 'TERM_1' ? 'چهار و نیم ماه' : 'سالانه';
     const periodKey = (id, period = term.value) => `${id}:${period}`;
+    let indexedStudentRows, studentsById, cachedStudentOptions;
+    function studentIndex() {
+      if (indexedStudentRows !== studentTable.rows) {
+        indexedStudentRows = studentTable.rows;
+        studentsById = new Map(indexedStudentRows.map(row => [String(row.id), row]));
+        cachedStudentOptions = null;
+      }
+      return studentsById;
+    }
     const studentName = (id, full = false) => {
-      const row = studentTable.rows.find(item => String(item.id) === String(id));
+      const row = studentIndex().get(String(id));
       return row ? [row.first_name, ...(full ? [row.last_name] : []), row.father_name, ...(full ? [row.grandfather_name] : [])].filter(Boolean).join(' - ') : '—';
     };
-    const studentOptions = () => [{value:'',label:'انتخاب دانش‌آموز'}, ...studentTable.rows.map(row => ({value:String(row.id),label:studentName(row.id,true)}))];
+    const studentOptions = () => {
+      studentIndex();
+      return cachedStudentOptions ||= [{value:'',label:'انتخاب دانش‌آموز'}, ...indexedStudentRows.map(row => ({value:String(row.id),label:studentName(row.id,true)}))];
+    };
     const assignedSubjects = () => {
       const assigned = classSubjectAssignments.records.get(classKey());
       return subjectTable.rows.filter(row => assigned?.has(row.id)&&canWriteSubject(classKey(),row.id)).sort((a,b)=>(classSubjectAssignments.orders.get(classKey())?.get(a.id)??0)-(classSubjectAssignments.orders.get(classKey())?.get(b.id)??0)||a.id-b.id);
@@ -1702,23 +1790,31 @@
     ];
     const tableElements = prefix => ({container:byId(prefix+'Container'),body:byId(prefix+'Body'),empty:byId(prefix+'Empty'),actions:byId(prefix+'Actions')});
     const academicInvalid = (column,index,message) => toast(message || column.label+' را در ردیف '+(index+1).toLocaleString('fa-AF')+' بررسی کنید.');
-    const enrollmentValidate = (row,index,rows) => {
-      const issues = [];
-      if (row.studentId && !studentTable.rows.some(student=>String(student.id)===String(row.studentId))) issues.push({key:'studentId',message:'یک دانش‌آموز ثبت‌شده را انتخاب کنید.'});
-      const other = [...rows.filter((_,i)=>i!==index), ...currentEnrollments().filter(item=>!rows.some(r=>r.id===item.id))];
-      if (row.studentId && other.some(item=>String(item.studentId)===String(row.studentId))) issues.push({key:'studentId',message:'این دانش‌آموز قبلاً در این کلاس ثبت‌نام شده است.'});
-      if (row.studentId && [...enrollmentStore.entries()].some(([id,records])=>id!==classKey() && classTable.rows.find(c=>c.id===id)?.yearId===selectedClass()?.yearId && records.some(record=>String(record.studentId)===String(row.studentId)))) issues.push({key:'studentId',message:'این دانش‌آموز در همین سال تعلیمی در کلاس دیگری ثبت‌نام شده است.'});
-      const previous = currentEnrollments().find(item=>item.id===row.id);
-      if (previous && String(previous.studentId)!==String(row.studentId) && (Object.values(previous.finalized||{}).some(Boolean) || ['TERM_1','TERM_2'].some(p=>attendanceStore.has(periodKey(row.id,p))||markStore.has(periodKey(row.id,p))))) issues.push({key:'studentId',message:'این ثبت‌نام دارای سوابق است؛ تغییر دانش‌آموز امکان‌پذیر نیست.'});
+    function prepareEnrollmentValidation(rows) {
+      const current = currentEnrollments(), classId = classKey(), yearId = selectedClass()?.yearId;
+      const draftIds = new Set(rows.map(row=>row.id));
+      const sameClass = countKeys([...rows, ...current.filter(row=>!draftIds.has(row.id))].map(row=>String(row.studentId)));
+      const classesInYear = new Set(classTable.rows.filter(row=>row.yearId===yearId && row.id!==classId).map(row=>row.id));
+      const otherClass = new Set();
+      for (const id of classesInYear) for (const row of enrollmentStore.get(id)||[]) otherClass.add(String(row.studentId));
+      return {sameClass, otherClass, previous: new Map(current.map(row=>[row.id,row])), students:studentIndex()};
+    }
+    const enrollmentValidate = (row,index,rows,context) => {
+      const issues = [], id=String(row.studentId);
+      if (row.studentId && !context.students.has(id)) issues.push({key:'studentId',message:'یک دانش‌آموز ثبت‌شده را انتخاب کنید.'});
+      if (row.studentId && context.sameClass.get(id)>1) issues.push({key:'studentId',message:'این دانش‌آموز قبلاً در این کلاس ثبت‌نام شده است.'});
+      if (row.studentId && context.otherClass.has(id)) issues.push({key:'studentId',message:'این دانش‌آموز در همین سال تعلیمی در کلاس دیگری ثبت‌نام شده است.'});
+      const previous = context.previous.get(row.id);
+      if (previous && String(previous.studentId)!==id && (Object.values(previous.finalized||{}).some(Boolean) || ['TERM_1','TERM_2'].some(p=>attendanceStore.has(periodKey(row.id,p))||markStore.has(periodKey(row.id,p))))) issues.push({key:'studentId',message:'این ثبت‌نام دارای سوابق است؛ تغییر دانش‌آموز امکان‌پذیر نیست.'});
       return issues;
     };
     const enrollmentTable = new EditableTable({...tableElements('enrollment'),columns:enrollmentColumns,appendGuard:canAppendEnrollment,
       rowLinkKey:'studentId',rowLinkHash:row=>'#enrollment-profile/'+row.id,onRowOpen:row=>{enrollmentProfileId=row.id; navigate('enrollment-profile');},
-      createRow:()=>({id:null,studentId:'',finalized:{},term1_remarks:'',term2_remarks:''}),validateRow:enrollmentValidate,onInvalid:academicInvalid,
+      createRow:()=>({id:null,studentId:'',finalized:{},term1_remarks:'',term2_remarks:''}),validateRow:enrollmentValidate,prepareValidation:prepareEnrollmentValidation,onInvalid:academicInvalid,
       prepareCommit:rows=>rows.map(row=>({...row,id:row.id ?? ++nextEnrollmentId,membershipNumber:row.membershipNumber??(studentTable.rows.find(st=>String(st.id)===String(row.studentId))?.membershipNumber||1)})),
       onCommit(rows){enrollmentStore.set(classKey(),rows);toast('ثبت‌نام‌ها ذخیره شدند.');},onCancel(){refreshEnrollmentToolbar();}
     });
-    const enrollmentProfileTable = new EditableTable({...tableElements('enrollmentProfile'),columns:enrollmentColumns,fixedRows:true,createRow:()=>({}),validateRow:enrollmentValidate,onInvalid:academicInvalid,
+    const enrollmentProfileTable = new EditableTable({...tableElements('enrollmentProfile'),columns:enrollmentColumns,fixedRows:true,createRow:()=>({}),validateRow:enrollmentValidate,prepareValidation:prepareEnrollmentValidation,onInvalid:academicInvalid,
       onCommit(rows){enrollmentStore.set(classKey(),currentEnrollments().map(record=>record.id===enrollmentProfileId ? rows[0] : record));toast('ثبت‌نام به‌روزرسانی شد.');}
     });
     const enrollmentToolbar = new ToolbarComponent(byId('enrollmentToolbar'));
@@ -1793,7 +1889,7 @@
     function annualExceptionCell(cell,row,editing,index){
       exceptionCell(cell,row,editing);
       const button=cell.querySelector('button');
-      button.addEventListener('click',()=>{for(const entry of marksTable.controls.filter(e=>e.index===index&&e.column.key.startsWith('subject_')))entry.control.max=row.exception?100:60;});
+      button.addEventListener('click',()=>{for(const input of cell.parentElement.querySelectorAll('input[type=number]'))input.max=row.exception?100:60;});
     }
     const marksTable=new EditableTable({...tableElements('marks'),columns:[],fixedRows:true,createRow:()=>({}),onInvalid:academicInvalid,
       onCommit(rows){const annual=term.value==='TERM_2';for(const record of currentEnrollments()){
@@ -1815,10 +1911,14 @@
     function updateMarksTable(){
       if(marksTable.editing)return;
       const records=currentEnrollments(),subjects=assignedSubjects(),annual=term.value==='TERM_2';
+      const previousRows=marksTable.rows, previousColumns=marksTable.columns;
       if(annual){marksTable.columns=[{key:'student',label:'دانش‌آموز',readonly:true},...subjects.map(subject=>({key:'subject_'+subject.id,label:subject.name,type:'number',min:0,max:60,step:'any',dir:'ltr'})),{key:'exception',label:'استثنا',renderCell:annualExceptionCell}];
         marksTable.rows=records.length&&subjects.length?records.map(record=>({id:record.id,student:studentName(record.studentId),exception:!!annualExceptions.get(record.id),...Object.fromEntries(subjects.map(subject=>['subject_'+subject.id,markStore.get(periodKey(record.id))?.[subject.id]??'']))})):[];
       }else{marksTable.columns=[{key:'subject',label:'درس',readonly:true},...records.map(record=>({key:'student_'+record.id,label:studentName(record.studentId),type:'number',min:0,max:40,step:'any',dir:'ltr'}))];
         marksTable.rows=records.length&&subjects.length?subjects.map(subject=>({id:subject.id,subject:subject.name,...Object.fromEntries(records.map(record=>['student_'+record.id,markStore.get(periodKey(record.id))?.[subject.id]??'']))})):[];}
+      const sameColumns=previousColumns.length===marksTable.columns.length&&previousColumns.every((c,i)=>c.key===marksTable.columns[i].key&&c.label===marksTable.columns[i].label);
+      const sameRows=previousRows.length===marksTable.rows.length&&previousRows.every((row,i)=>Object.keys(row).length===Object.keys(marksTable.rows[i]).length&&Object.keys(row).every(key=>row[key]===marksTable.rows[i][key]));
+      if(sameColumns&&sameRows&&marksTable.renderedRows===previousRows){marksTable.rows=previousRows;marksTable.columns=previousColumns;return;}
       const tr=document.createElement('tr');for(const [index,column] of marksTable.columns.entries()){const th=document.createElement('th');th.scope='col';if(index===0&&!annual){th.className='ui-marks-corner';th.innerHTML='<span>نمره</span><span>درس</span>';}else th.textContent=column.label;tr.append(th);}
       byId('marksHead').replaceChildren(tr);marksTable.render();
     }
@@ -2234,14 +2334,11 @@
       const page = pages[destination];
       if (!page) return;
       const hash = destination === 'student-profile' ? page.hash + '/' + profileId : destination === 'enrollment-profile' ? page.hash + '/' + enrollmentProfileId : page.hash;
-      if (location.hash === hash) renderPage(destination, true);
-      else {
-        location.hash = hash;
-        renderPage(destination, true);
-      }
+      if (location.hash !== hash) location.hash = hash;
+      showModernRoute(true);
     }
     const readRoute = () => { const enrollmentMatch = location.hash.match(/^#enrollment-profile\/(\d+)$/); if (enrollmentMatch) { enrollmentProfileId=Number(enrollmentMatch[1]); return 'enrollment-profile'; } const match = location.hash.match(/^#student-profile\/(\d+)$/); if (match) { profileId=Number(match[1]); return 'student-profile'; } return Object.keys(pages).find(id => pages[id].hash === location.hash) || 'dashboard'; };
-    window.addEventListener('hashchange', () => {if(modernReady)showModernRoute();});
+    window.addEventListener('hashchange', () => {if(modernReady && location.hash !== renderedModernHash)showModernRoute();});
     byId('workspaceHomeLink').addEventListener('click', event => {
       event.preventDefault();
       navigate('dashboard');

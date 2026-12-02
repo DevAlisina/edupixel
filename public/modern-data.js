@@ -1,7 +1,7 @@
 'use strict';
 
 let modernReady=false, modernAccount=null, academicToken=0, academicLoadedKey=null;
-let assignmentRows=[];
+let assignmentRows=[], renderedModernHash=null;
 const readinessLabels=new Map();
 const admissionCodes={NEW_ADMISSION:'جدیدالشمول',PLACEMENT:'سویه',IMMIGRANT:'مهاجر',READMISSION:'شمولیت مجدد',TRANSFER_IN:'نقل مکان'};
 const statuses={REGISTERED:'ثبت‌نام شده',SUCCESSFUL:'موفق',NEEDS_MORE_EFFORT:'تلاش بیشتر',EXCUSED:'معذرتی',ABSENT:'غایب',DEPRIVED:'محروم',PROMOTED:'ارتقا صنف',CONDITIONAL:'مشروط',REPEAT_CLASS:'تکرار صنف',TRANSFERRED_OUT:'سه پارچه'};
@@ -102,7 +102,8 @@ async function reloadModernData(){
   academicYearTable.rows=safeArray(years).map(y=>({...y,startDate:solarDisplay(y.start_date),endDate:solarDisplay(y.end_date)}));
   studentTable.rows=safeArray(students).map(mapStudent);
   managedUsers.splice(0,managedUsers.length,...safeArray(users).map(u=>({...u,status:u.is_active?'فعال':'غیرفعال',created:solarDisplay(u.created_at),updated:solarDisplay(u.updated_at)})));
-  teacherTable.rows=safeArray(teachers).map(t=>({...t,fullName:t.full_name,username:t.username||managedUsers.find(u=>u.id===t.user_id)?.username||''}));
+  const usersById=new Map(managedUsers.map(u=>[u.id,u]));
+  teacherTable.rows=safeArray(teachers).map(t=>({...t,fullName:t.full_name,username:t.username||usersById.get(t.user_id)?.username||''}));
   assignmentRows=safeArray(assignments);
   if(!admin){
     const teachersById=new Map();
@@ -130,6 +131,20 @@ async function reloadModernData(){
     await modernHost.sync();
     await refreshAcademicData(false);
   }
+}
+
+async function refreshAfterTableSave(table){
+  // These mutations affect academic records, not application settings or account data.
+  const academic = [attendanceTable, marksTable, enrollmentTable, enrollmentProfileTable].includes(table);
+  if (!academic && table !== studentTable) return reloadModernData();
+  academicLoadedKey = null;
+  ++academicToken;
+  const [enrollments, students] = await Promise.all([
+    modernApi('/api/enrollments'), table === studentTable ? modernApi('/api/students') : null
+  ]);
+  mapEnrollments(safeArray(enrollments));
+  if (students !== null) studentTable.rows = safeArray(students).map(mapStudent);
+  if (classKey()) await refreshAcademicData(false);
 }
 
 function canWriteSubject(classId,subjectId){
@@ -189,13 +204,25 @@ async function refreshAcademicData(draw=true){
       readinessLabels.set(row.id,label);
     }
     academicLoadedKey=id+':'+period;
-    if(draw&&['enrollments','enrollment-profile','attendance','grades'].includes(readRoute()))prepareAcademicPage(readRoute());
+    if(draw){
+      const route=readRoute();
+      if(route==='grades')updateMarksTable();
+      else if(route==='enrollments'||route==='enrollment-profile'){
+        const table=route==='enrollments'?enrollmentTable:enrollmentProfileTable;
+        const column=table.columns.findIndex(c=>c.key==='readiness');
+        if(!table.editing&&column>=0)for(const {id,element} of table.selectionRows.values()){
+          const cell=element.cells[column], label=readinessLabels.get(id)||'در حال بررسی';
+          if(cell&&cell.textContent!==label)cell.textContent=label;
+        }
+      }
+    }
   }catch(error){toast(error.message);}
 }
 
-async function showModernRoute(){
+async function showModernRoute(moveFocus=false){
+  renderedModernHash=location.hash;
   const destination=readRoute();
-  renderPage(destination);
+  renderPage(destination,moveFocus);
   if(['enrollments','enrollment-profile','attendance','grades'].includes(destination))await refreshAcademicData();
 }
 
@@ -212,32 +239,37 @@ function studentPayload(row){
 
 async function persistTable(table,rows){
   if(!canEditTable(table))throw new Error('دسترسی مجاز نیست یا اطلاعات هنوز دریافت نشده است.');
+  const period=term.value, classId=classKey();
   if(table===attendanceTable){
     const old=new Map(table.rows.map(r=>[r.id,r]));
     for(const row of rows){
       const before=old.get(row.id);
       if(before&&[...attendanceKeys,'exception'].every(k=>str(before[k])===str(row[k])))continue;
-      await modernApi('/api/enrollments/'+row.id+'/attendance','PATCH',{term:term.value,exception:!!row.exception,...Object.fromEntries(attendanceKeys.map(k=>[k,numberOrNull(row[k])]))});
+      await modernApi('/api/enrollments/'+row.id+'/attendance','PATCH',{term:period,exception:!!row.exception,...Object.fromEntries(attendanceKeys.map(k=>[k,numberOrNull(row[k])]))});
     }
     return;
   }
   if(table===marksTable){
-    const annual=term.value==='TERM_2';
-    for(const record of currentEnrollments()){
-      const scores={},oldScores=markStore.get(periodKey(record.id))||{};
-      const row=annual?rows.find(r=>r.id===record.id):null;
+    const annual=period==='TERM_2', subjects=assignedSubjects(), records=currentEnrollments();
+    const byId=new Map(rows.map(row=>[row.id,row]));
+    const assignments=new Map(assignmentRows.filter(a=>a.class_id===classId).map(a=>[a.subject_id,a]));
+    const requests=[];
+    for(const record of records){
+      const scores={},oldScores=markStore.get(periodKey(record.id,period))||{};
+      const row=annual?byId.get(record.id):null;
       if(annual&&!row)continue;
       const exception=annual?!!row.exception:false,changedException=annual&&exception!==!!annualExceptions.get(record.id);
-      for(const subject of assignedSubjects()){
-        const assignment=assignmentRows.find(a=>a.class_id===classKey()&&a.subject_id===subject.id);
+      for(const subject of subjects){
+        const assignment=assignments.get(subject.id);
         if(!assignment)continue;
-        const raw=annual?row['subject_'+subject.id]:rows.find(r=>r.id===subject.id)?.['student_'+record.id];
+        const raw=annual?row['subject_'+subject.id]:byId.get(subject.id)?.['student_'+record.id];
         const next=numberOrNull(raw);
         if(next!==numberOrNull(oldScores[subject.id])||changedException)scores[assignment.id]=next;
       }
       if(!Object.keys(scores).length)continue;
-      await modernApi('/api/grades/batch','POST',{enrollment_id:record.id,term:term.value,scores,...(annual?{annual_exception:exception}:{})});
+      requests.push({enrollment_id:record.id,term:period,scores,...(annual?{annual_exception:exception}:{})});
     }
+    for(const request of requests)await modernApi('/api/grades/batch','POST',request);
     return;
   }
   const config=table===teacherTable?['teachers',r=>({full_name:r.fullName,user_id:managedUsers.find(u=>u.username===r.username)?.id??null})]:
@@ -245,7 +277,7 @@ async function persistTable(table,rows){
     table===classTable?['classes',r=>Object.fromEntries(Object.entries(classFields).map(([key,field])=>[field,key==='grade'?String(integerValue(r[key])):classNumberKeys.has(key)?numberOrNull(r[key]):str(r[key])]))]:
     table===subjectTable?['subjects',r=>({name:r.name})]:
     table===studentTable?['students',studentPayload]:
-    table===enrollmentTable||table===enrollmentProfileTable?['enrollments',r=>({membership_id:r.membership_id??studentTable.rows.find(s=>String(s.id)===String(r.studentId))?.membership_id,class_id:classKey(),term1_remarks:r.term1_remarks||'',term2_remarks:r.term2_remarks||''})]:null;
+    table===enrollmentTable||table===enrollmentProfileTable?['enrollments',r=>({membership_id:r.membership_id??studentIndex().get(String(r.studentId))?.membership_id,class_id:classId,term1_remarks:r.term1_remarks||'',term2_remarks:r.term2_remarks||''})]:null;
   if(!config)throw new Error('جدول قابل ذخیره نیست.');
   const [resource,payload]=config,old=new Map(table.rows.map(r=>[r.id,r]));
   if(table===studentTable&&rows.length>1&&rows.every(r=>r.id==null&&!r.photoFile)){
@@ -254,7 +286,8 @@ async function persistTable(table,rows){
   for(const [index,row] of rows.entries()){
     const previous=old.get(row.id),body=payload(row);
     if(resource==='enrollments'&&previous)body.membership_id=previous.membership_id;
-    const dirty=!previous||Object.entries(body).some(([k,v])=>v!==payload(previous)[k]);
+    const previousBody=previous?payload(previous):null;
+    const dirty=!previousBody||Object.entries(body).some(([k,v])=>v!==previousBody[k]);
     let saved;
     if(dirty){
       saved=await modernApi('/api/'+resource+(row.id!=null?'/'+row.id:''),row.id!=null?'PATCH':'POST',body);
