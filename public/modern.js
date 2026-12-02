@@ -1829,6 +1829,7 @@
       document.title = pages[destination].title;
       if (typeof modernHost !== 'undefined') modernHost.sync(destination);
       window.scrollTo(0, 0);
+      document.body.scrollTop = 0;
       if (moveFocus) {
         const heading = pages[destination].element.querySelector('h1') || pages[destination].element;
         heading.setAttribute('tabindex', '-1');

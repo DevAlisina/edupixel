@@ -20,6 +20,12 @@
         close: icon('<path d="m5 5 14 14M19 5 5 19"/>')
     };
     const styles = `__SHELL_CSS__`;
+    const fontData = '__SHELL_FONT__';
+    if (fontData) {
+        const font = new FontFace('Vazirmatn', 'url(data:font/ttf;base64,' + fontData + ')', {weight:'100 900'});
+        document.fonts.add(font);
+        font.load().then(() => reportLayout()).catch(() => {});
+    }
     const layout = `
       <header dir="rtl">
         <div class="titlebar">
@@ -98,8 +104,12 @@
             }
         });
         document.addEventListener('pointerdown', outside, true);
+        shadow.addEventListener('pointerdown', event => {
+            if (!event.target.closest('.menu, .search')) closePopups();
+        }, true);
+        window.addEventListener('blur', () => closePopups());
         document.addEventListener('keydown', keydown, true);
-        window.addEventListener('resize', () => { refreshWindow(); reportLayout(); });
+        window.addEventListener('resize', () => { closePopups(); refreshWindow(); reportLayout(); });
         refreshWindow();
     }
     let lastLayout = '';
@@ -112,7 +122,7 @@
         const serialized = JSON.stringify(layout);
         if (serialized === lastLayout) return;
         lastLayout = serialized;
-        request('shell.layout', layout).catch(() => { lastLayout = ''; });
+        request('shell.layout', layout).catch(() => { if (lastLayout === serialized) lastLayout = ''; });
     }
     const media = matchMedia('(prefers-color-scheme: dark)');
     function setActivation(value) {
@@ -137,23 +147,29 @@
             button.setAttribute('aria-label', button.title);
         }).catch(() => {});
     }
-    function closePopups() {
+    function closePopups(report = true) {
         if (!shadow) return;
         ++searchSequence;
         byId('results').hidden = true;
         byId('search').classList.remove('open');
-        shadow.querySelectorAll('.menu-panel').forEach(panel => { panel.hidden = true; });
-        shadow.querySelectorAll('.menu-button').forEach(button => button.setAttribute('aria-expanded', 'false'));
-        reportLayout();
+        closeMenus(report);
+    }
+    function closeMenus(report = true) {
+        if (!shadow) return;
+        shadow.querySelectorAll('.menu').forEach(wrapper => {
+            wrapper.querySelector('.menu-panel').hidden = true;
+            wrapper.querySelector('.menu-button').setAttribute('aria-expanded', 'false');
+        });
+        if (report) reportLayout();
     }
     function outside(event) {
         if (root && !event.composedPath().includes(root)) closePopups();
     }
     function keydown(event) {
         if (!shadow) return;
-        if (event.key === 'Escape' && shadow.activeElement) {
+        if (event.key === 'Escape') {
             closePopups();
-            shadow.activeElement.blur();
+            shadow.activeElement?.blur();
         }
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !byId('search').hidden) {
             if (blocked) return;
@@ -190,13 +206,44 @@
                 child.addEventListener('click', () => invoke(item.id));
                 panel.append(child);
             }
-            button.addEventListener('click', () => {
-                const opening = panel.hidden;
-                closePopups();
-                panel.hidden = !opening;
-                button.setAttribute('aria-expanded', String(opening));
-                if (opening && panel.getBoundingClientRect().left < 0) panel.style.right = 'auto', panel.style.left = '0';
+            const open = () => {
+                if (blocked || !panel.hidden) return;
+                closePopups(false);
+                panel.style.left = '';
+                panel.style.right = '';
+                panel.hidden = false;
+                button.setAttribute('aria-expanded', 'true');
+                if (panel.getBoundingClientRect().left < 0) {
+                    panel.style.right = 'auto';
+                    panel.style.left = '0';
+                }
                 reportLayout();
+            };
+            let mouse = false;
+            wrapper.addEventListener('pointerenter', event => {
+                if (event.pointerType === 'mouse') { mouse = true; open(); }
+            });
+            wrapper.addEventListener('pointerleave', event => {
+                if (event.pointerType === 'mouse') {
+                    mouse = false;
+                    if (!panel.hidden) closeMenus();
+                }
+            });
+            button.addEventListener('pointerdown', event => { mouse = event.pointerType === 'mouse'; });
+            button.addEventListener('click', event => {
+                if (event.detail && mouse) open();
+                else if (panel.hidden) open();
+                else closeMenus();
+            });
+            button.addEventListener('keydown', event => {
+                if (event.key === 'ArrowDown') {
+                    event.preventDefault();
+                    open();
+                    panel.querySelector('button:not(:disabled)')?.focus();
+                }
+            });
+            wrapper.addEventListener('focusout', event => {
+                if (!mouse && !wrapper.contains(event.relatedTarget) && !panel.hidden) closeMenus();
             });
             wrapper.append(button, panel);
             nav.append(wrapper);
@@ -275,6 +322,7 @@
             setBlocked(blocked);
             request('shell.ack', {token:event.token, ack}).catch(() => {});
         } else if (event.type === 'modal') setBlocked(event.blocked);
+        else if (event.type === 'dismissMenu') closeMenus();
         else if (event.type === 'dismiss') { closePopups(); shadow.activeElement?.blur(); }
         else if (event.type === 'focusSearch' && !blocked && !byId('search').hidden) {
             byId('query').focus(); byId('query').select();

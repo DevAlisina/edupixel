@@ -15,7 +15,9 @@
         }
     };
     const dismiss = () => { if (session) request('shell.dismiss').catch(() => {}); };
+    const dismissMenu = () => { if (session) request('shell.dismissMenu').catch(() => {}); };
     const key = event => {
+        if (event.key === 'Escape') dismiss();
         if (session && !modal && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
             event.preventDefault(); request('shell.focusSearch').catch(() => {});
         }
@@ -24,6 +26,7 @@
         session = null;
         observer?.disconnect(); observer = null;
         document.removeEventListener('pointerdown', dismiss, true);
+        document.documentElement.removeEventListener('pointerenter', dismissMenu);
         document.removeEventListener('keydown', key, true);
         await request('shell.detach');
     }
@@ -46,6 +49,7 @@
         } else if (event.type === 'lost') {
             session = null; observer?.disconnect(); observer = null;
             document.removeEventListener('pointerdown', dismiss, true);
+            document.documentElement.removeEventListener('pointerenter', dismissMenu);
             document.removeEventListener('keydown', key, true);
             document.body.classList.remove('has-desktop-shell','host-profile');
         }
@@ -67,6 +71,7 @@
             observer.observe(document.body, {subtree:true, childList:true, attributes:true, attributeFilter:['open']});
             syncModal();
             document.addEventListener('pointerdown', dismiss, true);
+            document.documentElement.addEventListener('pointerenter', dismissMenu);
             document.addEventListener('keydown', key, true);
             return Object.freeze({version:1, capabilities,
                 async update(snapshot) {

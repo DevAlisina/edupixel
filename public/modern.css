@@ -557,3 +557,29 @@ body.has-desktop-shell #excel-import-page { height: calc(100vh - var(--edupixel-
 @media (pointer: fine) {
   :root { --ui-scale: .85; }
 }
+
+/* The desktop workspace scrolls independently from its fixed navigation rail. */
+@media (min-width: 840px) {
+  html:has(body.has-desktop-shell:not(.password-view):not(.excel-import-view)) {
+    overflow: hidden;
+  }
+  body.has-desktop-shell:not(.password-view):not(.excel-import-view) {
+    height: 100vh;
+    min-height: 0;
+    margin-right: calc(var(--ui-scale) * 65px);
+    padding-inline-start: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-gutter: stable;
+    direction: ltr;
+  }
+  body.has-desktop-shell:not(.password-view):not(.excel-import-view) > :not([dir]) {
+    direction: rtl;
+  }
+  body.has-desktop-shell:not(.password-view):not(.excel-import-view) > main {
+    flex: 1 0 auto;
+  }
+  body.has-desktop-shell:not(.password-view):not(.excel-import-view) > footer {
+    flex: none;
+  }
+}

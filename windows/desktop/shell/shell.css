@@ -4,7 +4,7 @@
   inset: 0 0 auto;
   z-index: 2147483000;
   display: block;
-  font: 12px/1.5 Vazirmatn, Tahoma, sans-serif;
+  font: 400 13px/1.5 Vazirmatn, Tahoma, sans-serif;
 }
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -72,15 +72,15 @@ svg:not(.logo svg) { width: 16px; height: 16px; fill: none; stroke: currentColor
 .field select { display: none; background: var(--surface); border: 0; border-inline-start: 1px solid var(--line); width: 97px; font-size: 11px; }
 .search.open select, .search:focus-within select { display: block; }
 .search.open kbd, .search:focus-within kbd { display: none; }
-.popup { position: absolute; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 8px 22px #0003; z-index: 4; }
+.popup { position: absolute; background: var(--surface); border: 1px solid var(--line); box-shadow: none; z-index: 4; }
 .results { inset-inline: 0; top: calc(100% + 6px); max-height: min(290px, 45vh); overflow-y: auto; border-radius: 6px; padding: 6px; }
 .results button { display: flex; flex-direction: column; align-items: flex-start; width: 100%; text-align: right; padding: 7px 10px; cursor: pointer; }
 .results small { font-size: 11px; color: var(--muted); }
 .results button:hover, .menu-panel button:hover { background: var(--hover); }
 nav { display: flex; align-items: stretch; min-height: 29px; border-top: 1px solid var(--line); padding: 0 6px 1px; gap: 1px; }
-.menu { position: relative; }
-.menu-button { height: 27px; padding: 0 13px; border-radius: 2px; }
-.menu-panel { top: 100%; right: 0; min-width: 180px; max-width: min(250px, 90vw); padding: 4px; border-radius: 3px; }
+.menu { position: relative; display: flex; align-items: stretch; }
+.menu-button { min-height: 27px; padding: 0 13px; border-radius: 2px; }
+.menu-panel { top: calc(100% - 1px); right: 0; min-width: 180px; max-width: min(250px, 90vw); padding: 4px; border-radius: 3px; }
 .menu-panel button { display: block; width: 100%; text-align: right; padding: 6px 10px; }
 .menu-panel button:disabled { opacity: .5; }
 @media (max-width: 660px) {

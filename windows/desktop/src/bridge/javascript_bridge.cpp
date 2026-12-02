@@ -105,7 +105,19 @@ public:
         router_->OnContextCreated(browser, frame, context);
         CefRefPtr<CefV8Value> result;
         CefRefPtr<CefV8Exception> exception;
-        const std::string binding = report ? std::string(kBinding) : chrome ? ShellBinding() : ContentBinding();
+        std::string binding = report ? std::string(kBinding) : chrome ? ShellBinding() : ContentBinding();
+        if (chrome) {
+            const auto marker = binding.find("__SHELL_FONT__");
+            if (marker != std::string::npos) {
+                HMODULE module = GetModuleHandleW(nullptr);
+                HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(201), MAKEINTRESOURCEW(10));
+                HGLOBAL loaded = resource ? LoadResource(module, resource) : nullptr;
+                const void* bytes = loaded ? LockResource(loaded) : nullptr;
+                const auto size = resource ? SizeofResource(module, resource) : 0;
+                binding.replace(marker, sizeof("__SHELL_FONT__") - 1,
+                    bytes && size ? CefBase64Encode(bytes, size).ToString() : std::string());
+            }
+        }
         context->Eval(binding, frame->GetURL(), 0, result, exception);
     }
 
@@ -342,8 +354,9 @@ bool JavaScriptBridge::OnQuery(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame
             auto event = Event("modal"); event->SetBool("blocked", blocked_);
             Send(shell_, "__edupixelShellEvent", event); callback->Success("ok"); return true;
         }
-        if (shell && (method == "shell.dismiss" || method == "shell.focusSearch")) {
+        if (shell && (method == "shell.dismiss" || method == "shell.dismissMenu" || method == "shell.focusSearch")) {
             if (method == "shell.dismiss") Send(shell_, "__edupixelShellEvent", Event("dismiss"));
+            else if (method == "shell.dismissMenu") Send(shell_, "__edupixelShellEvent", Event("dismissMenu"));
             else if (!blocked_) {
                 shell_->GetHost()->SetFocus(true);
                 Send(shell_, "__edupixelShellEvent", Event("focusSearch"));

@@ -3,7 +3,8 @@
 namespace edupixel {
 inline std::string ContentBinding() { return R"EDUPIXELSHELL(@CONTENT_BINDING@)EDUPIXELSHELL"; }
 inline std::string ShellBinding() {
-    std::string script = R"EDUPIXELSHELL(@SHELL_SCRIPT@)EDUPIXELSHELL";
+    std::string script = R"EDUPIXELSHELL(@SHELL_SCRIPT_HEAD@)EDUPIXELSHELL";
+    script += R"EDUPIXELSHELL(@SHELL_SCRIPT_TAIL@)EDUPIXELSHELL";
     const auto replace = [&script](const char* key, const char* value) {
         const auto position = script.find(key);
         if (position != std::string::npos) script.replace(position, std::char_traits<char>::length(key), value);

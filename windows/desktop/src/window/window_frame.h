@@ -29,8 +29,10 @@ private:
     LRESULT Message(UINT, WPARAM, LPARAM);
     void Layout();
     int ResizeInset() const;
+    bool FlushToMonitor() const;
+    void UpdateFrameShape();
     HWND window_ = nullptr, content_ = nullptr, shell_ = nullptr;
-    bool active_ = false, dark_ = false, destroying_ = false;
+    bool active_ = false, dark_ = false, destroying_ = false, shaping_ = false;
     int header_ = 74;
     RECT popup_{};
     std::function<void()> close_;

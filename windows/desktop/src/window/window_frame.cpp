@@ -1,11 +1,13 @@
 #include "window_frame.h"
 #include <windowsx.h>
+#include <dwmapi.h>
 #include <algorithm>
 
 namespace edupixel {
 bool WindowFrame::Create(const wchar_t* title, const RECT& bounds) {
     WNDCLASSW wc{};
     wc.lpfnWndProc = Proc;
+    wc.style = CS_DROPSHADOW;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
@@ -19,7 +21,46 @@ bool WindowFrame::Create(const wchar_t* title, const RECT& bounds) {
 void WindowFrame::SetContent(HWND content) { content_ = content; Layout(); }
 void WindowFrame::SetShell(HWND shell) { shell_ = shell; Layout(); }
 int WindowFrame::ResizeInset() const {
-    return active_ && !IsZoomed(window_) ? std::max(4, GetSystemMetrics(SM_CXSIZEFRAME)) : 0;
+    return active_ && !FlushToMonitor() ? std::max(4, GetSystemMetrics(SM_CXSIZEFRAME)) : 0;
+}
+bool WindowFrame::FlushToMonitor() const {
+    if (IsZoomed(window_)) return true;
+    RECT bounds{};
+    MONITORINFO monitor{sizeof(MONITORINFO)};
+    return GetWindowRect(window_, &bounds) &&
+        GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &monitor) &&
+        EqualRect(&bounds, &monitor.rcMonitor);
+}
+void WindowFrame::UpdateFrameShape() {
+    if (!IsWindow(window_) || IsIconic(window_) || shaping_) return;
+    shaping_ = true;
+    const bool rounded = active_ && !FlushToMonitor();
+    BOOL composition = FALSE;
+    DwmIsCompositionEnabled(&composition);
+    // DWM supplies the focus-dependent shadow when desktop composition is available.
+    DWMNCRENDERINGPOLICY policy = active_ ? DWMNCRP_ENABLED : DWMNCRP_USEWINDOWSTYLE;
+    DwmSetWindowAttribute(window_, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
+    const int extension = rounded && composition ? 1 : 0;
+    MARGINS margins{extension, extension, extension, extension};
+    DwmExtendFrameIntoClientArea(window_, &margins);
+    // Windows 11 supports native corner preferences; older releases use a window region.
+    const DWORD corner = !active_ ? 0 : rounded ? 3 : 1;
+    const HRESULT nativeCorners = DwmSetWindowAttribute(window_, 33, &corner, sizeof(corner));
+    if (!rounded || SUCCEEDED(nativeCorners)) {
+        SetWindowRgn(window_, nullptr, TRUE);
+    } else {
+        RECT bounds{};
+        if (GetWindowRect(window_, &bounds)) {
+            HDC dc = GetDC(window_);
+            const int dpi = dc ? GetDeviceCaps(dc, LOGPIXELSX) : 96;
+            if (dc) ReleaseDC(window_, dc);
+            const int diameter = std::max(2, MulDiv(12, dpi, 96));
+            HRGN region = CreateRoundRectRgn(0, 0, bounds.right - bounds.left + 1,
+                bounds.bottom - bounds.top + 1, diameter, diameter);
+            if (region && !SetWindowRgn(window_, region, TRUE)) DeleteObject(region);
+        }
+    }
+    shaping_ = false;
 }
 bool WindowFrame::Attach() {
     if (!IsWindow(window_) || !IsWindow(shell_) || !IsWindow(content_)) return false;
@@ -33,6 +74,7 @@ bool WindowFrame::Attach() {
             SetWindowPos(window_, nullptr, m.rcWork.left, m.rcWork.top, m.rcWork.right-m.rcWork.left,
                 m.rcWork.bottom-m.rcWork.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
+    UpdateFrameShape();
     Layout();
     return true;
 }
@@ -44,6 +86,7 @@ void WindowFrame::Detach() {
         SetWindowLongPtrW(window_, GWL_STYLE, GetWindowLongPtrW(window_, GWL_STYLE) | WS_CAPTION);
         SetWindowPos(window_, nullptr, 0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        UpdateFrameShape();
         Layout();
     }
 }
@@ -67,17 +110,24 @@ void WindowFrame::Layout() {
         std::max(0, height - header), SWP_NOACTIVATE | SWP_SHOWWINDOW);
     if (IsWindow(shell_)) {
         if (!active_) { ShowWindow(shell_, SW_HIDE); return; }
-        const int extent = std::clamp(static_cast<int>(popup_.bottom), header, height);
-        // The overlay only occupies the header and the actual open popup.
+        const int left = std::clamp(static_cast<int>(popup_.left), 0, width);
+        const int right = std::clamp(static_cast<int>(popup_.right), 0, width);
+        const int top = std::clamp(static_cast<int>(popup_.top), 0, height);
+        const int bottom = std::clamp(static_cast<int>(popup_.bottom), 0, height);
         HRGN region = CreateRectRgn(0, 0, width, header);
-        HRGN popup = CreateRectRgn(std::clamp(static_cast<int>(popup_.left), 0, width),
-            std::clamp(static_cast<int>(popup_.top), 0, extent),
-            std::clamp(static_cast<int>(popup_.right), 0, width), extent);
-        CombineRgn(region, region, popup, RGN_OR);
-        DeleteObject(popup);
-        if (!SetWindowRgn(shell_, region, FALSE)) DeleteObject(region);
-        // Keep the independent document tall enough to lay out its popups.
+        if (region && right > left && bottom > top) {
+            HRGN popup = CreateRectRgn(left, top, right, bottom);
+            if (popup) {
+                CombineRgn(region, region, popup, RGN_OR);
+                DeleteObject(popup);
+            }
+        }
+        // Repaint exposed sibling surfaces when the overlay shrinks.
         SetWindowPos(shell_, HWND_TOP, edge, edge, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        if (region && !SetWindowRgn(shell_, region, TRUE)) DeleteObject(region);
+        if (IsWindow(content_))
+            RedrawWindow(content_, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+        RedrawWindow(window_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE);
     }
 }
 LRESULT CALLBACK WindowFrame::Proc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
@@ -117,12 +167,13 @@ LRESULT WindowFrame::Message(UINT msg, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_ACTIVATE:
+        if (active_) InvalidateRect(window_, nullptr, TRUE);
         if (activation_) activation_(LOWORD(w) != WA_INACTIVE);
         break;
     case WM_NCPAINT: if (active_) return 0; break;
     case WM_NCACTIVATE: if (active_) return TRUE; break;
     case WM_NCHITTEST:
-        if (active_ && !IsZoomed(window_)) {
+        if (active_ && !FlushToMonitor()) {
             RECT r{}; GetWindowRect(window_, &r);
             const int x = GET_X_LPARAM(l), y = GET_Y_LPARAM(l), edge = ResizeInset();
             const bool left = x < r.left + edge, right = x >= r.right - edge;
@@ -135,7 +186,13 @@ LRESULT WindowFrame::Message(UINT msg, WPARAM w, LPARAM l) {
         }
         if (active_) return HTCLIENT;
         break;
-    case WM_SIZE: Layout(); break;
+    case WM_SIZE:
+        if (active_ && w != SIZE_MINIMIZED) UpdateFrameShape();
+        Layout();
+        break;
+    case WM_DWMCOMPOSITIONCHANGED:
+        if (active_) UpdateFrameShape();
+        break;
     case WM_ERASEBKGND:
         if (active_) {
             RECT r{}; GetClientRect(window_, &r);
@@ -146,6 +203,15 @@ LRESULT WindowFrame::Message(UINT msg, WPARAM w, LPARAM l) {
             brush = CreateSolidBrush(dark_ ? RGB(41,46,52) : RGB(238,240,242));
             FillRect(reinterpret_cast<HDC>(w), &r, brush);
             DeleteObject(brush);
+            if (!FlushToMonitor()) {
+                GetClientRect(window_, &r);
+                const bool focused = Foreground();
+                const COLORREF outline = dark_ ? (focused ? RGB(88,96,107) : RGB(58,63,70))
+                                               : (focused ? RGB(171,181,192) : RGB(211,215,220));
+                brush = CreateSolidBrush(outline);
+                FrameRect(reinterpret_cast<HDC>(w), &r, brush);
+                DeleteObject(brush);
+            }
             return 1;
         }
         break;
