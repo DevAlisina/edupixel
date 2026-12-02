@@ -318,7 +318,7 @@ async function renderUpperReview(data, threeYears) {
     }
     const signatures = section.querySelectorAll('.sig-name');
     const fields = ['committee_member_1','committee_member_2','committee_member_3','head_teacher','academic_director'];
-    signatures.forEach((signature, i) => { signature.textContent = data.settings[fields[i]] ?? ''; });
+    signatures.forEach((signature, i) => { signature.textContent = data.classroom[fields[i]] ?? ''; });
     for (const sign of section.querySelectorAll('strong')) {
       sign.textContent = sign.parentElement.textContent.startsWith('نگران')
         ? data.classroom.homeroom_teacher_name ?? '' : data.settings.principal ?? '';

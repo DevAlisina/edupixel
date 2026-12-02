@@ -360,9 +360,10 @@ public final class Database {
         }
     }
 
-    static final List<String> SCHOOL_STAFF_FIELDS = List.of(
+    static final List<String> SCHOOL_STAFF_FIELDS = List.of("principal");
+    static final List<String> CLASS_STAFF_FIELDS = List.of(
         "committee_member_1", "committee_member_2", "committee_member_3",
-        "head_teacher", "academic_director", "principal"
+        "head_teacher", "academic_director"
     );
 
     static final String SCHOOL_SETTINGS_QUERY =
@@ -377,6 +378,26 @@ public final class Database {
             }
             for (String field : SCHOOL_STAFF_FIELDS) {
                 addColumnIfNotExists(conn, "school_settings", field + " TEXT NOT NULL DEFAULT ''", field);
+            }
+            // Migrate existing signatories once, without overwriting subsequent class edits.
+            for (String field : CLASS_STAFF_FIELDS) {
+                if (!tableHasColumn(conn, "classes", field)) {
+                    try (var statement = conn.createStatement()) {
+                        statement.execute("SAVEPOINT class_staff_migration");
+                        try {
+                            addColumnIfNotExists(conn, "classes", field + " TEXT NOT NULL DEFAULT ''", field);
+                            if (tableHasColumn(conn, "school_settings", field)) {
+                                statement.executeUpdate("UPDATE classes SET " + field
+                                    + " = COALESCE((SELECT " + field + " FROM school_settings WHERE id=1), '')");
+                            }
+                            statement.execute("RELEASE class_staff_migration");
+                        } catch (SQLException e) {
+                            statement.execute("ROLLBACK TO class_staff_migration");
+                            statement.execute("RELEASE class_staff_migration");
+                            throw e;
+                        }
+                    }
+                }
             }
             addColumnIfNotExists(conn, "students", "photo_path TEXT", "photo_path");
             addColumnIfNotExists(conn, "students", "first_name_en TEXT", "first_name_en");

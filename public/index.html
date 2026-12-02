@@ -622,6 +622,7 @@
   </style>
   <link rel="stylesheet" href="/workspace.css">
   <link rel="stylesheet" href="/excel-import.css">
+<script src="/ui-template.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#content" onclick="event.preventDefault(); document.getElementById('content').focus()">رفتن به محتوای صفحه</a>
@@ -890,7 +891,12 @@
           { key: 'term2_instructional_days', label: 'ایام تعلیمی سالانه' },
           { key: 'term1_deprivation_days', label: 'ایام محرومی چهار و نیم ماهه' },
           { key: 'deprivation_days', label: 'ایام محرومی سالانه (روز)', render: r => `<b>${r.deprivation_days ?? 56}</b>` },
-          { key: 'homeroom_teacher_name', label: 'استاد نگران (هوم‌روم)' }
+          { key: 'homeroom_teacher_name', label: 'استاد نگران (هوم‌روم)' },
+          {"key":"committee_member_1","label":"هیئت اول"},
+          {"key":"committee_member_2","label":"هیئت دوم"},
+          {"key":"committee_member_3","label":"هیئت سوم"},
+          {"key":"academic_director","label":"مدیر تدریسی"},
+          {"key":"head_teacher","label":"سرمعلم"}
         ],
         fields: [
           { name: 'name', label: 'نام کلاس (مثلاً سوم ۲)', required: true },
@@ -902,7 +908,12 @@
           { name: 'term2_instructional_days', label: 'ایام تعلیمی سالانه (روز)', type: 'number', min: 0, nullable: true },
           { name: 'term1_deprivation_days', label: 'ایام محرومی چهار و نیم ماهه (روز)', type: 'number', min: 0, defaultVal: 28, required: true },
           { name: 'deprivation_days', label: 'ایام محرومی سالانه (روز)', type: 'number', min: 0, defaultVal: 56, required: true },
-          { name: 'homeroom_teacher_id', label: 'استاد نگران (هوم‌روم)', type: 'select', nullable: true, options: () => cache.teachers.map(t => ({ value: t.id, label: t.full_name })) }
+          { name: 'homeroom_teacher_id', label: 'استاد نگران (هوم‌روم)', type: 'select', nullable: true, options: () => cache.teachers.map(t => ({ value: t.id, label: t.full_name })) },
+          {"name":"committee_member_1","label":"هیئت اول"},
+          {"name":"committee_member_2","label":"هیئت دوم"},
+          {"name":"committee_member_3","label":"هیئت سوم"},
+          {"name":"academic_director","label":"مدیر تدریسی"},
+          {"name":"head_teacher","label":"سرمعلم"}
         ]
       },
       {
@@ -1727,12 +1738,10 @@
                   <input class="input" id="settingOffice" name="education_office" required />
                 </div>
               </div>
-              <h2>هیئت سه‌نفری و مسئولان مکتب</h2>
+              <h2>مسئول مکتب</h2>
               <div class="form-grid">
                 ${Object.entries({
-                  committee_member_1: 'عضو اول هیئت', committee_member_2: 'عضو دوم هیئت',
-                  committee_member_3: 'عضو سوم هیئت', head_teacher: 'سرمعلم',
-                  academic_director: 'مدیر تدریسی', principal: 'آمر مکتب'
+                  principal: 'آمر مکتب'
                 }).map(([name, label]) => `
                   <label class="field">${label}
                     <input class="input" type="text" name="${name}">
@@ -1761,6 +1770,7 @@
           </form>
         </section>`;
       loadTechnicalSettings(content.querySelector('#technicalSettingsForm'));
+      mountUiTemplatePicker(content);
       const form = content.querySelector('#schoolSettingsForm');
       const fields = form.querySelector('fieldset');
       const status = form.querySelector('[role="status"]');

@@ -47,6 +47,7 @@ public class Main {
         publicRoot = assets;
         Database.init();
         TechnicalSettings.initialize();
+        UiTemplates.initialize();
         var technical = TechnicalSettings.load();
         String bind = technical.bindAddress();
         HttpServer server = HttpServer.create(new InetSocketAddress(bind, port), 0);
@@ -54,6 +55,7 @@ public class Main {
         try {
         server.setExecutor(pool);
         server.createContext("/api/technical-settings", ex -> handle(ex, Main::technicalSettings));
+        server.createContext("/api/ui-settings", ex -> handle(ex, Main::uiSettings));
         server.createContext("/api/school-settings", ex -> handle(ex, Main::schoolSettings));
         server.createContext("/api/auth", ex -> handle(ex, Main::auth));
         server.createContext("/api/health", ex -> handle(ex, Main::health));
@@ -163,7 +165,7 @@ public class Main {
 
     private static void authorizeTeacher(HttpExchange ex, Auth.Account user, boolean read) throws SQLException {
         String path = ex.getRequestURI().getPath();
-        if (path.startsWith("/api/auth/")) return;
+        if (path.startsWith("/api/auth/") || (read && path.equals("/api/ui-settings"))) return;
         if (!path.startsWith("/api/")) {
             if (!read) throw new Access.Denied();
             var query = parseQuery(ex);
@@ -290,6 +292,19 @@ public class Main {
         "کنر", "کندهار", "لغمان", "لوگر", "میدان وردک", "ننگرهار", "نورستان",
         "نیمروز", "هرات", "هلمند"
     );
+
+    private static void uiSettings(HttpExchange ex) throws Exception {
+        if (!"".equals(subPath(ex, "/api/ui-settings"))) { notFound(ex); return; }
+        switch (ex.getRequestMethod()) {
+            case "GET" -> sendJson(ex, 200, UiTemplates.response());
+            case "PUT" -> {
+                if (!ACCOUNT.get().admin()) throw new Access.Denied();
+                UiTemplates.save(reqStr(readJsonBody(ex), "template"));
+                sendJson(ex, 200, UiTemplates.response());
+            }
+            default -> methodNotAllowed(ex);
+        }
+    }
 
     private static void technicalSettings(HttpExchange ex) throws Exception {
         if (!ACCOUNT.get().admin()) throw new Access.Denied();
@@ -645,8 +660,9 @@ public class Main {
                     long firstDeprivationDays = firstDeprivationDays(body, 28L);
                     long id = Database.insertAndReturnId("""
                         INSERT INTO classes (name, grade_level, section_group, academic_year_id, homeroom_teacher_id,
-                                             deprivation_days, term1_deprivation_days, term1_instructional_days, term2_instructional_days, shift)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                             deprivation_days, term1_deprivation_days, term1_instructional_days, term2_instructional_days, shift,
+                                             committee_member_1, committee_member_2, committee_member_3, academic_director, head_teacher)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                         reqStr(body, "name"),
                         reqStr(body, "grade_level"),
@@ -655,7 +671,10 @@ public class Main {
                         optLong(body, "homeroom_teacher_id"),
                         deprivationDays, firstDeprivationDays,
                         instructionalDays(body, "term1_instructional_days"),
-                        instructionalDays(body, "term2_instructional_days"), optStr(body,"shift")
+                        instructionalDays(body, "term2_instructional_days"), optStr(body,"shift"),
+                        classStaff(body, Map.of(), "committee_member_1"), classStaff(body, Map.of(), "committee_member_2"),
+                        classStaff(body, Map.of(), "committee_member_3"), classStaff(body, Map.of(), "academic_director"),
+                        classStaff(body, Map.of(), "head_teacher")
                     );
                     sendJson(ex, 201, Database.queryOne("SELECT * FROM classes WHERE id = ?", id));
                 }
@@ -690,12 +709,16 @@ public class Main {
                     Database.execute("""
                         UPDATE classes
                         SET name = ?, grade_level = ?, section_group = ?, academic_year_id = ?, homeroom_teacher_id = ?,
-                            deprivation_days = ?, term1_deprivation_days = ?, term1_instructional_days = ?, term2_instructional_days = ?, shift = ?
+                            deprivation_days = ?, term1_deprivation_days = ?, term1_instructional_days = ?, term2_instructional_days = ?, shift = ?,
+                            committee_member_1 = ?, committee_member_2 = ?, committee_member_3 = ?, academic_director = ?, head_teacher = ?
                         WHERE id = ?
                     """, name, gradeLevel, sectionGroup, ayId, hrId, deprivationDays,
                         firstDeprivationDays(body, asLongDef(existing.get("term1_deprivation_days"), 28L)),
                         editedInstructionalDays(body, existing, "term1_instructional_days"),
-                        editedInstructionalDays(body, existing, "term2_instructional_days"), body.containsKey("shift") ? optStr(body,"shift") : existing.get("shift"), id);
+                        editedInstructionalDays(body, existing, "term2_instructional_days"), body.containsKey("shift") ? optStr(body,"shift") : existing.get("shift"),
+                        classStaff(body, existing, "committee_member_1"), classStaff(body, existing, "committee_member_2"),
+                        classStaff(body, existing, "committee_member_3"), classStaff(body, existing, "academic_director"),
+                        classStaff(body, existing, "head_teacher"), id);
                     sendJson(ex, 200, Database.queryOne("SELECT * FROM classes WHERE id = ?", id));
                 }
                 case "DELETE" -> deleteById(ex, "classes", id);
@@ -704,6 +727,15 @@ public class Main {
         } else {
             notFound(ex);
         }
+    }
+
+    private static String classStaff(Map<String, Object> body, Map<String, Object> existing, String field) {
+        Object raw = body.containsKey(field) ? body.get(field) : existing.get(field);
+        if (raw == null) return "";
+        if (!(raw instanceof String value) || value.contains("\r") || value.contains("\n")) {
+            throw new IllegalArgumentException("نام مسئول باید متن تک‌خطی باشد.");
+        }
+        return value.strip();
     }
 
     private static long firstDeprivationDays(Map<String, Object> body, long fallback) {
@@ -1058,6 +1090,12 @@ public class Main {
                     java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kabul")).toString()));
                 changes.put("dismissal_letter_number", optStr(body,"dismissal_letter_number"));
                 changes.put("dismissal_authority", optStr(body,"dismissal_authority"));
+                // The manual admission fields are only applicable when this membership has no registrations.
+                if (Database.queryList(conn, "SELECT id FROM enrollments WHERE membership_id=? LIMIT 1", membershipId).isEmpty()) {
+                    for (String field : List.of("admission_grade", "admission_section", "admission_year")) {
+                        if (body.get(field) != null) changes.put(field, membershipValue(body, field));
+                    }
+                }
                 if (asLong(rows.getFirst().get("is_dismissed")) == 0) updateRecord(conn,"student_memberships",membershipId,changes);
             }
             return true;
@@ -1504,19 +1542,28 @@ public class Main {
                 updated_at = strftime('%%Y-%%m-%%dT%%H:%%M:%%fZ', 'now')
             WHERE id = ? AND (? = 0 OR term1_status NOT IN ('REGISTERED','DEPRIVED'))
         """.formatted(prefix);
-        long present = attendanceDays(body, "present");
-        long absent = attendanceDays(body, "absent");
-        long sick = attendanceDays(body, "sick");
-        long leave = attendanceDays(body, "leave");
+        var attendanceFields = List.of("present", "absent", "sick", "leave");
+        int mask = 0;
+        long[] days = new long[4];
+        for (int i = 0; i < attendanceFields.size(); i++) {
+            String field = attendanceFields.get(i);
+            if (!body.containsKey(field)) throw new IllegalArgumentException("تمام فیلدهای حاضری را ارسال کنید.");
+            if (body.get(field) != null) {
+                days[i] = attendanceDays(body, field);
+                mask |= 1 << i;
+            }
+        }
+        final int recordedMask = mask;
+        long present = days[0], absent = days[1], sick = days[2], leave = days[3];
         int updated = Database.writeTransaction(conn -> {
             var rows = Database.queryList(conn, "SELECT * FROM enrollments WHERE id = ?", id);
             if (rows.isEmpty()) return -1;
             var enrollment = rows.getFirst();
             if (annual && !annualAllowed(Enums.Term1Status.valueOf((String) enrollment.get("term1_status")))) return 0;
             boolean exception = body.containsKey("exception") ? Boolean.TRUE.equals(body.get("exception")) : asLong(enrollment.get(prefix + "_attendance_exception")) == 1;
-            if (!exception) AttendanceTotals.validate(conn, asLong(enrollment.get("class_id")), prefix, present, absent, sick, leave);
+            if (!exception && recordedMask != 0) AttendanceTotals.validate(conn, asLong(enrollment.get("class_id")), prefix, present, absent, sick, leave);
             return Database.execute(conn, sql, present, absent, sick, leave,
-                ResultFinalization.COMPLETE_ATTENDANCE, exception ? 1 : 0, id, annual ? 1 : 0);
+                recordedMask, exception ? 1 : 0, id, annual ? 1 : 0);
         });
 
         var enrollment = Database.queryOne("SELECT * FROM enrollments WHERE id = ?", id);
@@ -1970,11 +2017,13 @@ public class Main {
     }
 
     // سرو رابط کاربری وب در ریشه (/)
-    private static void serveUi(HttpExchange ex) throws IOException {
+    private static void serveUi(HttpExchange ex) throws Exception {
         if (!"GET".equals(ex.getRequestMethod())) { methodNotAllowed(ex); return; }
         String path = ex.getRequestURI().getPath();
         String asset = switch (path) {
-            case "/", "/index.html" -> "index.html";
+            case "/" -> UiTemplates.asset();
+            case "/index.html", "/classic.html" -> "index.html";
+            case "/modern.html", "/modern.css", "/modern.js", "/modern-data.js", "/ui-template.js" -> path.substring(1);
             case "/login.html", "/login.js", "/theme.css", "/branding/edupixel.png", "/workspace.js", "/workspace.css", "/excel-import.js", "/excel-import.css", "/excel-import-worker.js", "/vendor/sheetjs-0.20.3.min.js", "/icons/hugeicons.svg" -> path.substring(1);
             case "/transcript/", "/transcript/index.html" -> "transcript/index.html";
             case "/reports/grades.html", "/reports/results.html", "/reports/subjects.html", "/reports/summary.html",

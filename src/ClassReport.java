@@ -10,7 +10,7 @@ final class ClassReport {
             conn.setAutoCommit(false);
             var selected = Database.queryList(conn, """
                 SELECT c.id, c.name, c.academic_year_id, ay.name AS academic_year_name,
-                       ay.start_date, ay.end_date, t.full_name AS homeroom_teacher_name
+                       ay.start_date, ay.end_date, c.head_teacher, t.full_name AS homeroom_teacher_name
                 FROM classes c JOIN academic_years ay ON ay.id = c.academic_year_id
                 LEFT JOIN teachers t ON t.id = c.homeroom_teacher_id
                 WHERE c.id = ? AND c.grade_level = '12'
@@ -18,7 +18,7 @@ final class ClassReport {
             if (selected.isEmpty()) return null;
             var classroom = selected.getFirst();
             var classes = all ? Database.queryList(conn, """
-                SELECT c.id, c.name, t.full_name AS homeroom_teacher_name
+                SELECT c.id, c.name, c.head_teacher, t.full_name AS homeroom_teacher_name
                 FROM classes c LEFT JOIN teachers t ON t.id = c.homeroom_teacher_id
                 WHERE c.academic_year_id = ? AND c.grade_level = '12'
                 ORDER BY c.section_group COLLATE NOCASE, c.name, c.id
@@ -49,6 +49,10 @@ final class ClassReport {
                 stats.put("repeated", repeated);
                 stats.put("deprived", deprived);
                 statistics.add(stats);
+            }
+            if (all && classes.stream().map(row -> row.get("head_teacher")).distinct().count() > 1) {
+                classroom = new java.util.LinkedHashMap<>(classroom);
+                classroom.put("head_teacher", "");
             }
             var settings = Database.queryList(conn, Database.SCHOOL_SETTINGS_QUERY).getFirst();
             conn.commit();

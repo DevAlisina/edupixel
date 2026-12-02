@@ -448,22 +448,45 @@ def run_cases(db, examples):
     assert request("classes/2/reports?term=TERM_2")[1]["subjects"] == []
 
 
-    # The review report reads the school-wide signatories saved through settings.
+    # Class signatories are independent; only the principal belongs to school settings.
     settings = request("school-settings")[1]
     staff = {
         "committee_member_1": "عضو اول", "committee_member_2": "عضو دوم",
         "committee_member_3": "عضو سوم", "head_teacher": "سرمعلم",
-        "academic_director": "مدیر تدریسی", "principal": "آمر مکتب",
+        "academic_director": "مدیر تدریسی",
     }
-    assert all(settings[key] == "" for key in staff)
     required = {key: settings[key] for key in ("school_name", "province", "education_office")}
-    status, saved = request("school-settings", "PUT", {**required, **staff, "principal": " آمر مکتب "})
-    assert status == 200 and all(saved[key] == value for key, value in staff.items())
+    status, saved = request("school-settings", "PUT", {**required, "principal": " آمر مکتب "})
+    assert status == 200 and saved["principal"] == "آمر مکتب"
+    assert all(key not in saved for key in staff)
     assert request("school-settings", "PUT", required)[1] == saved
     assert request("school-settings", "PUT", {**required, "principal": "name\nsecond line"})[0] == 400
+    assert request("classes/1", "PATCH", staff)[0] == 200
+    assert request("classes/2", "PATCH", {"head_teacher": "سرمعلم دوم"})[0] == 200
     for term in ("TERM_1", "TERM_2"):
-        assert request(f"classes/1/reports?term={term}")[1]["settings"] == saved
+        first = request(f"classes/1/reports?term={term}")[1]
+        second = request(f"classes/2/reports?term={term}")[1]
+        assert all(first["classroom"][key] == value for key, value in staff.items())
+        assert second["classroom"]["head_teacher"] == "سرمعلم دوم"
+        assert first["settings"]["principal"] == second["settings"]["principal"] == "آمر مکتب"
     assert request("school-settings", "PUT", {**required, "principal": ""})[1]["principal"] == ""
+
+    # The selected interface persists on the server and unknown IDs are rejected.
+    status, ui = request("ui-settings")
+    assert status == 200 and ui["default"] == "modern"
+    assert {item["id"] for item in ui["templates"]} == {"modern", "classic"}
+    assert request("ui-settings", "PUT", {"template": "invalid"})[0] == 400
+    try:
+        assert request("ui-settings", "PUT", {"template": "classic"})[1]["template"] == "classic"
+        with CLIENT.open("http://127.0.0.1:8080/", timeout=5) as response:
+            assert b"/workspace.js" in response.read()
+        assert request("ui-settings", "PUT", {"template": "modern"})[1]["template"] == "modern"
+        with CLIENT.open("http://127.0.0.1:8080/", timeout=5) as response:
+            assert b"/modern-data.js" in response.read()
+        with CLIENT.open("http://127.0.0.1:8080/classic.html", timeout=5) as response:
+            assert b"/workspace.js" in response.read()
+    finally:
+        request("ui-settings", "PUT", {"template": ui["template"]})
 
 
 def authenticate_admin():

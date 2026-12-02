@@ -153,7 +153,7 @@ function annualInstructionalDays(classroom) {
 
 function fillSchoolSignatures(page, data) {
   fill(page, 'homeroom-name', data.classroom.homeroom_teacher_name);
-  fill(page, 'head-teacher', data.settings.head_teacher);
+  fill(page, 'head-teacher', data.classroom.head_teacher);
   fill(page, 'principal', data.settings.principal);
   fill(page, 'office-name', data.settings.education_office);
   fill(page, 'province-name', data.settings.province);
@@ -516,7 +516,7 @@ async function renderReview(data) {
   fill(page, 'homeroom', data.classroom.homeroom_teacher_name);
   for (const field of ['committee_member_1', 'committee_member_2', 'committee_member_3',
     'head_teacher', 'academic_director', 'principal']) {
-    fill(page, field.replace(/_/g, '-'), data.settings[field]);
+    fill(page, field.replace(/_/g, '-'), (field === 'principal' ? data.settings : data.classroom)[field]);
   }
   fill(page, 'student-count', number(data.enrollments.length));
   fill(page, 'list-pages', number(chunks(data.enrollments, 33).length));
