@@ -2,12 +2,13 @@
 #include <windowsx.h>
 #include <dwmapi.h>
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 
 namespace edupixel {
 bool WindowFrame::Create(const wchar_t* title, const RECT& bounds) {
     WNDCLASSW wc{};
     wc.lpfnWndProc = Proc;
-    wc.style = CS_DROPSHADOW;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
@@ -31,40 +32,149 @@ bool WindowFrame::FlushToMonitor() const {
         GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &monitor) &&
         EqualRect(&bounds, &monitor.rcMonitor);
 }
+int WindowFrame::CornerRadius() const {
+    HDC dc = GetDC(window_);
+    const int dpi = dc ? GetDeviceCaps(dc, LOGPIXELSX) : 96;
+    if (dc) ReleaseDC(window_, dc);
+    return std::max(2, MulDiv(6, dpi, 96));
+}
+void WindowFrame::ConfigureFrameComposition() const {
+    // The custom frame owns its shape and shadow. Do not ask DWM to decorate it as well.
+    const DWMNCRENDERINGPOLICY policy = active_ ? DWMNCRP_DISABLED : DWMNCRP_USEWINDOWSTYLE;
+    DwmSetWindowAttribute(window_, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
+    const MARGINS margins{};
+    DwmExtendFrameIntoClientArea(window_, &margins);
+    const DWORD corner = active_ ? 1 : 0;
+    DwmSetWindowAttribute(window_, 33, &corner, sizeof(corner));
+    const COLORREF border = active_ ? 0xfffffffe : 0xffffffff;
+    DwmSetWindowAttribute(window_, 34, &border, sizeof(border));
+}
 void WindowFrame::UpdateFrameShape() {
     if (!IsWindow(window_) || IsIconic(window_) || shaping_) return;
+    RECT bounds{};
+    if (!GetWindowRect(window_, &bounds)) return;
+    const SIZE size{bounds.right - bounds.left, bounds.bottom - bounds.top};
+    const int radius = active_ && !FlushToMonitor() ? CornerRadius() : 0;
+    if (radius == regionRadius_ && (!radius || (size.cx == regionSize_.cx && size.cy == regionSize_.cy))) return;
     shaping_ = true;
-    const bool rounded = active_ && !FlushToMonitor();
-    BOOL composition = FALSE;
-    DwmIsCompositionEnabled(&composition);
-    // DWM supplies the focus-dependent shadow when desktop composition is available.
-    DWMNCRENDERINGPOLICY policy = active_ ? DWMNCRP_ENABLED : DWMNCRP_USEWINDOWSTYLE;
-    DwmSetWindowAttribute(window_, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
-    const int extension = rounded && composition ? 1 : 0;
-    MARGINS margins{extension, extension, extension, extension};
-    DwmExtendFrameIntoClientArea(window_, &margins);
-    // Windows 11 supports native corner preferences; older releases use a window region.
-    const DWORD corner = !active_ ? 0 : rounded ? 3 : 1;
-    const HRESULT nativeCorners = DwmSetWindowAttribute(window_, 33, &corner, sizeof(corner));
-    if (!rounded || SUCCEEDED(nativeCorners)) {
-        SetWindowRgn(window_, nullptr, TRUE);
-    } else {
-        RECT bounds{};
-        if (GetWindowRect(window_, &bounds)) {
-            HDC dc = GetDC(window_);
-            const int dpi = dc ? GetDeviceCaps(dc, LOGPIXELSX) : 96;
-            if (dc) ReleaseDC(window_, dc);
-            const int diameter = std::max(2, MulDiv(12, dpi, 96));
-            HRGN region = CreateRoundRectRgn(0, 0, bounds.right - bounds.left + 1,
-                bounds.bottom - bounds.top + 1, diameter, diameter);
-            if (region && !SetWindowRgn(window_, region, TRUE)) DeleteObject(region);
+    if (radius) {
+        HRGN region = CreateRoundRectRgn(0, 0, size.cx, size.cy, 2 * radius, 2 * radius);
+        if (region) {
+            if (SetWindowRgn(window_, region, TRUE)) {
+                regionSize_ = size;
+                regionRadius_ = radius;
+            } else DeleteObject(region);
         }
+    } else if (SetWindowRgn(window_, nullptr, TRUE)) {
+        regionSize_ = {};
+        regionRadius_ = 0;
     }
     shaping_ = false;
+}
+void WindowFrame::HideShadow() {
+    if (IsWindow(shadow_) && IsWindowVisible(shadow_)) ShowWindow(shadow_, SW_HIDE);
+}
+void WindowFrame::UpdateShadow() {
+    if (shadowUpdating_) return;
+    shadowUpdating_ = true;
+    struct ResetFlag {
+        bool& value;
+        ~ResetFlag() { value = false; }
+    } reset{shadowUpdating_};
+    if (!active_ || !IsWindow(window_) || !IsWindowVisible(window_) ||
+        IsIconic(window_) || FlushToMonitor()) {
+        HideShadow();
+        return;
+    }
+    RECT bounds{};
+    if (!GetWindowRect(window_, &bounds)) return;
+    const int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
+    if (width <= 0 || height <= 0) return;
+    const int radius = CornerRadius();
+    const int spread = radius;
+    SIZE size{width + 2 * spread, height + 2 * spread};
+    POINT position{bounds.left - spread, bounds.top - spread};
+    if (!IsWindow(shadow_)) {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"EduPixelDesktopShadow";
+        if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return;
+        shadow_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            wc.lpszClassName, L"", WS_POPUP, position.x, position.y, size.cx, size.cy,
+            window_, nullptr, wc.hInstance, nullptr);
+        if (!shadow_) return;
+        shadowSize_ = {};
+    }
+    if (shadowSize_.cx == size.cx && shadowSize_.cy == size.cy &&
+        shadowRadius_ == radius && shadowSpread_ == spread && shadowFocused_ == focused_) {
+        SetWindowPos(shadow_, nullptr, position.x, position.y, 0, 0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+        return;
+    }
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = size.cx;
+    info.bmiHeader.biHeight = -size.cy;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* pixels = nullptr;
+    HDC dc = CreateCompatibleDC(nullptr);
+    if (!dc) return;
+    HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+    if (!bitmap || !pixels) {
+        if (bitmap) DeleteObject(bitmap);
+        DeleteDC(dc);
+        HideShadow();
+        return;
+    }
+    const auto old = SelectObject(dc, bitmap);
+    if (!old || old == HGDI_ERROR) {
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+        HideShadow();
+        return;
+    }
+    auto* data = static_cast<DWORD*>(pixels);
+    std::memset(data, 0, static_cast<size_t>(size.cx) * size.cy * sizeof(DWORD));
+    const double halfWidth = width / 2.0, halfHeight = height / 2.0;
+    const int peakAlpha = focused_ ? 26 : 12;
+    for (int y = 0; y < size.cy; ++y) {
+        const double dy = std::max(0.0, std::abs(y + 0.5 - spread - halfHeight) - halfHeight + radius);
+        for (int x = 0; x < size.cx; ++x) {
+            // The owned layered window is transparent over the actual window.
+            if (dy == 0 && x >= spread && x < spread + width) {
+                x = spread + width - 1;
+                continue;
+            }
+            const double dx = std::max(0.0, std::abs(x + 0.5 - spread - halfWidth) - halfWidth + radius);
+            const double distance = std::sqrt(dx * dx + dy * dy) - radius;
+            if (distance < 0 || distance >= spread) continue;
+            const double fade = 1.0 - distance / spread;
+            const auto alpha = static_cast<DWORD>(std::lround(peakAlpha * fade * fade));
+            data[static_cast<size_t>(y) * size.cx + x] = alpha << 24;
+        }
+    }
+    POINT source{};
+    BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    const BOOL updated = UpdateLayeredWindow(shadow_, nullptr, &position, &size, dc, &source, 0, &blend, ULW_ALPHA);
+    SelectObject(dc, old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    if (updated) {
+        shadowSize_ = size;
+        shadowRadius_ = radius;
+        shadowSpread_ = spread;
+        shadowFocused_ = focused_;
+        ShowWindow(shadow_, SW_SHOWNOACTIVATE);
+    } else HideShadow();
 }
 bool WindowFrame::Attach() {
     if (!IsWindow(window_) || !IsWindow(shell_) || !IsWindow(content_)) return false;
     active_ = true;
+    focused_ = Foreground();
+    ConfigureFrameComposition();
     SetWindowLongPtrW(window_, GWL_STYLE, GetWindowLongPtrW(window_, GWL_STYLE) & ~static_cast<LONG_PTR>(WS_CAPTION));
     SetWindowPos(window_, nullptr, 0, 0, 0, 0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
@@ -76,32 +186,32 @@ bool WindowFrame::Attach() {
     }
     UpdateFrameShape();
     Layout();
+    UpdateShadow();
     return true;
 }
 void WindowFrame::Detach() {
     if (!active_) return;
     active_ = false;
+    HideShadow();
     SetModalBackdrop(0, 0);
     popup_ = {};
     if (IsWindow(window_)) {
         SetWindowLongPtrW(window_, GWL_STYLE, GetWindowLongPtrW(window_, GWL_STYLE) | WS_CAPTION);
         SetWindowPos(window_, nullptr, 0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        ConfigureFrameComposition();
         UpdateFrameShape();
         Layout();
     }
 }
 void WindowFrame::SetTheme(bool dark) {
     dark_ = dark;
-    if (modalAlpha_) UpdateModalOutline();
     if (IsWindow(window_)) InvalidateRect(window_, nullptr, TRUE);
 }
 void WindowFrame::SetModalBackdrop(COLORREF color, BYTE alpha) {
     if (modalColor_ == color && modalAlpha_ == alpha) return;
-    const bool wasDimmed = modalAlpha_ != 0;
     modalColor_ = color;
     modalAlpha_ = alpha;
-    if (wasDimmed || modalAlpha_) UpdateModalOutline();
     if (IsWindow(window_)) InvalidateRect(window_, nullptr, TRUE);
 }
 COLORREF WindowFrame::Dim(COLORREF base) const {
@@ -115,14 +225,6 @@ COLORREF WindowFrame::OutlineColor() const {
     const bool focused = Foreground();
     return dark_ ? (focused ? RGB(88,96,107) : RGB(58,63,70))
                  : (focused ? RGB(171,181,192) : RGB(211,215,220));
-}
-void WindowFrame::UpdateModalOutline() const {
-    if (!IsWindow(window_)) return;
-    // Windows 11 may draw its own outer border; older versions use the GDI frame.
-    constexpr DWORD borderColorAttribute = 34;
-    constexpr COLORREF defaultBorderColor = 0xffffffff;
-    const COLORREF color = modalAlpha_ ? Dim(OutlineColor()) : defaultBorderColor;
-    DwmSetWindowAttribute(window_, borderColorAttribute, &color, sizeof(color));
 }
 void WindowFrame::SetLayout(int header, int left, int top, int right, int bottom) {
     header_ = std::clamp(header, 32, 400);
@@ -197,9 +299,10 @@ LRESULT WindowFrame::Message(UINT msg, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_ACTIVATE:
+        focused_ = LOWORD(w) != WA_INACTIVE;
         if (active_) {
-            if (modalAlpha_) UpdateModalOutline();
             InvalidateRect(window_, nullptr, TRUE);
+            UpdateShadow();
         }
         if (activation_) activation_(LOWORD(w) != WA_INACTIVE);
         break;
@@ -220,11 +323,22 @@ LRESULT WindowFrame::Message(UINT msg, WPARAM w, LPARAM l) {
         if (active_) return HTCLIENT;
         break;
     case WM_SIZE:
-        if (active_ && w != SIZE_MINIMIZED) UpdateFrameShape();
         Layout();
         break;
+    case WM_WINDOWPOSCHANGED: {
+        const auto result = DefWindowProcW(window_, msg, w, l);
+        if (!shaping_) {
+            UpdateFrameShape();
+            UpdateShadow();
+        }
+        return result;
+    }
     case WM_DWMCOMPOSITIONCHANGED:
-        if (active_) UpdateFrameShape();
+        if (active_) {
+            ConfigureFrameComposition();
+            UpdateFrameShape();
+            UpdateShadow();
+        }
         break;
     case WM_ERASEBKGND:
         if (active_) {
@@ -239,7 +353,12 @@ LRESULT WindowFrame::Message(UINT msg, WPARAM w, LPARAM l) {
             if (!FlushToMonitor()) {
                 GetClientRect(window_, &r);
                 brush = CreateSolidBrush(Dim(OutlineColor()));
-                FrameRect(reinterpret_cast<HDC>(w), &r, brush);
+                const int diameter = 2 * CornerRadius();
+                HRGN outline = CreateRoundRectRgn(r.left, r.top, r.right, r.bottom, diameter, diameter);
+                if (outline) {
+                    FrameRgn(reinterpret_cast<HDC>(w), outline, brush, 1, 1);
+                    DeleteObject(outline);
+                }
                 DeleteObject(brush);
             }
             return 1;
@@ -248,6 +367,8 @@ LRESULT WindowFrame::Message(UINT msg, WPARAM w, LPARAM l) {
     case WM_SETFOCUS: if (IsWindow(content_)) SetFocus(content_); break;
     case WM_CLOSE: if (close_) { close_(); return 0; } break;
     case WM_NCDESTROY: {
+        if (IsWindow(shadow_)) DestroyWindow(shadow_);
+        shadow_ = nullptr;
         HWND hwnd = window_; window_ = nullptr;
         return DefWindowProcW(hwnd, msg, w, l);
     }

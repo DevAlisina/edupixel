@@ -46,6 +46,8 @@ window.addEventListener('DOMContentLoaded', async () => {
         const geometry = await (await fetch('/window-state')).json();
         result.maximizedWorkArea = geometry.maximizedWorkArea;
         result.separateViews = geometry.separateViews;
+        result.roundedNativeFrame = geometry.roundedNativeFrame;
+        result.flatMaximizedFrame = geometry.flatMaximizedFrame;
         dialog.close();
         dialog.show();
         await connection.update({theme:'light'});
@@ -138,7 +140,48 @@ def window_state(pid):
         _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
                     ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
     user.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MonitorInfo)]
-    state = {"maximizedWorkArea": False, "separateViews": False}
+    gdi = ctypes.WinDLL("gdi32", use_last_error=True)
+    user.GetWindowRgn.argtypes = [wintypes.HWND, wintypes.HANDLE]
+    user.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+    user.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user.FindWindowW.restype = wintypes.HWND
+    user.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+    user.GetWindow.restype = wintypes.HWND
+    gdi.CreateRectRgn.argtypes = [ctypes.c_int] * 4
+    gdi.CreateRectRgn.restype = wintypes.HANDLE
+    gdi.PtInRegion.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_int]
+    gdi.DeleteObject.argtypes = [wintypes.HANDLE]
+    state = {"maximizedWorkArea": False, "separateViews": False,
+             "roundedNativeFrame": False, "flatMaximizedFrame": False}
+
+    def frame_shape(hwnd, rounded):
+        shadow = user.FindWindowW("EduPixelDesktopShadow", None)
+        shadow_visible = bool(shadow and user.GetWindow(shadow, 4) == hwnd and user.IsWindowVisible(shadow))
+        region = gdi.CreateRectRgn(0, 0, 0, 0)
+        if not region:
+            return False
+        try:
+            kind = user.GetWindowRgn(hwnd, region)
+            if not rounded:
+                return bool(user.IsZoomed(hwnd) and not kind and not shadow_visible)
+            bounds = wintypes.RECT()
+            if not kind or not user.GetWindowRect(hwnd, ctypes.byref(bounds)):
+                return False
+            width, height = bounds.right - bounds.left, bounds.bottom - bounds.top
+            corners = [(0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1)]
+            return (not user.IsZoomed(hwnd) and shadow_visible
+                    and bool(gdi.PtInRegion(region, width // 2, height // 2))
+                    and not any(gdi.PtInRegion(region, x, y) for x, y in corners))
+        finally:
+            gdi.DeleteObject(region)
+
+    def wait_for_shape(hwnd, rounded):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if frame_shape(hwnd, rounded):
+                return True
+            time.sleep(0.05)
+        return False
 
     @cb_type
     def window(hwnd, _):
@@ -165,6 +208,13 @@ def window_state(pid):
 
         user.EnumChildWindows(hwnd, child, 0)
         state["separateViews"] = len(children) >= 2
+        if state["maximizedWorkArea"]:
+            try:
+                user.ShowWindowAsync(hwnd, 9)  # SW_RESTORE
+                state["roundedNativeFrame"] = wait_for_shape(hwnd, True)
+            finally:
+                user.ShowWindowAsync(hwnd, 3)  # SW_MAXIMIZE
+                state["flatMaximizedFrame"] = wait_for_shape(hwnd, False)
         return False
 
     user.EnumWindows(window, 0)
@@ -234,7 +284,8 @@ def main():
                 expected = dict(binding=True, invalidSize=True, invalidOrientation=True,
                                 invalidMethod=True, iframeExcluded=True, hostContract=True, inactive=True,
                                 versionRejected=True, connected=True, detached=True, modalIsolation=True, invalidBackdrop=True,
-                                preference=True, windowCommandExcluded=True, maximizedWorkArea=True, separateViews=True)
+                                preference=True, windowCommandExcluded=True, maximizedWorkArea=True, separateViews=True,
+                                roundedNativeFrame=True, flatMaximizedFrame=True)
                 assert result == expected, result
                 print("Verified desktop host contract and sandboxed PDF bridge, route restriction, IPC and validation")
             except Exception:
