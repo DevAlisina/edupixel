@@ -1,0 +1,3 @@
+#include "EduPixel.rc"
+
+1 24 "EduPixelLauncher.exe.manifest"

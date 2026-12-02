@@ -108,10 +108,10 @@ jobs:
           mkdir -p build/portable/stub
           flags=()
           if [[ "$DESKTOP" == "true" ]]; then flags+=(-DEDUPIXEL_DESKTOP); fi
-          "${TRIPLET}-windres" -I windows/branding windows/branding/EduPixel.rc -O coff -o build/portable/icon.o
+          "${TRIPLET}-windres" -I windows/branding windows/branding/EduPixelLauncher.rc -O coff -o build/portable/launcher.o
           "${TRIPLET}-g++-posix" "${flags[@]}" -std=c++17 -O2 -Wall -Wextra -static -static-libgcc -static-libstdc++ \
             -mwindows -Wl,--major-subsystem-version,6,--minor-subsystem-version,1 \
-            windows/portable/launcher.cpp build/portable/icon.o -o build/portable/stub/launcher.exe \
+            windows/portable/launcher.cpp build/portable/launcher.o -o build/portable/stub/launcher.exe \
             -liphlpapi -lws2_32 -lshell32 -lgdi32 -lole32 -lpropsys -lshlwapi -lcomctl32 -luuid
           "${TRIPLET}-objdump" -p build/portable/stub/launcher.exe | tee build/portable/pe-info.txt
           python3 scripts/build-cache.py record build/portable/stub build/portable/stub-provenance.json "$BUILD_KEY"

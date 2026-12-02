@@ -7,6 +7,7 @@
 #include <iphlpapi.h>
 #include <ws2tcpip.h>
 #include <shellapi.h>
+#include <commctrl.h>
 #include "../branding/taskbar.h"
 #ifdef EDUPIXEL_MODULAR
 #include <shlobj.h>
@@ -761,6 +762,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     // Remove the working directory from the process's legacy DLL search path.
     SetDllDirectoryW(L"");
     SetProcessDPIAware();
+    InitCommonControls();
     std::vector<wchar_t> ownPath(32768);
     DWORD length = GetModuleFileNameW(nullptr, ownPath.data(), static_cast<DWORD>(ownPath.size()));
     if (!length || length >= ownPath.size()) return 1;

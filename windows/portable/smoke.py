@@ -13,6 +13,7 @@ import tempfile
 import time
 from urllib.request import urlopen
 import shutil
+import xml.etree.ElementTree as ET
 from taskbar_test import verify_taskbar
 
 user = ctypes.WinDLL("user32", use_last_error=True)
@@ -128,6 +129,39 @@ def verify_crash_cleanup(bootstrap, launcher_window, browser_window, root, healt
                 kernel.CloseHandle(handle)
 
 
+def verify_visual_styles(executable):
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.LoadLibraryExW.argtypes = [wintypes.LPCWSTR, wintypes.HANDLE, wintypes.DWORD]
+    kernel.LoadLibraryExW.restype = wintypes.HMODULE
+    kernel.FindResourceW.argtypes = [wintypes.HMODULE, ctypes.c_void_p, ctypes.c_void_p]
+    kernel.FindResourceW.restype = wintypes.HANDLE
+    kernel.SizeofResource.argtypes = [wintypes.HMODULE, wintypes.HANDLE]
+    kernel.SizeofResource.restype = wintypes.DWORD
+    kernel.LoadResource.argtypes = [wintypes.HMODULE, wintypes.HANDLE]
+    kernel.LoadResource.restype = wintypes.HANDLE
+    kernel.LockResource.argtypes = [wintypes.HANDLE]
+    kernel.LockResource.restype = ctypes.c_void_p
+    kernel.FreeLibrary.argtypes = [wintypes.HMODULE]
+    kernel.FreeLibrary.restype = wintypes.BOOL
+    module = kernel.LoadLibraryExW(str(executable), None, 0x00000002)
+    if not module:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        resource = kernel.FindResourceW(module, 1, 24)
+        assert resource, "Launcher has no embedded application manifest"
+        data = kernel.LockResource(kernel.LoadResource(module, resource))
+        size = kernel.SizeofResource(module, resource)
+        assert data and size, "Launcher manifest could not be read"
+        manifest = ET.fromstring(ctypes.string_at(data, size))
+        dependencies = manifest.findall(
+            "./a:dependency/a:dependentAssembly/a:assemblyIdentity",
+            {"a": "urn:schemas-microsoft-com:asm.v1"})
+        assert any(d.get("name") == "Microsoft.Windows.Common-Controls"
+                   and d.get("version") == "6.0.0.0" for d in dependencies), "Visual styles dependency missing"
+    finally:
+        kernel.FreeLibrary(module)
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="EduPixel smoke ") as directory:
         installed = "--installed" in sys.argv[2:]
@@ -145,6 +179,9 @@ def main():
         if modular:
             logs.mkdir(parents=True, exist_ok=True)
             (logs / "launcher.log").write_bytes(b"x" * (2 * 1024 * 1024))
+        launcher = (root / "versions" / (root / "current.txt").read_text().strip()
+                    / "EduPixelLauncher.exe") if modular else exe
+        verify_visual_styles(launcher)
         p = subprocess.Popen([str(exe)], cwd=root)
         hwnd = None
         desktop = '--desktop' in sys.argv[2:]
