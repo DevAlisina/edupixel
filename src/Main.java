@@ -2024,6 +2024,7 @@ public class Main {
             case "/" -> UiTemplates.asset();
             case "/index.html", "/classic.html" -> "index.html";
             case "/modern.html", "/modern.css", "/modern.js", "/modern-data.js", "/modern-host.js", "/ui-template.js" -> path.substring(1);
+            case "/overlay-scrollbar.css", "/overlay-scrollbar.js", "/modern-scrollbars.js" -> path.substring(1);
             case "/login.html", "/login.js", "/theme.css", "/branding/edupixel.png", "/workspace.js", "/workspace.css", "/excel-import.js", "/excel-import.css", "/excel-import-worker.js", "/vendor/sheetjs-0.20.3.min.js", "/icons/hugeicons.svg" -> path.substring(1);
             case "/transcript/", "/transcript/index.html" -> "transcript/index.html";
             case "/reports/grades.html", "/reports/results.html", "/reports/subjects.html", "/reports/summary.html",

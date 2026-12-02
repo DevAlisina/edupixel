@@ -482,7 +482,15 @@ def run_cases(db, examples):
             assert b"/workspace.js" in response.read()
         assert request("ui-settings", "PUT", {"template": "modern"})[1]["template"] == "modern"
         with CLIENT.open("http://127.0.0.1:8080/", timeout=5) as response:
-            assert b"/modern-data.js" in response.read()
+            html = response.read()
+            assert b"/modern-data.js" in html
+        for asset, mime in (("overlay-scrollbar.css", "text/css"),
+                            ("overlay-scrollbar.js", "text/javascript"),
+                            ("modern-scrollbars.js", "text/javascript")):
+            assert f"/{asset}".encode() in html
+            with CLIENT.open(f"http://127.0.0.1:8080/{asset}", timeout=5) as response:
+                assert response.status == 200 and response.headers.get_content_type() == mime
+                assert response.read() == (PROJECT / "public" / asset).read_bytes()
         with CLIENT.open("http://127.0.0.1:8080/classic.html", timeout=5) as response:
             assert b"/workspace.js" in response.read()
     finally:
