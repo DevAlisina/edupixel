@@ -298,7 +298,7 @@ function renderStudentPager(table){
   previous.onclick=()=>{table.pageIndex--;table.render();};next.onclick=()=>{table.pageIndex++;table.render();};pager.replaceChildren(previous,label,next);
 }
 
-async function logoutModern(){try{await modernApi('/api/auth/logout','POST',{});location.replace('/login.html');}catch(error){toast(error.message);}}
+async function logoutModern(){try{await modernApi('/api/auth/logout','POST',{});await modernHost.disconnect();location.replace('/login.html');}catch(error){toast(error.message);}}
 
 function mountRecordActions(){
   if(!modernAccount.is_admin)return;
@@ -341,6 +341,7 @@ async function initializeModern(){
     modernReady=true;document.body.classList.remove('modern-loading');byId('startupStatus').hidden=true;
     mountRecordActions();
     await showModernRoute();
+    await modernHost.connect();
   }catch(error){
     const status=byId('startupStatus');status.replaceChildren(document.createTextNode(error.message+' '));
     const link=document.createElement('a');link.href='/classic.html';link.textContent='باز کردن رابط کلاسیک';status.append(link);

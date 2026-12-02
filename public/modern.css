@@ -486,3 +486,40 @@ body.excel-import-view{overflow:hidden;padding:0!important}
 
 
 body.modern-loading > :not(#startupStatus):not(script){visibility:hidden}#startupStatus{position:fixed;inset:0;display:grid;align-content:center;justify-items:center;background:var(--surface);padding:24px;text-align:center;z-index:1000}#startupStatus[hidden]{display:none}.ui-template-select{display:block;width:100%;font:inherit;padding:10px;border:1px solid var(--control);border-radius:7px;margin:12px 0;background:var(--surface);color:var(--text)}.ui-template-select+button{margin-top:8px}.ui-student-pager{display:flex;gap:12px;align-items:center;margin:12px 0}.ui-student-pager button{font:inherit;padding:7px 12px;border:1px solid var(--control);border-radius:7px;background:var(--surface)}[data-ui-template-picker]{margin-block:24px}[data-ui-template-picker] form{display:grid;gap:8px}[data-ui-template-picker] button{font:inherit;padding:10px 16px;border:0;border-radius:7px;background:var(--blue);color:#fff}[data-ui-template-picker] button:disabled{opacity:.55}
+/* A host may reserve a top inset without owning any of the page content. */
+body.has-desktop-shell { padding-top: var(--edupixel-host-inset-top, 0px); }
+body.has-desktop-shell .ui-page-bar { top: var(--edupixel-host-inset-top, 0px); }
+body.has-desktop-shell .ui-toolbar { top: calc(var(--edupixel-host-inset-top, 0px) + var(--page-bar-height)); }
+body.has-desktop-shell .profile-trigger { top: calc(var(--edupixel-host-inset-top, 0px) + 20px); }
+body.has-desktop-shell.has-page-bar .profile-trigger { top: calc(var(--edupixel-host-inset-top, 0px) + (var(--page-bar-height) - 44px) / 2); }
+body.host-profile .profile-trigger { display: none; }
+body.host-profile .ui-page-bar { padding-inline-end: var(--page-bar-padding); }
+body.has-desktop-shell.password-view #password-page { min-height: calc(100vh - var(--edupixel-host-inset-top, 0px)); }
+body.has-desktop-shell.excel-import-view { padding-top: var(--edupixel-host-inset-top, 0px) !important; }
+body.has-desktop-shell #excel-import-page { height: calc(100vh - var(--edupixel-host-inset-top, 0px)); }
+
+@media (min-width: 840px) {
+  body:not(.password-view):not(.excel-import-view) {
+    padding-inline-start: 65px;
+    padding-bottom: 0;
+  }
+  body:not(.password-view):not(.excel-import-view).has-table-editor {
+    padding-bottom: calc(var(--table-editor-height) + var(--table-editor-gap) + 12px);
+  }
+  .ui-bottom-nav {
+    left: auto; right: 0;
+    top: var(--edupixel-host-inset-top, 0px); bottom: 0;
+    width: 65px; transform: none;
+    grid-template-columns: 1fr; align-content: start; justify-items: center;
+    gap: 5px; padding: 11px 8px;
+    border: 0; border-inline-end: 1px solid var(--line); border-radius: 0;
+    background: #f6f7f8; box-shadow: none;
+  }
+  .ui-bottom-nav-item { width: 48px; height: 48px; min-height: 48px; padding: 10px; border-radius: 6px; }
+  .ui-bottom-nav-item > span:last-child { display: none; }
+  .ui-bottom-nav-item > [data-icon] .icon { width: 24px; height: 24px; }
+  .ui-page-bar, .ui-toolbar { inset-inline-start: 65px; }
+  body:not(.password-view):not(.excel-import-view) .toast { left: calc((100% - 65px) / 2); right: auto; transform: translateX(-50%); bottom: 20px; }
+  .ui-table-editor-actions { left: calc((100% - 65px) / 2); bottom: 12px; max-width: calc(100% - 89px); }
+  .has-table-editor .toast { bottom: calc(20px + var(--table-editor-height) + var(--table-editor-gap)); }
+}

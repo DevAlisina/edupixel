@@ -352,10 +352,10 @@
 <main id="password-page" aria-label="تغییر گذرواژه" hidden><section class="login" aria-labelledby="passwordTitle"><img class="brand" src="/branding/edupixel.png" alt="ادوپیکسل" width="56" height="56"><h1 id="passwordTitle">تغییر گذرواژه</h1><form id="passwordForm" novalidate><div class="field"><label for="currentPassword">گذرواژه فعلی</label><div class="password-wrap" dir="ltr"><input class="input" id="currentPassword" type="password" dir="auto" autocomplete="current-password" required><button class="password-toggle" type="button" aria-label="نمایش گذرواژه" aria-controls="currentPassword" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="eye-slash" d="M3 3l18 18" hidden/></svg></button></div></div><div class="field"><label for="newPassword">گذرواژه جدید</label><div class="password-wrap" dir="ltr"><input class="input" id="newPassword" type="password" dir="auto" autocomplete="new-password" required><button class="password-toggle" type="button" aria-label="نمایش گذرواژه" aria-controls="newPassword" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="eye-slash" d="M3 3l18 18" hidden/></svg></button></div></div><button type="submit" class="submit">ذخیره</button><button type="button" class="submit return" id="passwordBack">بازگشت</button></form><footer>با پشتیبانی <a href="https://devalisina.github.io/edupixel/" target="_blank" rel="noopener noreferrer" aria-label="ادوپیکسل، باز کردن در تب جدید">ادوپیکسل<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 5h6v6M19 5l-9 9M19 13v6H5V5h6"/></svg></a></footer></section></main>
   <footer>با پشتیبانی <a href="https://devalisina.github.io/edupixel/" target="_blank" rel="noopener noreferrer">ادوپیکسل <span aria-hidden="true">↗</span></a></footer>
   <nav class="ui-bottom-nav" id="bottomNav" aria-label="ناوبری پایین صفحه">
-    <button type="button" class="ui-bottom-nav-item" data-nav="dashboard" aria-current="page"><span data-icon="home"></span><span>خانه</span></button>
-    <button type="button" class="ui-bottom-nav-item" data-nav="classes"><span data-icon="school"></span><span>کلاس</span></button>
-    <button type="button" class="ui-bottom-nav-item" data-nav="students"><span data-icon="people"></span><span>دانش‌آموز</span></button>
-    <button type="button" class="ui-bottom-nav-item" data-nav="extended"><span data-icon="print"></span><span>گسترده</span></button>
+    <button type="button" class="ui-bottom-nav-item" data-nav="dashboard" aria-current="page" aria-label="خانه" title="خانه"><span data-icon="home"></span><span>خانه</span></button>
+    <button type="button" class="ui-bottom-nav-item" data-nav="classes" aria-label="کلاس" title="کلاس"><span data-icon="school"></span><span>کلاس</span></button>
+    <button type="button" class="ui-bottom-nav-item" data-nav="students" aria-label="دانش‌آموز" title="دانش‌آموز"><span data-icon="people"></span><span>دانش‌آموز</span></button>
+    <button type="button" class="ui-bottom-nav-item" data-nav="extended" aria-label="گسترده" title="گسترده"><span data-icon="print"></span><span>گسترده</span></button>
   </nav>
   <dialog class="ui-modal ui-assignment-modal" id="finalizeModal" aria-labelledby="finalizeTitle"><div class="ui-modal-toolbar"><h2 class="ui-modal-title" id="finalizeTitle">دوره</h2><button type="button" data-modal-close aria-label="بستن" class="close" data-icon="close"></button></div><div class="ui-modal-content" id="finalizeContent"></div></dialog>
   <dialog class="ui-modal" id="profileModal" aria-labelledby="profileName">
@@ -400,6 +400,7 @@
   <script src="/solar-date-picker.js"></script>
   <script src="/ui-template.js"></script>
   <script src="/modern.js"></script>
+  <script src="/modern-host.js"></script>
   <script src="/modern-data.js"></script>
 </body>
 </html>

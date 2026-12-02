@@ -1827,6 +1827,7 @@
       byId('profileButton').hidden = ['password','excel-import'].includes(destination);
       byId('bottomNav').hidden = ['password','excel-import'].includes(destination);
       document.title = pages[destination].title;
+      if (typeof modernHost !== 'undefined') modernHost.sync(destination);
       window.scrollTo(0, 0);
       if (moveFocus) {
         const heading = pages[destination].element.querySelector('h1') || pages[destination].element;

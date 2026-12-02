@@ -57,3 +57,53 @@ loopback server. Manual Windows 7 verification should include saving and
 cancelling an A4 landscape report, an A4 portrait report, and an A5
 transcript; verify their page counts, dimensions, Farsi fonts and borders,
 including a report opened in a popup. No school data is needed for the test.
+
+## Desktop host contract (v1)
+
+The modern web UI can run in an ordinary browser without this API. A host
+implementation exposes a versioned, transport-neutral JavaScript interface:
+
+```js
+const host = window.EduPixel?.host;
+if (host?.version === 1) {
+  const session = await host.connect({
+    version: 1,
+    onCommand(id) { /* dispatch an application-owned command ID */ },
+    onSearch({query, scope, limit}) { return []; }
+  });
+  const rendered = await session.update({
+    profile: {name: "Name", username: "user", visible: true},
+    menus: [{id: "test", label: "Test", items: [{id: "test.run", label: "Run"}]}],
+    searchEnabled: true,
+    searchScopes: [{id: "all", label: "All"}]
+  });
+  // Hide the in-page profile only when rendered.profile === true.
+  await session.disconnect();
+}
+```
+
+- Version 1 supports one asynchronous connection per document. Unsupported
+  versions reject; failure or absence of the host must retain browser UI.
+- Both host and session advertise capability flags (profile, menu, search,
+  windowFrame). update accepts partial snapshots and resolves to booleans
+  for the visible profile, menu and search. Unavailable capabilities should
+  report false. disconnect restores ordinary window chrome.
+- Commands are opaque application IDs, never arbitrary JavaScript. Search
+  callbacks return an array of {id, label, detail} (or a Promise thereof);
+  search input and scope are supplied by the host. The web app owns access
+  checks, navigation, data and actions. A host must render strings as text.
+- An optional theme of "light" or "dark" overrides the system appearance.
+  The host reserves its occupied height in the CSS custom property
+  --edupixel-host-inset-top on the document root, in CSS pixels.
+- The Windows implementation uses a bundled, host-owned Shadow DOM shell
+  and Win32 window commands over the existing CEF message router. Shadow
+  DOM isolates styles, not security privileges. Native modal web dialogs
+  may overlay the shell while open. The classic template is not an adapter
+  and retains ordinary window chrome. Report and popup bindings are separate.
+- To implement another host, implement this contract; the modern template
+  does not call or depend on the CEF-specific IPC function.
+
+The Windows bridge smoke test exercises negotiation, profile/search rendering,
+disconnect, and the existing PDF checks. Manual checks: narrow/wide layouts,
+system light/dark, search scopes, menu test commands, dragging, double-click,
+resize, minimize, maximize/restore, close, login/logout and classic fallback.

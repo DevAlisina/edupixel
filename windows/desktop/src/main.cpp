@@ -105,7 +105,10 @@ public:
             auto icon = LoadImageW(instance, MAKEINTRESOURCEW(101), IMAGE_ICON, x, y, LR_SHARED);
             if (icon) SendMessageW(hwnd, WM_SETICON, size, reinterpret_cast<LPARAM>(icon));
         }
-        if (main) ShowWindow(hwnd, SW_MAXIMIZE);
+        if (main) {
+            bridge_.SetPrimaryBrowser(browser->GetIdentifier());
+            ShowWindow(hwnd, SW_MAXIMIZE);
+        }
     }
     void OnBeforeClose(CefRefPtr<CefBrowser> browser) override {
         bridge_.BeforeClose(browser);
@@ -136,7 +139,7 @@ public:
                 ShellExecuteW(nullptr, L"open", kProjectUrl, nullptr, nullptr, SW_SHOWNORMAL);
             return true;
         }
-        bridge_.BeforeBrowse(browser, frame);
+        bridge_.BeforeBrowse(browser, frame, request->GetURL());
         return false;
     }
     void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser, TerminationStatus) override {
@@ -207,7 +210,7 @@ public:
         window.style |= WS_MAXIMIZE;
         CefBrowserSettings settings;
         if (!CefBrowserHost::CreateBrowser(window, new BrowserClient(origin, entryPoint_),
-                                           url_, settings, edupixel::BridgeExtraInfo(origin), nullptr)) {
+                                           url_, settings, edupixel::BridgeExtraInfo(origin, true), nullptr)) {
             failed = true;
             CefQuitMessageLoop();
         }

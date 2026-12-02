@@ -16,17 +16,28 @@ from urllib.parse import urlsplit
 
 HOME = """<!doctype html><meta charset="utf-8"><script>
 window.addEventListener('DOMContentLoaded', async () => {
-    if (window.EduPixel || window.edupixelNativeQuery) {
-        await fetch('/result', {method:'POST', body:JSON.stringify({root:false})});
-        return;
-    }
+    const result = {};
+    try {
+        const host = window.EduPixel?.host;
+        result.hostContract = host?.version === 1 && !window.EduPixel.pdf;
+        result.inactive = !document.querySelector('[data-edupixel-shell]');
+        try { await host.connect({version:999, onCommand:() => {}}); result.versionRejected = false; }
+        catch { result.versionRejected = true; }
+        const connection = await host.connect({version:1, onCommand:() => {}, onSearch:() => []});
+        const ack = await connection.update({profile:{name:'Test',username:'test'}, menus:[],
+            searchScopes:[{id:'all',label:'All'}],searchEnabled:true});
+        result.connected = ack.profile && ack.search && !!document.querySelector('[data-edupixel-shell]');
+        await connection.disconnect();
+        result.detached = !document.querySelector('[data-edupixel-shell]');
+    } catch (error) { result.error = String(error); }
+    sessionStorage.setItem('shell-test', JSON.stringify(result));
     location.replace('/reports/results.html');
 });
 </script>"""
 
 REPORT = """<!doctype html><meta charset="utf-8"><script>
 window.addEventListener('DOMContentLoaded', async () => {
-    const result = {};
+    const result = JSON.parse(sessionStorage.getItem('shell-test') || '{}');
     try {
         result.binding = typeof window.EduPixel?.pdf?.export === 'function';
         if (!result.binding) throw new Error('Missing native bridge');
@@ -131,9 +142,10 @@ def main():
                     if proc.poll() is not None or time.monotonic() >= deadline:
                         raise RuntimeError("CEF did not report the PDF bridge smoke result")
                 expected = dict(binding=True, invalidSize=True, invalidOrientation=True,
-                                invalidMethod=True, iframeExcluded=True)
+                                invalidMethod=True, iframeExcluded=True, hostContract=True, inactive=True,
+                                versionRejected=True, connected=True, detached=True)
                 assert result == expected, result
-                print("Verified sandboxed PDF bridge, route restriction, IPC and validation")
+                print("Verified desktop host contract and sandboxed PDF bridge, route restriction, IPC and validation")
             except Exception:
                 if log.is_file():
                     print(log.read_text(encoding="utf-8", errors="replace"))

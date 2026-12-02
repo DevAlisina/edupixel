@@ -15,13 +15,23 @@ if(NOT USE_SANDBOX)
   message(FATAL_ERROR "CEF sandbox must be enabled")
 endif()
 add_subdirectory("${CEF_LIBCEF_DLL_WRAPPER_PATH}" libcef_dll_wrapper)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  shell/shell.js shell/shell.css shell/edupixel-blue.svg shell/edupixel-white.svg)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/shell/shell.js" SHELL_SCRIPT)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/shell/shell.css" SHELL_CSS)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/shell/edupixel-blue.svg" SHELL_BLUE_LOGO)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/shell/edupixel-white.svg" SHELL_WHITE_LOGO)
+configure_file(shell/shell_binding.h.in generated/shell_binding.h @ONLY)
+
 add_executable(EduPixelDesktop WIN32
   src/main.cpp
   src/bridge/javascript_bridge.cpp
+  src/window/window_frame.cpp
   src/pdf/pdf_export_service.cpp
   ../branding/EduPixel.rc
 )
-target_include_directories(EduPixelDesktop PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../branding")
+target_include_directories(EduPixelDesktop PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../branding" "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_compile_options(EduPixelDesktop PRIVATE /utf-8)
 SET_CEF_TARGET_OUT_DIR()
 SET_EXECUTABLE_TARGET_PROPERTIES(EduPixelDesktop)
 set_target_properties(EduPixelDesktop PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CEF_TARGET_OUT_DIR}")

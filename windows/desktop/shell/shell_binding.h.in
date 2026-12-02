@@ -1,0 +1,15 @@
+#pragma once
+#include <string>
+namespace edupixel {
+inline std::string ShellBinding() {
+    std::string script = R"EDUPIXELSHELL(@SHELL_SCRIPT@)EDUPIXELSHELL";
+    const auto replace = [&script](const char* key, const char* value) {
+        const auto position = script.find(key);
+        if (position != std::string::npos) script.replace(position, std::char_traits<char>::length(key), value);
+    };
+    replace("__SHELL_CSS__", R"EDUPIXELSHELL(@SHELL_CSS@)EDUPIXELSHELL");
+    replace("__BLUE_LOGO__", R"EDUPIXELSHELL(@SHELL_BLUE_LOGO@)EDUPIXELSHELL");
+    replace("__WHITE_LOGO__", R"EDUPIXELSHELL(@SHELL_WHITE_LOGO@)EDUPIXELSHELL");
+    return script;
+}
+}
