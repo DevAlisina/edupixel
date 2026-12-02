@@ -320,9 +320,9 @@ async function persistTable(table,rows){
 
 async function persistMembership(student,action,values){
   if(action==='withdraw'){
-    await modernApi('/api/students/'+student.id+'/dismiss','POST',{membership_id:student.membership_id,dismissed_at:isoDate(values.date),dismissal_letter_number:valueOrNull(values.letter),dismissal_authority:valueOrNull(values.authority),admission_grade:valueOrNull(values.admission_grade),admission_section:valueOrNull(values.admission_section),admission_year:numberOrNull(values.admission_year)});
+    await modernApi('/api/students/'+student.id+'/dismiss','POST',{membership_id:student.membership_id,dismissed_at:isoDate(values.date),dismissal_letter_number:valueOrNull(values.letter),dismissal_authority:valueOrNull(values.authority)});
   }else{
-    await modernApi('/api/students/'+student.id+'/readmit','POST',{membership_id:student.membership_id,asas_number:values.asas_number,admission_date:isoDate(values.admission_date),admission_letter_number:valueOrNull(values.admission_letter_number),admission_authority:valueOrNull(values.admission_authority)});
+    await modernApi('/api/students/'+student.id+'/readmit','POST',{membership_id:student.membership_id,asas_number:values.asas_number,admission_date:isoDate(values.admission_date),admission_letter_number:valueOrNull(values.admission_letter_number),admission_authority:valueOrNull(values.admission_authority),admission_grade:valueOrNull(values.admission_grade),admission_section:valueOrNull(values.admission_section),admission_year:numberOrNull(values.admission_year)});
   }
 }
 
@@ -365,20 +365,28 @@ function renderStudentPager(table){
 
 async function logoutModern(){try{await modernApi('/api/auth/logout','POST',{});await modernHost.disconnect();location.replace('/login.html');}catch(error){toast(error.message);}}
 
+function recordActions(table,resource){
+  return [
+    {label:'ویرایش',run:()=>{
+      if(table===studentTable){toast('برای ویرایش، نمایه دانش‌آموز را باز کنید.');return;}
+      if(table.rows.length)table.beginEdit();
+    }},
+    {label:'حذف',run:()=>{
+      if(!table.rows.length)return;
+      table.beginSelection(async ids=>{
+        if(!ids.length)return toast('حداقل یک ردیف انتخاب کنید.');
+        if(!confirm('اطلاعات '+ids.length.toLocaleString('fa-AF')+' ردیف انتخاب‌شده و سوابق وابسته حذف شوند؟'))return;
+        try{for(const id of ids)await modernApi('/api/'+resource+'/'+id,'DELETE');table.endSelection();await reloadModernData();table.render();toast('اطلاعات حذف شدند.');}
+        catch(error){toast(error.message);await reloadModernData();table.endSelection();}
+      });
+    }}
+  ];
+}
+
 function mountRecordActions(){
   if(!modernAccount.is_admin)return;
-  for(const [table,resource] of [[teacherTable,'teachers'],[academicYearTable,'academic-years'],[classTable,'classes'],[subjectTable,'subjects'],[studentTable,'students']]){
-    const controls=document.createElement('div');controls.className='ui-student-pager';
-    const edit=document.createElement('button'),remove=document.createElement('button');
-    edit.type=remove.type='button';edit.textContent='ویرایش';remove.textContent='حذف';
-    edit.onclick=()=>{if(table===studentTable){toast('برای ویرایش، نمایه دانش‌آموز را باز کنید.');return;}if(table.rows.length)table.beginEdit();};
-    remove.onclick=()=>{if(!table.rows.length)return;table.beginSelection(async ids=>{
-      if(!ids.length)return toast('حداقل یک ردیف انتخاب کنید.');
-      if(!confirm('اطلاعات '+ids.length.toLocaleString('fa-AF')+' ردیف انتخاب‌شده و سوابق وابسته حذف شوند؟'))return;
-      try{for(const id of ids)await modernApi('/api/'+resource+'/'+id,'DELETE');table.endSelection();await reloadModernData();table.render();toast('اطلاعات حذف شدند.');}
-      catch(error){toast(error.message);await reloadModernData();table.endSelection();}
-    });};
-    controls.append(edit,remove);table.container.before(controls);
+  for(const {table,resource,toolbar,leadingActions=[]} of recordToolbars){
+    toolbar.setActions([...leadingActions,...recordActions(table,resource)]);
   }
 }
 

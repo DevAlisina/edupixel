@@ -1145,12 +1145,6 @@ public class Main {
                     java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kabul")).toString()));
                 changes.put("dismissal_letter_number", optStr(body,"dismissal_letter_number"));
                 changes.put("dismissal_authority", optStr(body,"dismissal_authority"));
-                // The manual admission fields are only applicable when this membership has no registrations.
-                if (Database.queryList(conn, "SELECT id FROM enrollments WHERE membership_id=? LIMIT 1", membershipId).isEmpty()) {
-                    for (String field : List.of("admission_grade", "admission_section", "admission_year")) {
-                        if (body.get(field) != null) changes.put(field, membershipValue(body, field));
-                    }
-                }
                 if (asLong(rows.getFirst().get("is_dismissed")) == 0) updateRecord(conn,"student_memberships",membershipId,changes);
             }
             return true;

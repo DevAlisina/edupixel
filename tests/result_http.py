@@ -769,6 +769,27 @@ def run_membership_cases(db):
     assert request(old_path)[1]["results"] == archived["results"]
     print("PASS: student record isolates memberships and preserves unique curricula and individual result calculations")
     assert not db.execute("PRAGMA foreign_key_check").fetchall()
+    # Dismissal must never rewrite admission metadata, even without registrations.
+    code, manual = request("students", "POST", {
+        "first_name": "Manual", "father_name": "Test", "asas_number": "manual-old",
+        "admission_year": 1400, "admission_grade": "3", "admission_section": "A"
+    })
+    assert code == 201, manual
+    mid, sid = manual["membership_id"], manual["id"]
+    code, dismissed = request(f"students/{sid}/dismiss", "POST", {
+        "membership_id": mid, "admission_year": 1401,
+        "admission_grade": "4", "admission_section": "B"
+    })
+    assert code == 200 and dismissed["is_dismissed"] == 1
+    assert (dismissed["admission_year"], dismissed["admission_grade"], dismissed["admission_section"]) == (1400, "3", "A")
+    code, readmitted = request(f"students/{sid}/readmit", "POST", {
+        "membership_id": mid, "asas_number": "manual-new", "admission_year": 1405,
+        "admission_grade": "8", "admission_section": "C"
+    })
+    assert code == 200 and readmitted["is_dismissed"] == 0
+    assert (readmitted["admission_year"], readmitted["admission_grade"], readmitted["admission_section"]) == (1405, "8", "C")
+    previous = readmitted["memberships"][1]
+    assert (previous["admission_year"], previous["admission_grade"], previous["admission_section"]) == (1400, "3", "A")
     print("PASS: membership history, dismissal, atomic readmission, historical reports, and bulk import")
 
 

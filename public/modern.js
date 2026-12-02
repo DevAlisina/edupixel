@@ -1488,15 +1488,16 @@
           {key:'admission_authority',label:'مرجع'}
         ];
         this.content.replaceChildren();
-        this.fields = fields.map(spec => {
+        const appendField = spec => {
           const field = document.createElement('div'); field.className = 'ui-field';
           const label = document.createElement('label');
           const input = document.createElement('input');
           input.id = 'student-action-' + spec.key; input.name = spec.key;
           label.htmlFor = input.id; label.textContent = spec.label;
-          input.type = 'text'; input.dir = spec.date || spec.key === 'asas_number' ? 'ltr' : 'auto';
-          input.maxLength = spec.date ? 10 : 200;
-          if (spec.date) { input.placeholder = '1405/01/01'; }
+          input.type = 'text'; input.dir = spec.date || spec.key === 'asas_number' || spec.numeric ? 'ltr' : 'auto';
+          input.maxLength = spec.date ? 10 : spec.numeric ? 4 : 200;
+          if (spec.numeric) input.inputMode = 'numeric';
+          if (spec.date) input.placeholder = '1405/01/01';
           if (spec.required) input.setAttribute('aria-required','true');
           if (withdrawal && student.withdrawal) input.value = student.withdrawal[spec.key] || '';
           const error = document.createElement('p'); error.className = 'ui-field-message'; error.id = input.id + '-error'; error.hidden = true; error.setAttribute('role','alert');
@@ -1504,22 +1505,17 @@
           input.addEventListener('input', () => { field.classList.remove('is-invalid'); input.removeAttribute('aria-invalid'); error.hidden = true; });
           field.append(label,input); this.content.append(field,error);
           return {spec,field,input,error};
-        });
-        {
+        };
+        this.fields = fields.map(appendField);
+        if (!withdrawal) {
           const note = document.createElement('p'); note.className = 'ui-form-note';
           note.textContent = 'در صورتی که دانش‌آموز استثنا است و اطلاعات فوق نیاز به ورود دستی دارد، در غیر آن صورت خالی بگذارید. صنف و شعبه و سال شمولیت دستی تنها در صورتی نیاز است که دانش‌آموز از قبل در سیستم سابقه نداشته باشد. در غیر این صورت سیستم خودکار از طریق ثبت‌نام‌ها، صنف دانش‌آموز را تعیین می‌کند.';
           this.content.append(note);
-        }
-        if (withdrawal) {
-          for (const spec of [{key:'admission_grade',label:'صنف شمولیت'},{key:'admission_section',label:'شعبه شمولیت'},{key:'admission_year',label:'سال شمولیت'}]) {
-            const field = document.createElement('div'); field.className = 'ui-field';
-            const label = document.createElement('label'), input = document.createElement('input'), error = document.createElement('p');
-            input.id = 'student-action-' + spec.key; input.name = spec.key; input.type = 'text'; input.dir = 'auto'; input.maxLength = 100;
-            input.value = student.withdrawal?.[spec.key] || '';
-            label.htmlFor = input.id; label.textContent = spec.label;
-            error.className = 'ui-field-message'; error.hidden = true; error.setAttribute('role','alert');
-            field.append(label,input); this.content.append(field,error); this.fields.push({spec,field,input,error});
-          }
+          this.fields.push(...[
+            {key:'admission_grade',label:'صنف شمولیت'},
+            {key:'admission_section',label:'شعبه شمولیت'},
+            {key:'admission_year',label:'سال شمولیت',numeric:true}
+          ].map(appendField));
         }
         this.modal.show(trigger);
       }
@@ -1532,6 +1528,7 @@
           const value = input.value.trim(); let message = '';
           if (spec.required && !value) message = spec.label + ' را وارد کنید.';
           else if (spec.date && value && solarDateKey(value) === null) message = 'تاریخ شمسی معتبر وارد کنید.';
+          else if (spec.numeric && value && (integerValue(value) === null || integerValue(value) < 1 || value.length !== 4)) message = 'سال شمولیت باید چهار رقم معتبر باشد.';
           else if (spec.key === 'asas_number' && studentTable.rows.some(row => row.id !== student.id && [row.asas_number,...(row.membershipHistory||[]).map(m=>m.asas_number)].some(n=>normalizeAsas(n)===normalizeAsas(value)))) message = 'شناسه اساس باید یکتا باشد.';
           field.classList.toggle('is-invalid',Boolean(message));
           error.hidden = !message; error.textContent = message;
@@ -2119,8 +2116,14 @@
     function openStudentRecordPreview(id){const student=studentTable.rows.find(row=>row.id===id);if(!student)return;openExistingPreview('/reports/student-record.html?student_id='+id+'&membership_id='+(student.membership_id??id));}
     const reportPaths={'report/cover':'cover','report/results':'results','report/opinion':'review','report/result-list':'summary','report/subject-list':'subjects','report/students-by-result':'result-lists','report/grade12-summary':'grade12-statistics-all','report/grade12-single':'grade12-statistics','report/marks-slip':'grades'};
     function openClassReport(id){const cls=selectedClass();if(!cls){toast('ابتدا کلاس ثبت‌شده را در خانه انتخاب کنید.');return;}const path=reportPaths[id];if(path.startsWith('grade12-statistics')&&(String(cls.grade)!=='12'||term.value!=='TERM_2')){toast('آمار دوازدهم برای دوره سالانه صنف دوازدهم است.');return;}const q=new URLSearchParams({class_id:cls.id});if(path!=='cover')q.set('term',term.value);openExistingPreview('/reports/'+path+'.html?'+q);}
-    const studentToolbar=new ToolbarComponent(byId('studentToolbar'));
-    studentToolbar.setActions([{label:'ورود اطلاعات از طریق اکسل',run:()=>{if(studentTable.editing){toast('ابتدا تغییرات جدول را تأیید یا لغو کنید.');return;}navigate('excel-import');}}]);
+    const recordToolbars = [
+      {page:'student-records', table:studentTable, resource:'students', toolbar:new ToolbarComponent(byId('studentToolbar')),
+        leadingActions:[{label:'ورود اطلاعات از طریق اکسل',run:()=>{if(studentTable.editing){toast('ابتدا تغییرات جدول را تأیید یا لغو کنید.');return;}navigate('excel-import');}}]},
+      {page:'teachers', table:teacherTable, resource:'teachers', toolbar:new ToolbarComponent(byId('teacherToolbar'))},
+      {page:'academic-years', table:academicYearTable, resource:'academic-years', toolbar:new ToolbarComponent(byId('academicYearToolbar'))},
+      {page:'class-records', table:classTable, resource:'classes', toolbar:new ToolbarComponent(byId('classToolbar'))},
+      {page:'subjects', table:subjectTable, resource:'subjects', toolbar:new ToolbarComponent(byId('subjectToolbar'))}
+    ];
     // Excel mapping and canvas interface adapted from public/excel-import.js.
     let excelImportCleanup=null;
     function closeExcelImport(){if(excelImportCleanup)excelImportCleanup();excelImportCleanup=null;}
@@ -2300,7 +2303,7 @@
       if (destination === 'dashboard') syncWorkspaceChoices();
       if (destination === 'student-profile') renderStudentProfile();
       profileToolbar.show(destination === 'student-profile');
-      studentToolbar.show(destination==='student-records'&&modernAccount.is_admin);
+      for (const {page,toolbar} of recordToolbars) toolbar.show(destination===page&&modernAccount.is_admin);
       if(destination==='excel-import'){if(!excelImportCleanup)renderExcelImport(byId('excel-import-page'));}else closeExcelImport();
       document.body.classList.toggle('excel-import-view',destination==='excel-import');
       if (destination === 'extended') updateExtendedWorkspace();

@@ -200,3 +200,64 @@ test('grade save prepares all requests once and retains original period after aw
     {enrollment_id:2,term:'TERM_1',scores:{4:20}}
   ]));
 });
+
+test('membership modals expose distinct field sets and only readmission has the manual note',()=>{
+  const node=tag=>({tag,children:[],value:'',classList:{remove(){},toggle(){}},setAttribute(){},addEventListener(){},
+    append(...children){this.children.push(...children);},replaceChildren(){this.children=[];}});
+  const start=source.indexOf('    class StudentActionForm {');
+  const end=source.indexOf('    const studentActionForm',start);
+  const student={id:1,withdrawal:{date:'1405/01/01',letter:'6',authority:'School'}};
+  const Form=vm.runInNewContext(source.slice(start,end)+'\nStudentActionForm',{
+    studentTable:{rows:[student]},profileId:1,document:{createElement:node}
+  });
+  const form=Object.create(Form.prototype);
+  form.title=node('h2');form.content=node('div');form.modal={show(){}};
+  form.open('withdraw');
+  assert.equal(form.title.textContent,'منفک');
+  assert.equal(form.fields.map(f=>f.spec.key).join(','),'date,letter,authority');
+  assert.ok(!form.content.children.some(n=>n.className==='ui-form-note'));
+  assert.equal(form.fields[0].input.value,'1405/01/01');
+  form.open('change-asas');
+  assert.equal(form.title.textContent,'تغییر اساس');
+  assert.equal(form.fields.map(f=>f.spec.key).join(','),'asas_number,admission_date,admission_letter_number,admission_authority,admission_grade,admission_section,admission_year');
+  assert.equal(form.content.children[8].className,'ui-form-note');
+  assert.equal(form.fields[6].input.value,'');
+});
+
+test('membership requests send admission fields only to readmission',async()=>{
+  const data=fs.readFileSync(require.resolve('../public/modern-data.js'),'utf8');
+  const start=data.indexOf('async function persistMembership('),end=data.indexOf('async function saveAssignment(',start);
+  const calls=[];
+  const persist=vm.runInNewContext(data.slice(start,end)+'\npersistMembership',{
+    modernApi:async(path,method,body)=>calls.push({path,body}),isoDate:v=>v||null,
+    valueOrNull:v=>v||null,numberOrNull:v=>v?Number(v):null
+  });
+  const student={id:2,membership_id:3},values={date:'1405/01/01',letter:'4',authority:'school',asas_number:'10',admission_grade:'8',admission_section:'B',admission_year:'1405'};
+  await persist(student,'withdraw',values);
+  await persist(student,'change-asas',values);
+  assert.equal(calls[0].path,'/api/students/2/dismiss');
+  assert.ok(!Object.keys(calls[0].body).some(k=>k.startsWith('admission_')));
+  assert.equal(calls[1].path,'/api/students/2/readmit');
+  assert.equal(calls[1].body.admission_grade,'8');
+  assert.equal(calls[1].body.admission_section,'B');
+  assert.equal(calls[1].body.admission_year,1405);
+});
+
+test('record actions mount into existing toolbar components without creating a pager',()=>{
+  const data=fs.readFileSync(require.resolve('../public/modern-data.js'),'utf8');
+  const start=data.indexOf('function recordActions('),end=data.indexOf('async function initializeModern(',start);
+  const actions=[];
+  const studentTable={rows:[{id:1}]};
+  let edits=0,selections=0;
+  const teacherTable={rows:[{id:2}],beginEdit(){edits++;},beginSelection(){selections++;}};
+  const recordToolbars=[
+    {table:studentTable,resource:'students',toolbar:{setActions(a){actions.push(a);}},leadingActions:[{label:'ورود اطلاعات از طریق اکسل'}]},
+    {table:teacherTable,resource:'teachers',toolbar:{setActions(a){actions.push(a);}}}
+  ];
+  const mount=vm.runInNewContext(data.slice(start,end)+'\nmountRecordActions',{modernAccount:{is_admin:true},studentTable,recordToolbars});
+  mount();
+  assert.equal(actions[0].map(a=>a.label).join(','),'ورود اطلاعات از طریق اکسل,ویرایش,حذف');
+  assert.equal(actions[1].map(a=>a.label).join(','),'ویرایش,حذف');
+  actions[1][0].run();actions[1][1].run();
+  assert.equal(edits,1);assert.equal(selections,1);
+});
