@@ -137,7 +137,7 @@ const modernHost = (() => {
     ];
     return {
       theme: modernAppearance.resolved(),
-      profile: { name: byId('profileName').textContent, username: modernAccount.username, visible: available },
+      profile: { name: byId('profileName').textContent, username: modernAccount.username, avatarUrl: modernAccount.avatar_url, visible: available },
       menus: available ? [
         { id: 'test.navigation', label: 'آزمایش', items: [
           { id: 'page:dashboard', label: 'خانه' },

@@ -33,7 +33,7 @@
             <span class="logo" aria-hidden="true">__SHELL_LOGO__</span>
             <span class="title">ادوپیکسل</span>
             <button id="profile" class="profile" title="حساب کاربری" aria-label="حساب کاربری" hidden>
-              <span class="avatar">${icons.person}</span><span class="identity"><strong id="name"></strong><span id="username" dir="ltr"></span></span>
+              <span id="avatar" class="avatar">${icons.person}</span><span class="identity"><strong id="name"></strong><span id="username" dir="ltr"></span></span>
             </button>
           </div>
           <div class="search" id="search" hidden>
@@ -300,6 +300,15 @@
         byId('profile').hidden = !profile || profile.visible === false;
         byId('name').textContent = text(profile?.name);
         byId('username').textContent = text(profile?.username);
+        const avatar = byId('avatar');
+        avatar.innerHTML = icons.person;
+        if (profile?.avatarUrl === '/api/auth/avatar') {
+            const img = document.createElement('img');
+            img.alt = '';
+            img.addEventListener('error', () => { if (avatar.contains(img)) avatar.innerHTML = icons.person; }, {once:true});
+            img.src = profile.avatarUrl;
+            avatar.replaceChildren(img);
+        }
         const scopes = byId('scope');
         const previous = scopes.value;
         scopes.replaceChildren();

@@ -399,6 +399,8 @@ public final class Database {
                     }
                 }
             }
+            addColumnIfNotExists(conn, "users", "avatar_ref TEXT", "avatar_ref");
+            addColumnIfNotExists(conn, "teachers", "avatar_ref TEXT", "avatar_ref");
             addColumnIfNotExists(conn, "students", "photo_path TEXT", "photo_path");
             addColumnIfNotExists(conn, "students", "first_name_en TEXT", "first_name_en");
             addColumnIfNotExists(conn, "students", "father_name_en TEXT", "father_name_en");

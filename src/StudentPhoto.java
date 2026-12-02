@@ -26,17 +26,25 @@ final class StudentPhoto {
     }
 
     static void write(long studentId, byte[] jpeg) throws IOException {
-        Files.createDirectories(DIRECTORY);
-        Path temporary = Files.createTempFile(DIRECTORY, ".upload-", ".tmp");
+        write(path(studentId), jpeg);
+    }
+
+    static void write(Path target, byte[] jpeg) throws IOException {
+        Files.createDirectories(target.getParent());
+        Path temporary = Files.createTempFile(target.getParent(), ".upload-", ".tmp");
         try {
             Files.write(temporary, jpeg);
-            Files.move(temporary, path(studentId), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally {
             Files.deleteIfExists(temporary);
         }
     }
 
     static byte[] normalize(byte[] upload) throws IOException {
+        return normalize(upload, 1200);
+    }
+
+    static byte[] normalize(byte[] upload, int maxSize) throws IOException {
         BufferedImage image;
         try (var input = new MemoryCacheImageInputStream(new ByteArrayInputStream(upload))) {
             var readers = ImageIO.getImageReaders(input);
@@ -57,7 +65,7 @@ final class StudentPhoto {
             throw invalidPhoto();
         }
 
-        double scale = Math.min(1.0, 1200.0 / Math.max(image.getWidth(), image.getHeight()));
+        double scale = Math.min(1.0, (double) maxSize / Math.max(image.getWidth(), image.getHeight()));
         int width = Math.max(1, (int) Math.round(image.getWidth() * scale));
         int height = Math.max(1, (int) Math.round(image.getHeight() * scale));
         var rgb = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);

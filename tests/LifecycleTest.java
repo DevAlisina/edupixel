@@ -33,6 +33,8 @@ public class LifecycleTest {
                     Database.execute("INSERT INTO enrollments (id, membership_id, class_id) VALUES (1, 1, 1)");
                     Database.execute("ALTER TABLE enrollments DROP COLUMN term1_remarks");
                     Database.execute("ALTER TABLE enrollments DROP COLUMN term2_remarks");
+                    Database.execute("ALTER TABLE users DROP COLUMN avatar_ref");
+                    Database.execute("ALTER TABLE teachers DROP COLUMN avatar_ref");
                 }
             }
             var disabledMdns = new TechnicalSettings(false, "edupixel").publishMdns(12345).response();
@@ -101,6 +103,7 @@ public class LifecycleTest {
         if (password.statusCode() != 200) throw new AssertionError(password.body());
         admin = password.headers().firstValue("Set-Cookie").orElseThrow().split(";")[0];
         String teacher = login(port, client, "grade-test", "test-password");
+        testAvatars(port, client, admin, teacher);
 
         gradeBatch(port, client, admin, "TERM_1", "{\"1\":25,\"2\":0}", 200);
         expectScore(1, "TERM_1", 25.0);
@@ -140,6 +143,67 @@ public class LifecycleTest {
         gradeBatch(port, client, teacher, "TERM_2", "{\"1\":null}", 200, true);
         expectScore(1, "TERM_2", null);
         System.out.println("Grade batch clearing tests passed");
+    }
+
+    private static void testAvatars(int port, HttpClient client, String admin, String teacher) throws Exception {
+        long userId = ((Number) Database.queryOne("SELECT user_id FROM teachers WHERE id=1").get("user_id")).longValue();
+        String userPath = "/api/users/" + userId + "/avatar";
+        String teacherPath = "/api/teachers/1/avatar";
+        String effective = "/api/auth/avatar";
+        String preset = "{\"avatar_ref\":\"preset:bears\"}";
+        String other = "{\"avatar_ref\":\"preset:stack\"}";
+        avatarSource(port, client, teacher, null);
+        avatarRequest(port, client, teacher, effective, "GET", null, null, 404);
+        avatarRequest(port, client, admin, teacherPath, "PUT", "application/json", preset.getBytes(), 200);
+        avatarSource(port, client, teacher, "teacher");
+        var inherited = avatarRequest(port, client, teacher, effective, "GET", null, null, 200);
+        if (!java.util.Arrays.equals(inherited.body(), Files.readAllBytes(Path.of("public/avatars/bears.svg"))))
+            throw new AssertionError("Teacher avatar mismatch");
+        avatarRequest(port, client, teacher, teacherPath, "GET", null, null, 403);
+        avatarRequest(port, client, teacher, userPath, "PUT", "application/json", other.getBytes(), 403);
+        avatarRequest(port, client, admin, userPath, "PUT", "application/json", other.getBytes(), 200);
+        avatarSource(port, client, teacher, "user");
+        var own = avatarRequest(port, client, teacher, effective, "GET", null, null, 200);
+        if (!java.util.Arrays.equals(own.body(), Files.readAllBytes(Path.of("public/avatars/stack.svg"))))
+            throw new AssertionError("User avatar mismatch");
+        avatarRequest(port, client, admin, userPath, "PUT", "application/json",
+            "{\"avatar_ref\":\"preset:unknown\"}".getBytes(), 400);
+        avatarRequest(port, client, admin, userPath, "PUT", "image/png", new byte[]{1,2,3}, 400);
+
+        var bitmap = new java.awt.image.BufferedImage(800, 400, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var out = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(bitmap, "png", out);
+        avatarRequest(port, client, admin, userPath, "PUT", "image/png", out.toByteArray(), 200);
+        Path file = ProfileAvatar.customPath("users", userId);
+        if (!Files.isRegularFile(file) || javax.imageio.ImageIO.read(file.toFile()).getWidth() != 512)
+            throw new AssertionError("Avatar not normalized and stored on disk");
+        var photo = avatarRequest(port, client, teacher, effective, "GET", null, null, 200);
+        if (!"image/jpeg".equals(photo.headers().firstValue("Content-Type").orElse("")))
+            throw new AssertionError("Custom avatar MIME type");
+        avatarRequest(port, client, admin, userPath, "DELETE", null, null, 200);
+        if (Files.exists(file)) throw new AssertionError("Avatar file not removed");
+        avatarSource(port, client, teacher, "teacher");
+        avatarRequest(port, client, admin, teacherPath, "DELETE", null, null, 200);
+        avatarSource(port, client, teacher, null);
+        System.out.println("Profile avatar tests passed");
+    }
+
+    private static void avatarSource(int port, HttpClient client, String cookie, String expected) throws Exception {
+        var response = avatarRequest(port, client, cookie, "/api/auth/session", "GET", null, null, 200);
+        var profile = MiniJson.parseObject(new String(response.body(), java.nio.charset.StandardCharsets.UTF_8));
+        if (!java.util.Objects.equals(expected, profile.get("avatar_source"))
+                || !java.util.Objects.equals(expected == null ? null : "/api/auth/avatar", profile.get("avatar_url")))
+            throw new AssertionError(profile);
+    }
+
+    private static HttpResponse<byte[]> avatarRequest(int port, HttpClient client, String cookie, String path,
+            String method, String contentType, byte[] body, int status) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).header("Cookie", cookie);
+        if (contentType != null) request.header("Content-Type", contentType);
+        var response = client.send(request.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
+                : HttpRequest.BodyPublishers.ofByteArray(body)).build(), HttpResponse.BodyHandlers.ofByteArray());
+        if (response.statusCode() != status) throw new AssertionError(path + ": " + response.statusCode());
+        return response;
     }
 
     private static String login(int port, HttpClient client, String username, String password) throws Exception {

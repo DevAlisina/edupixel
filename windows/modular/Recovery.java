@@ -8,6 +8,7 @@ import java.util.logging.Logger;
 final class Recovery {
     private static final Logger LOG = Logger.getLogger("EduPixel.Updater");
     private static final String PREFIX = "backup-";
+    private static final List<String> MEDIA = List.of("data/student-photos", "data/user-avatars", "data/teacher-avatars");
 
     static Path dataRoot(Path root) throws IOException {
         if (!Files.exists(root.resolve("installed.mode"))) return root.resolve("EduPixel-data");
@@ -44,14 +45,15 @@ final class Recovery {
         Path wal = data.resolve("school.db-wal");
         if (Files.exists(wal)) bytes = Math.addExact(bytes, Files.size(wal));
         bytes = Math.multiplyExact(bytes, 2);
-        Path photos = data.resolve("data/student-photos");
-        if (Files.exists(photos)) {
+        for (String directory : MEDIA) {
+            Path photos = data.resolve(directory);
+            if (!Files.exists(photos)) continue;
             try (var paths = Files.walk(photos)) {
                 for (Path path : paths.toList()) {
                     if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
                         bytes = Math.addExact(bytes, Files.size(path));
                     else if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS))
-                        throw new IOException("Unexpected student photo path");
+                        throw new IOException("Unexpected school media path");
                 }
             }
         }
@@ -62,9 +64,8 @@ final class Recovery {
     static void backup(Path root, Path staged, String oldId, String nextId) throws Exception {
         Path data = dataRoot(root);
         Path database = data.resolve("school.db");
-        Path photos = data.resolve("data/student-photos");
         if (!Files.exists(database, LinkOption.NOFOLLOW_LINKS)) {
-            if (Files.exists(photos) || Files.exists(data.resolve("school.db-wal")))
+            if (MEDIA.stream().anyMatch(path -> Files.exists(data.resolve(path))) || Files.exists(data.resolve("school.db-wal")))
                 throw new IOException("School database is missing; back up the data manually before updating");
             return;
         }
@@ -101,15 +102,17 @@ final class Recovery {
             }
             Files.delete(temporary.resolve("snapshot.log"));
             Updater.forceFile(copy);
-            if (Files.exists(photos)) {
+            for (String media : MEDIA) {
+                Path photos = data.resolve(media);
+                if (!Files.exists(photos)) continue;
                 try (var paths = Files.walk(photos)) {
                     for (Path path : paths.toList()) {
-                        Path target = temporary.resolve("data/student-photos").resolve(photos.relativize(path));
+                        Path target = temporary.resolve(media).resolve(photos.relativize(path));
                         if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) Files.createDirectories(target);
                         else if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
                             Files.copy(path, target);
                             Updater.forceFile(target);
-                        } else throw new IOException("Unexpected student photo path");
+                        } else throw new IOException("Unexpected school media path");
                     }
                 }
             }

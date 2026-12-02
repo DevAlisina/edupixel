@@ -216,7 +216,7 @@
       </div>
       <div class="ui-table-scroll" id="teacherTableContainer" tabindex="0" aria-label="فهرست اساتید" hidden>
         <table class="ui-table">
-          <thead><tr><th scope="col" class="table-id">شناسه</th><th scope="col" class="table-name">نام کامل</th><th scope="col" class="table-username">نام کاربری</th></tr></thead>
+          <thead><tr><th scope="col" class="table-id">شناسه</th><th scope="col">تصویر</th><th scope="col" class="table-name">نام کامل</th><th scope="col" class="table-username">نام کاربری</th></tr></thead>
           <tbody id="teacherTableBody"></tbody>
         </table>
       </div>
@@ -376,7 +376,7 @@
     </div>
     <div class="ui-modal-content">
       <div class="profile-head">
-        <div class="profile-avatar" data-icon="profile" aria-hidden="true"></div>
+        <div id="profileAvatar" class="profile-avatar" data-icon="profile" aria-hidden="true"></div>
         <div class="profile-identity">
           <strong id="profileName">—</strong>
           <span id="profileUsername" dir="ltr">—</span>
@@ -406,7 +406,17 @@
       </div>
     </form>
   </dialog>
-<dialog class="ui-modal ui-form-modal" id="userEditModal" aria-labelledby="userEditTitle"><div class="ui-modal-toolbar"><h2 class="ui-modal-title" id="userEditTitle">کاربر</h2><button type="button" data-modal-close aria-label="بستن" class="close" data-icon="close"></button></div><form class="ui-form" id="userForm" novalidate><div class="ui-modal-content"><div class="ui-field"><label for="userName">نام کاربری</label><input id="userName" name="userName" type="text" dir="auto" autocomplete="off" required></div><div class="ui-field"><label for="userPassword">گذرواژه</label><input id="userPassword" name="userPassword" type="password" dir="auto" autocomplete="new-password"></div><button type="button" class="ui-text-action ui-danger" id="userDelete"><span class="ui-text-action-label">حذف</span></button></div><div class="ui-modal-actions"><button class="ui-button ui-button--primary" type="submit">تأیید</button><button class="ui-button ui-button--secondary" type="button" id="userCancel">لغو</button></div><label><input id="userActive" type="checkbox" checked> کاربر فعال باشد</label></form></dialog>
+<dialog class="ui-modal ui-form-modal" id="userEditModal" aria-labelledby="userEditTitle"><div class="ui-modal-toolbar"><h2 class="ui-modal-title" id="userEditTitle">کاربر</h2><button type="button" data-modal-close aria-label="بستن" class="close" data-icon="close"></button></div><form class="ui-form" id="userForm" novalidate><div class="ui-modal-content"><div class="ui-avatar-field"><button type="button" id="userAvatarButton" class="ui-avatar-button" aria-label="انتخاب عکس نمایه"></button><button type="button" id="userAvatarEdit" class="ui-text-action">انتخاب عکس نمایه</button></div><div class="ui-field"><label for="userName">نام کاربری</label><input id="userName" name="userName" type="text" dir="auto" autocomplete="off" required></div><div class="ui-field"><label for="userPassword">گذرواژه</label><input id="userPassword" name="userPassword" type="password" dir="auto" autocomplete="new-password"></div><button type="button" class="ui-text-action ui-danger" id="userDelete"><span class="ui-text-action-label">حذف</span></button></div><div class="ui-modal-actions"><button class="ui-button ui-button--primary" type="submit">تأیید</button><button class="ui-button ui-button--secondary" type="button" id="userCancel">لغو</button></div><label><input id="userActive" type="checkbox" checked> کاربر فعال باشد</label></form></dialog>
+<dialog class="ui-modal ui-form-modal ui-avatar-modal" id="avatarModal" aria-labelledby="avatarTitle">
+  <div class="ui-modal-toolbar"><h2 class="ui-modal-title" id="avatarTitle">انتخاب عکس نمایه</h2><button type="button" data-modal-close aria-label="بستن" class="close" data-icon="close"></button></div>
+  <div class="ui-modal-content">
+    <div id="avatarPreview" class="ui-avatar-preview"></div>
+    <div class="ui-field"><span>تصاویر آماده</span><div class="ui-avatar-presets" id="avatarPresets" role="group" aria-label="تصاویر آماده"></div></div>
+    <div class="ui-field"><label for="avatarUpload">بارگذاری تصویر (JPG یا PNG، حداکثر ۵ مگابایت)</label><input id="avatarUpload" type="file" accept="image/jpeg,image/png"></div>
+    <button type="button" class="ui-text-action ui-danger" id="avatarRemove">حذف عکس نمایه</button>
+  </div>
+  <div class="ui-modal-actions"><button type="button" class="ui-button ui-button--primary" id="avatarConfirm">تأیید</button><button type="button" class="ui-button ui-button--secondary" id="avatarCancel">لغو</button></div>
+</dialog>
 <dialog class="ui-modal ui-form-modal" id="userDeleteModal" aria-labelledby="userDeleteTitle"><div class="ui-modal-toolbar"><h2 class="ui-modal-title" id="userDeleteTitle">حذف کاربر</h2><button type="button" data-modal-close aria-label="بستن" class="close" data-icon="close"></button></div><div class="ui-modal-content"><p id="userDeleteMessage"></p></div><div class="ui-modal-actions"><button class="ui-button ui-button--primary" type="button" id="userDeleteConfirm">تأیید حذف</button><button class="ui-button ui-button--secondary" type="button" id="userDeleteCancel">لغو</button></div></dialog>
   <div class="toast" id="toast" hidden><span id="toastMsg" role="status" aria-live="polite"></span><button type="button" class="close" aria-label="بستن پیام" id="closeToast" data-icon="close"></button></div>
   <script src="/solar-date-picker.js"></script>

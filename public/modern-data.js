@@ -22,6 +22,25 @@ async function modernApi(path,method='GET',body) {
   return result;
 }
 
+async function persistAvatar(resource,id,choice){
+  const path='/api/'+resource+'/'+id+'/avatar';
+  if(choice.file){
+    const response=await fetch(path,{method:'PUT',body:choice.file,credentials:'same-origin'});
+    if(response.status===401){location.replace('/login.html');throw new Error('ابتدا وارد شوید.');}
+    if(!response.ok){const error=await response.json().catch(()=>({}));throw new Error(error.error||'ذخیره عکس نمایه ناموفق بود.');}
+  }else if(choice.ref?.startsWith('preset:')){
+    await modernApi(path,'PUT',{avatar_ref:choice.ref});
+  }else if(!choice.ref){
+    await modernApi(path,'DELETE');
+  }
+}
+
+function refreshAccountAvatar(){
+  const choice={url:modernAccount.avatar_url};
+  renderAvatar(byId('profileButton'),choice);
+  renderAvatar(byId('profileAvatar'),choice);
+}
+
 function solarDisplay(iso){
   if(!iso)return '';
   const date=new Date(String(iso).slice(0,10)+'T12:00:00Z');
@@ -105,7 +124,12 @@ async function reloadModernData(){
   if(!wasDirty||!modernReady)schoolDraft.reset();
   syncWorkspaceChoices();
   academicLoadedKey=null;
-  if(modernReady)await refreshAcademicData(false);
+  if(modernReady){
+    modernAccount=await modernApi('/api/auth/session');
+    refreshAccountAvatar();
+    await modernHost.sync();
+    await refreshAcademicData(false);
+  }
 }
 
 function canWriteSubject(classId,subjectId){
@@ -131,6 +155,7 @@ function configureRole(){
   const admin=modernAccount.is_admin;
   byId('profileName').textContent=admin?'مدیر سامانه':teacherTable.rows.find(t=>t.id===modernAccount.teacher_id)?.fullName||modernAccount.username;
   byId('profileUsername').textContent=modernAccount.username;
+  refreshAccountAvatar();
   if(admin)return;
   const hide=['school-settings','teachers','academic-years','subjects','class-subjects','users','settings','report/grade12-summary','students/new','enrollments/new','teachers/new','academic-years/new','classes/new','subjects/new','class-subjects/new'];
   for(const id of hide)document.querySelectorAll('[data-target="'+id+'"]').forEach(el=>el.hidden=true);
@@ -240,6 +265,14 @@ async function persistTable(table,rows){
       if(resource==='enrollments'&&saved?.membership_id){
         row.membership_id=saved.membership_id;
         if(table.draft?.[index])table.draft[index].membership_id=saved.membership_id;
+      }
+    }
+    if(resource==='teachers'&&row.avatarDraft){
+      const id=saved?.id??row.id;
+      await persistAvatar('teachers',id,row.avatarDraft);
+      if(table.draft?.[index]){
+        table.draft[index].avatar_ref=row.avatarDraft.ref;
+        table.draft[index].avatarDraft=null;
       }
     }
     if(resource==='students'&&row.photoFile){

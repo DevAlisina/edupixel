@@ -575,6 +575,7 @@
       syncGridColumns() {
         const widths = this.columns.map(column => {
           if (column.key === 'photo') return 126;
+          if (column.key === 'avatar') return 78;
           if (column.key === 'id') return 78;
           if (column.key === 'studentId' || column.key === 'student') return 200;
           if (column.key === 'exception') return 100;
@@ -948,6 +949,86 @@
       return rows.map(row => ({ ...row, id: row.id || ++nextId }));
     }
 
+    const avatarPresets = ['bears', 'patchwork', 'landscape', 'stack', 'planets-1', 'planets-2'];
+    const avatarPresetUrl = name => '/avatars/' + name + '.svg';
+    function ownAvatar(row, resource) {
+      return {ref: row?.avatar_ref || null, url: row?.avatar_ref ? '/api/' + resource + '/' + row.id + '/avatar' : null};
+    }
+    function renderAvatar(element, choice) {
+      element.replaceChildren();
+      if (!choice?.url && !choice?.file) { element.innerHTML = icon('profile'); return; }
+      const img = document.createElement('img');
+      img.className = 'ui-avatar-image'; img.alt = '';
+      const local = choice.file ? URL.createObjectURL(choice.file) : null;
+      const release = () => { if (local) URL.revokeObjectURL(local); };
+      img.addEventListener('load', release, {once:true});
+      img.addEventListener('error', () => { release(); if (element.contains(img)) element.innerHTML = icon('profile'); }, {once:true});
+      img.src = local || choice.url;
+      element.append(img);
+    }
+
+    class AvatarPicker {
+      constructor(element) {
+        this.modal = new ModalComponent(element);
+        this.preview = byId('avatarPreview');
+        this.upload = byId('avatarUpload');
+        this.options = avatarPresets.map(name => {
+          const button = document.createElement('button');
+          button.type = 'button'; button.className = 'ui-avatar-option';
+          button.setAttribute('aria-label', 'تصویر آماده ' + (avatarPresets.indexOf(name) + 1));
+          renderAvatar(button, {url:avatarPresetUrl(name)});
+          button.addEventListener('click', () => this.choose({ref:'preset:'+name,url:avatarPresetUrl(name)}));
+          byId('avatarPresets').append(button);
+          return button;
+        });
+        this.upload.addEventListener('change', () => {
+          const file = this.upload.files[0];
+          if (!file) return;
+          if (!['image/png','image/jpeg'].includes(file.type) || file.size > 5*1024*1024) {
+            toast('عکس باید JPG یا PNG و حداکثر ۵ مگابایت باشد.');
+            this.upload.value = ''; return;
+          }
+          this.choose({ref:'custom',file});
+        });
+        byId('avatarRemove').addEventListener('click', () => this.choose({ref:null}));
+        byId('avatarCancel').addEventListener('click', () => this.modal.close());
+        byId('avatarConfirm').addEventListener('click', () => {
+          this.onConfirm?.(this.choice);
+          this.modal.close();
+        });
+        element.addEventListener('close', () => { this.onConfirm = null; this.choice = null; this.upload.value = ''; this.preview.replaceChildren(); });
+      }
+      choose(choice) {
+        this.choice = choice;
+        if (!choice.file) this.upload.value = '';
+        renderAvatar(this.preview, choice);
+        this.options.forEach((button,index) => button.setAttribute('aria-pressed', String(choice.ref === 'preset:'+avatarPresets[index])));
+        byId('avatarRemove').disabled = !choice.ref;
+      }
+      show(choice, trigger, onConfirm) {
+        this.upload.value = '';
+        this.onConfirm = onConfirm;
+        this.choose(choice);
+        this.modal.show(trigger);
+      }
+    }
+    const avatarPicker = new AvatarPicker(byId('avatarModal'));
+    function teacherAvatarCell(cell, row, editing, index) {
+      const view = document.createElement(editing ? 'button' : 'span');
+      view.className = 'ui-avatar-cell';
+      const choice = () => row.avatarDraft || ownAvatar(row, 'teachers');
+      renderAvatar(view, choice());
+      if (editing) {
+        view.type = 'button';
+        view.setAttribute('aria-label', 'انتخاب عکس نمایه استاد، ردیف ' + (index + 1));
+        view.addEventListener('click', () => avatarPicker.show(choice(), view, next => {
+          row.avatarDraft = next;
+          renderAvatar(view, next);
+        }));
+      }
+      cell.append(view);
+    }
+
     const managedUsers = [];
     const teacherTable = new EditableTable({
       container: byId('teacherTableContainer'),
@@ -956,6 +1037,7 @@
       actions: byId('teacherTableActions'),
       columns: [
         { key: 'id', label: 'شناسه', readonly: true },
+        { key: 'avatar', label: 'تصویر', renderCell: teacherAvatarCell },
         { key: 'fullName', label: 'نام کامل', type: 'text', required: true, maxLength: 150 },
         { key: 'username', label: 'نام کاربری', type: 'select', dir: 'auto', options: () => [{value:'',label:'—'}, ...managedUsers.map(row=>({value:row.username,label:row.username}))] }
       ],
@@ -1736,7 +1818,13 @@
     }
     const userEditModal = new ModalComponent(byId('userEditModal'));
     const userDeleteModal = new ModalComponent(byId('userDeleteModal'));
-    let nextUserId = 1, editedUserId = null;
+    let nextUserId = 1, editedUserId = null, userAvatarDraft = null, userRecordSaved = false;
+    function editUserAvatar(event) {
+      const row = managedUsers.find(item=>item.id===editedUserId);
+      avatarPicker.show(userAvatarDraft || ownAvatar(row, 'users'), event.currentTarget, choice=>{userAvatarDraft=choice;renderAvatar(byId('userAvatarButton'),choice);});
+    }
+    byId('userAvatarButton').addEventListener('click',editUserAvatar);
+    byId('userAvatarEdit').addEventListener('click',editUserAvatar);
     const userDate = () => {const parts=Object.fromEntries(solarCalendar.formatToParts(new Date()).map(part=>[part.type,part.value]));return `${parts.year}/${parts.month.padStart(2,'0')}/${parts.day.padStart(2,'0')}`;};
     const userTable = new EditableTable({
       container:byId('userTableContainer'),body:byId('userTableBody'),empty:byId('userEmpty'),actions:byId('userTableActions'),rows:managedUsers,
@@ -1746,6 +1834,8 @@
     function openUser(id,trigger) {
       const row = managedUsers.find(item=>item.id===id);
       editedUserId = row?.id ?? null;
+      userRecordSaved = false; userAvatarDraft = null;
+      renderAvatar(byId('userAvatarButton'),ownAvatar(row,'users'));
       byId('userEditTitle').textContent = row ? 'ویرایش کاربر' : 'افزودن کاربر';
       byId('userName').value = row?.username || '';
       byId('userPassword').value = '';
@@ -1758,14 +1848,29 @@
     byId('userEmptyAdd').addEventListener('click',event=>openUser(null,event.currentTarget));
     byId('userCancel').addEventListener('click',()=>userEditModal.close());
     for (const input of [byId('userName'),byId('userPassword')]) input.addEventListener('input',()=>{input.removeAttribute('aria-invalid');input.closest('.ui-field').classList.remove('is-invalid');});
-    byId('userEditModal').addEventListener('close',()=>{byId('userPassword').value='';});
+    byId('userEditModal').addEventListener('close',()=>{byId('userPassword').value='';userAvatarDraft=null;});
     byId('userForm').addEventListener('submit',async event=>{
       event.preventDefault();
-      const username=byId('userName').value.trim(),password=byId('userPassword').value,row=managedUsers.find(item=>item.id===editedUserId);
+      const username=byId('userName').value.trim(),password=byId('userPassword').value;
       if(!username)return userInvalid(byId('userName'),'نام کاربری را وارد کنید.');
-      if(!row&&!password)return userInvalid(byId('userPassword'),'گذرواژه را وارد کنید.');
-      try{await modernApi('/api/users'+(row?'/'+row.id:''),row?'PATCH':'POST',{username,...(password?{password}:{}),is_active:byId('userActive').checked});await reloadModernData();userEditModal.close();userTable.render();toast('اطلاعات کاربر ذخیره شد.');}
-      catch(error){toast(error.message);}
+      if(editedUserId==null&&!password)return userInvalid(byId('userPassword'),'گذرواژه را وارد کنید.');
+      const save=event.target.querySelector('[type="submit"]');
+      if(save.disabled)return;
+      save.disabled=true;
+      try{
+        const saved=await modernApi('/api/users'+(editedUserId!=null?'/'+editedUserId:''),editedUserId!=null?'PATCH':'POST',{username,...(password?{password}:{}),is_active:byId('userActive').checked});
+        editedUserId=saved.id; userRecordSaved=true;
+        byId('userPassword').value='';
+        if(userAvatarDraft)await persistAvatar('users',saved.id,userAvatarDraft);
+        userAvatarDraft=null;
+        await reloadModernData();userEditModal.close();userTable.render();toast('اطلاعات کاربر ذخیره شد.');
+      }catch(error){
+        if(userRecordSaved){
+          try{await reloadModernData();userTable.render();}catch{}
+        }
+        toast(userRecordSaved?'اطلاعات کاربر ثبت شد؛ '+error.message:error.message);
+      }
+      finally{save.disabled=false;}
     });
     byId('userDelete').addEventListener('click',event=>{
       const row=managedUsers.find(item=>item.id===editedUserId); if(!row)return;
@@ -2034,6 +2139,7 @@
       if (studentActionForm.modal.open) studentActionForm.modal.close();
       if (finalizeModal.open) finalizeModal.close();
       if (userDeleteModal.open) userDeleteModal.close();
+      if (avatarPicker.modal.open) avatarPicker.modal.close();
       if (userEditModal.open) userEditModal.close();
       prepareSettingsPage(destination);
       prepareAcademicPage(destination);

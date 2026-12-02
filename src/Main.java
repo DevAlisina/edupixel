@@ -44,6 +44,7 @@ public class Main {
         Files.delete(probe);
         Database.configure(data);
         StudentPhoto.configure(data);
+        ProfileAvatar.configure(data, assets);
         publicRoot = assets;
         Database.init();
         TechnicalSettings.initialize();
@@ -240,6 +241,10 @@ public class Main {
                 if (!"GET".equals(method)) { methodNotAllowed(ex); return; }
                 sendJson(ex, 200, profile(account));
             }
+            case "/api/auth/avatar" -> {
+                if (!"GET".equals(method)) { methodNotAllowed(ex); return; }
+                sendAvatar(ex, ProfileAvatar.effective(account));
+            }
             case "/api/auth/logout" -> {
                 if (!"POST".equals(method)) { methodNotAllowed(ex); return; }
                 Auth.end(ex, true);
@@ -268,12 +273,15 @@ public class Main {
         }
     }
 
-    private static Map<String, Object> profile(Auth.Account user) {
+    private static Map<String, Object> profile(Auth.Account user) throws SQLException {
         var result = new LinkedHashMap<String, Object>();
         result.put("username", user.username());
         result.put("is_admin", user.admin());
         result.put("teacher_id", user.teacherId());
         result.put("must_change_password", user.mustChange());
+        var avatar = ProfileAvatar.effective(user);
+        result.put("avatar_url", avatar == null ? null : "/api/auth/avatar");
+        result.put("avatar_source", avatar == null ? null : avatar.source());
         return result;
     }
 
@@ -374,10 +382,14 @@ public class Main {
         if (sub == null) { notFound(ex); return; }
         String method = ex.getRequestMethod();
 
+        if (sub.matches("/[0-9]+/avatar")) {
+            avatar(ex, "users", parseId(sub.substring(0, sub.lastIndexOf('/'))));
+            return;
+        }
         if (sub.isEmpty()) {
             switch (method) {
                 case "GET" -> sendJson(ex, 200, Database.queryList(
-                    "SELECT id, username, is_active, is_admin, created_at, updated_at FROM users ORDER BY id"));
+                    "SELECT id, username, is_active, is_admin, created_at, updated_at, avatar_ref FROM users ORDER BY id"));
                 case "POST" -> {
                     var body = readJsonBody(ex);
                     String username = reqStr(body, "username");
@@ -388,7 +400,7 @@ public class Main {
                         username, Auth.hash(password), isActive
                     );
                     sendJson(ex, 201, Database.queryOne(
-                        "SELECT id, username, is_active, is_admin, created_at, updated_at FROM users WHERE id = ?", id));
+                        "SELECT id, username, is_active, is_admin, created_at, updated_at, avatar_ref FROM users WHERE id = ?", id));
                 }
                 default -> methodNotAllowed(ex);
             }
@@ -397,7 +409,7 @@ public class Main {
             switch (method) {
                 case "GET" -> {
                     var row = Database.queryOne(
-                        "SELECT id, username, is_active, is_admin, created_at, updated_at FROM users WHERE id = ?", id);
+                        "SELECT id, username, is_active, is_admin, created_at, updated_at, avatar_ref FROM users WHERE id = ?", id);
                     if (row == null) notFound(ex); else sendJson(ex, 200, row);
                 }
                 case "PUT", "PATCH" -> {
@@ -425,11 +437,12 @@ public class Main {
                     if (body.containsKey("password") || isActive == 0) Auth.revoke(id);
 
                     sendJson(ex, 200, Database.queryOne(
-                        "SELECT id, username, is_active, is_admin, created_at, updated_at FROM users WHERE id = ?", id));
+                        "SELECT id, username, is_active, is_admin, created_at, updated_at, avatar_ref FROM users WHERE id = ?", id));
                 }
                 case "DELETE" -> {
                     if (Access.contains("SELECT id FROM users WHERE is_admin = 1", id)) throw new Access.Denied();
                     deleteById(ex, "users", id);
+                    ProfileAvatar.deleteFile("users", id);
                     Auth.revoke(id);
                 }
                 default -> methodNotAllowed(ex);
@@ -445,10 +458,14 @@ public class Main {
         if (sub == null) { notFound(ex); return; }
         String method = ex.getRequestMethod();
 
+        if (sub.matches("/[0-9]+/avatar")) {
+            avatar(ex, "teachers", parseId(sub.substring(0, sub.lastIndexOf('/'))));
+            return;
+        }
         if (sub.isEmpty()) {
             switch (method) {
                 case "GET" -> sendJson(ex, 200, Database.queryList("""
-                    SELECT t.id, t.full_name, t.user_id, u.username
+                    SELECT t.id, t.full_name, t.user_id, u.username, t.avatar_ref
                     FROM teachers t LEFT JOIN users u ON u.id = t.user_id
                     ORDER BY t.id
                 """));
@@ -467,7 +484,7 @@ public class Main {
             switch (method) {
                 case "GET" -> {
                     var row = Database.queryOne("""
-                        SELECT t.id, t.full_name, t.user_id, u.username
+                        SELECT t.id, t.full_name, t.user_id, u.username, t.avatar_ref
                         FROM teachers t LEFT JOIN users u ON u.id = t.user_id
                         WHERE t.id = ?
                     """, id);
@@ -486,7 +503,10 @@ public class Main {
                     Database.execute("UPDATE teachers SET full_name = ?, user_id = ? WHERE id = ?", fullName, userId, id);
                     sendJson(ex, 200, Database.queryOne("SELECT * FROM teachers WHERE id = ?", id));
                 }
-                case "DELETE" -> deleteById(ex, "teachers", id);
+                case "DELETE" -> {
+                    deleteById(ex, "teachers", id);
+                    ProfileAvatar.deleteFile("teachers", id);
+                }
                 default -> methodNotAllowed(ex);
             }
         } else {
@@ -891,6 +911,49 @@ public class Main {
             }
         } else {
             notFound(ex);
+        }
+    }
+
+    private static void sendAvatar(HttpExchange ex, ProfileAvatar.Image image) throws IOException {
+        if (image == null) { notFound(ex); return; }
+        byte[] bytes;
+        try { bytes = Files.readAllBytes(image.path()); }
+        catch (NoSuchFileException e) { notFound(ex); return; }
+        ex.getResponseHeaders().set("Content-Type", image.contentType());
+        ex.getResponseHeaders().set("Cache-Control", "private, no-store");
+        ex.sendResponseHeaders(200, bytes.length);
+        try (OutputStream out = ex.getResponseBody()) { out.write(bytes); }
+    }
+
+    private static void avatar(HttpExchange ex, String resource, long id) throws Exception {
+        if (Database.queryOne("SELECT id FROM " + resource + " WHERE id = ?", id) == null) {
+            notFound(ex); return;
+        }
+        switch (ex.getRequestMethod()) {
+            case "GET" -> sendAvatar(ex, ProfileAvatar.own(resource, id));
+            case "PUT" -> {
+                String contentType = ex.getRequestHeaders().getFirst("Content-Type");
+                if (contentType != null && contentType.startsWith("application/json")) {
+                    String ref = reqStr(readJsonBody(ex), "avatar_ref");
+                    if (!ProfileAvatar.isPreset(ref)) throw new IllegalArgumentException("تصویر آماده نامعتبر است.");
+                    ProfileAvatar.save(resource, id, ref, null);
+                } else {
+                    int limit = 5 * 1024 * 1024;
+                    byte[] upload;
+                    try (InputStream in = ex.getRequestBody()) { upload = in.readNBytes(limit + 1); }
+                    if (upload.length > limit) {
+                        sendJson(ex, 413, Map.of("error", "حجم عکس نباید بیشتر از ۵ مگابایت باشد"));
+                        return;
+                    }
+                    ProfileAvatar.save(resource, id, null, StudentPhoto.normalize(upload, 512));
+                }
+                sendJson(ex, 200, Map.of("ok", true));
+            }
+            case "DELETE" -> {
+                ProfileAvatar.save(resource, id, null, null);
+                sendJson(ex, 200, Map.of("ok", true));
+            }
+            default -> methodNotAllowed(ex);
         }
     }
 
@@ -2038,6 +2101,8 @@ public class Main {
                  "/transcript/MinistryOfEducation-Logo.svg" -> path.substring(1);
             default -> null;
         };
+        if (asset == null && path.startsWith("/avatars/") && path.endsWith(".svg")
+                && ProfileAvatar.PRESETS.contains(path.substring(9, path.length() - 4))) asset = path.substring(1);
         if (asset == null) { notFound(ex); return; }
         java.nio.file.Path file = publicRoot.resolve(asset);
         if (!java.nio.file.Files.isRegularFile(file)) { notFound(ex); return; }

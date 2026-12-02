@@ -232,7 +232,7 @@ the staged installation, the database and WAL, SQLite working space, and
 student photos; space is checked again before creating the snapshot. A backup
 failure aborts activation. Backups are
 stored under the school data directory in `update-backups/backup-*/`, with
-`school.db`, `data/student-photos/` when present, and `versions.txt` identifying
+`school.db`, `data/student-photos/`, `data/user-avatars/` and `data/teacher-avatars/` when present, and `versions.txt` identifying
 the source and target manifests. The two latest completed automatic backups
 are retained after successful updates; keep independent backups on separate
 storage as well. These files contain sensitive school data. They are never
