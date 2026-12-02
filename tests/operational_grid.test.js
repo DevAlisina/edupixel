@@ -5,7 +5,7 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const source=fs.readFileSync(require.resolve('../public/modern.js'),'utf8');
 let direction='rtl', scale=1, rowSize=52;
-const context={getComputedStyle:()=>({direction,getPropertyValue:key=>({'--ui-scale':scale,'--grid-row-size':rowSize,'--grid-extra-column-size':164}[key])}),modernReady:true,canEditTable:()=>true};
+const context={getComputedStyle:()=>({direction,getPropertyValue:key=>({'--ui-scale':scale,'--grid-row-size':rowSize,'--grid-extra-column-size':164}[key])}),modernReady:true,canEditTable:()=>true,document:{createElement:tag=>({tag,style:{},children:[],append(child){this.children.push(child)}})}};
 const EditableTable=vm.runInNewContext(source.slice(source.indexOf('    class EditableTable {'),source.indexOf('    function assignTableIds'))+'\nEditableTable',context);
 function grid({rtl=true,width=800,height=350,header=44,rows=[52,68],columns=[78,164,164]}={}){
   direction=rtl?'rtl':'ltr';
@@ -15,9 +15,10 @@ function grid({rtl=true,width=800,height=350,header=44,rows=[52,68],columns=[78,
   let x=rtl?width:0,y=header;
   table.gridSurface={getBoundingClientRect:()=>({left:0,top:0,width,height})};
   table.container={};
-  table.columnGroup={children:columns.map(w=>{const left=rtl?x-w:x;x+=rtl?-w:w;return {getBoundingClientRect:()=>({left,right:left+w})}})};
+  table.columnGroup={children:columns.map(w=>{const left=rtl?x-w:x;x+=rtl?-w:w;return {getBoundingClientRect:()=>({left,right:left+w,width:w})}})};
   const rowBounds=[header,...rows.map(h=>y+=h)];
-  table.table={getBoundingClientRect:()=>({left:start,right:start+total,bottom:y,width:total}),rows:rowBounds.map(bottom=>({getBoundingClientRect:()=>({bottom})}))};
+  const headers=columns.map(w=>({getBoundingClientRect:()=>({width:w})}));
+  table.table={tHead:{rows:[{cells:headers}]},getBoundingClientRect:()=>({left:start,right:start+total,bottom:y,width:total}),rows:rowBounds.map(bottom=>({getBoundingClientRect:()=>({bottom})}))};
   table.gridPath={setAttribute:(name,value)=>table.path=value};
   return table;
 }
@@ -49,4 +50,31 @@ test('blank-cell click uses the real column rectangle and does not append in ext
   t.onBlankGridClick({target:t.gridSurface,clientX:600,clientY:200});assert.equal(t.appended,1);
   t.appended=null;t.onBlankGridClick({target:t.gridSurface,clientX:200,clientY:200});assert.equal(t.appended,null);
   t.fixedRows=true;t.onBlankGridClick({target:t.gridSurface,clientX:600,clientY:200});assert.equal(t.appended,null);
+});
+
+test('empty table uses real header widths even when col geometry is missing',()=>{
+  const t=grid({rows:[]});
+  t.columnGroup.children.forEach(col=>{col.getBoundingClientRect=()=>({left:0,right:0,width:0});});
+  t.paintGridLines();
+  for(const line of ['M722.5 44V350','M558.5 44V350','M394.5 44V350','M0 95.5H800'])assert.ok(t.path.includes(line),line);
+  t.addRow=opts=>t.appended=opts.columnIndex;
+  t.onBlankGridClick({target:t.gridSurface,clientX:600,clientY:100});
+  assert.equal(t.appended,1);
+});
+test('sticky header displacement does not move blank grid boundaries',()=>{
+  const t=grid({rtl:false,rows:[]});
+  t.table.tHead.rows[0].cells[0].getBoundingClientRect=()=>({left:250,right:328,width:78});
+  t.paintGridLines();
+  assert.ok(t.path.includes('M77.5 44V350'));
+  assert.ok(t.path.includes('M241.5 44V350'));
+});
+test('directional display content does not change table cell direction',()=>{
+  const t=Object.create(EditableTable.prototype);
+  t.draft=null;
+  t.body={id:'classTableBody'};
+  const cell=t.makeCell({key:'grade',dir:'ltr'}, {grade:7}, 0);
+  assert.equal(cell.dir,undefined);
+  assert.equal(cell.children[0].dir,'ltr');
+  assert.equal(cell.children[0].textContent,7);
+  assert.equal(cell.style.textAlign,'left');
 });

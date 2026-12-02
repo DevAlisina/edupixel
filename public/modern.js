@@ -619,6 +619,24 @@
         });
       }
 
+      gridColumnBounds(table = this.table.getBoundingClientRect()) {
+        const rtl = getComputedStyle(this.table).direction === 'rtl';
+        const count = this.columnGroup.children.length;
+        const headers = this.table.tHead?.rows[0]?.cells;
+        // Measure rendered header widths; col elements may have no geometry in an empty table.
+        // Accumulating widths from the table edge also avoids sticky-header offsets during scrolling.
+        const cells = headers?.length === count ? headers : this.columnGroup.children;
+        const widths = Array.from(cells, cell => cell.getBoundingClientRect().width);
+        if (widths.some(width => !Number.isFinite(width) || width <= 0)) return [];
+        let edge = rtl ? table.right : table.left;
+        return widths.map((width, index) => {
+          const next = index === count - 1 ? (rtl ? table.left : table.right) : edge + (rtl ? -width : width);
+          const bounds = {left: Math.min(edge, next), right: Math.max(edge, next)};
+          edge = next;
+          return bounds;
+        });
+      }
+
       paintGridLines() {
         const surface = this.gridSurface.getBoundingClientRect();
         if (!surface.width || !surface.height) return;
@@ -647,9 +665,8 @@
           for (let x = edge + (rtl ? -columnSize : columnSize); rtl ? x > 0 : x < width; x += rtl ? -columnSize : columnSize) vertical(x, 0);
         }
         if (bottom < height) {
-          for (const col of this.columnGroup.children) {
-            const rect = col.getBoundingClientRect();
-            vertical((rtl ? rect.left : rect.right) - surface.left, bottom);
+          for (const bounds of this.gridColumnBounds(table)) {
+            vertical((rtl ? bounds.left : bounds.right) - surface.left, bottom);
           }
           for (let y = bottom + rowSize; y <= height; y += rowSize) horizontal(y, 0, width);
         }
@@ -664,10 +681,8 @@
         const rect = this.table.getBoundingClientRect();
         if (event.clientY < rect.bottom || event.clientX < rect.left || event.clientX >= rect.right) return;
         if (this.appendAction) { this.appendAction(this.container); return; }
-        const columnIndex = [...this.columnGroup.children].findIndex(col => {
-          const bounds = col.getBoundingClientRect();
-          return event.clientX >= bounds.left && event.clientX < bounds.right;
-        });
+        const columnIndex = this.gridColumnBounds(rect).findIndex(bounds =>
+          event.clientX >= bounds.left && event.clientX < bounds.right);
         if (columnIndex >= 0) this.addRow({columnIndex, implicit: true});
       }
 
@@ -777,8 +792,14 @@
           const label = column.type === 'select'
             ? this.optionsFor(column).find(option => String(option.value) === String(value))?.label
             : undefined;
-          cell.textContent = value === '' || value == null ? '—' : (label ?? value);
-          if (column.dir) cell.dir = column.dir;
+          const text = value === '' || value == null ? '—' : (label ?? value);
+          if (column.dir) {
+            const content = document.createElement('span');
+            content.dir = column.dir;
+            content.textContent = text;
+            cell.style.textAlign = column.dir === 'ltr' ? 'left' : 'right';
+            cell.append(content);
+          } else cell.textContent = text;
           return cell;
         }
         cell.classList.add('ui-table-edit-cell');
@@ -863,6 +884,8 @@
               const link = document.createElement('a');
               link.className = 'ui-record-link'; link.href = this.rowLinkHash ? this.rowLinkHash(row) : '#student-profile/' + row.id;
               link.textContent = cell.textContent;
+              const contentDirection = cell.firstElementChild?.getAttribute('dir');
+              if (contentDirection) link.dir = contentDirection;
               link.addEventListener('click', event => { event.preventDefault(); this.onRowOpen(row); });
               cell.replaceChildren(link);
             }
