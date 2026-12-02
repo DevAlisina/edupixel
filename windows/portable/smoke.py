@@ -208,6 +208,12 @@ def main():
             if not all((port_box, start, stop)):
                 raise RuntimeError("Missing launcher controls")
             status = user.GetDlgItem(hwnd, 112)
+            indicator = user.GetDlgItem(hwnd, 114)
+            guide = user.GetDlgItem(hwnd, 109)
+            updates = user.GetDlgItem(hwnd, 106) if modular else None
+            assert indicator and user.IsWindowVisible(indicator), "Status indicator missing"
+            if modular:
+                assert updates and user.IsWindowEnabled(updates), "Updates disabled while idle"
             console_button = user.GetDlgItem(hwnd, 111)
             console_window = wait_for(lambda: user.FindWindowW("EduPixelLauncherConsole", None),
                                       10, "Console window missing", p)
@@ -219,7 +225,9 @@ def main():
             positions = [bounds(user.GetDlgItem(hwnd, control)) for control in buttons]
             assert all(r[0] == positions[0][0] and r[2] == positions[0][2] for r in positions)
             assert all(a[3] <= b[1] for a, b in zip(positions, positions[1:])), "Controls overlap or are out of order"
-            assert bounds(status)[2] < positions[0][0], "Status must be left of the controls"
+            assert bounds(status)[2] < bounds(indicator)[0], "Status indicator overlaps the title"
+            assert bounds(indicator)[2] == bounds(guide)[2], "Status indicator must align with the guide"
+            assert bounds(indicator)[2] < positions[0][0], "Status must be left of the controls"
 
             def verify_console(expected_log):
                 assert user.PostMessageW(hwnd, 0x0111, 111, console_button)
@@ -242,6 +250,9 @@ def main():
                     raise RuntimeError("Could not set port")
                 if not user.PostMessageW(hwnd, 0x0111, 101, start): # WM_COMMAND
                     raise RuntimeError("Could not start server")
+                wait_for(lambda: not user.IsWindowEnabled(start), 10, "Start remained enabled", p)
+                if modular:
+                    assert not user.IsWindowEnabled(updates), "Updates enabled during startup"
                 def health():
                     try:
                         with urlopen(f"http://127.0.0.1:{port}/api/health", timeout=1) as r:
@@ -251,6 +262,8 @@ def main():
                 wait_for(health, 100, "Embedded Java server did not become healthy", p)
                 wait_for(lambda: user.IsWindowEnabled(user.GetDlgItem(hwnd, 103)), 10, "Ready message absent", p)
                 assert read_control(status) == "سامانه در حال اجرا است"
+                if modular:
+                    assert not user.IsWindowEnabled(updates), "Updates enabled while server is running"
                 verify_console("Server started:")
                 assert health(), "Closing console interrupted the server"
                 with urlopen(f"http://127.0.0.1:{port}/login.html", timeout=5) as r:
@@ -304,6 +317,8 @@ def main():
                 answer_confirmation(hwnd, p)
                 wait_for(lambda: user.IsWindowEnabled(start), 40, "Server did not stop", p)
                 assert read_control(status) == "سامانه متوقف شد"
+                if modular:
+                    assert user.IsWindowEnabled(updates), "Updates disabled after stopping"
                 if desktop and user.FindWindowW(None, "EduPixel Desktop - Ready"):
                     raise RuntimeError("CEF still running after server stop")
                 if health():

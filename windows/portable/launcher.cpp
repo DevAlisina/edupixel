@@ -22,9 +22,13 @@
 namespace {
 constexpr int StartServer = 101, Stop = 102, Open = 103, Port = 104, Log = 105,
               Updates = 106, Logs = 107, PortLabel = 108, Guide = 109, Address = 110,
-              Console = 111, Status = 112, NetworkGuide = 113;
+              Console = 111, Status = 112, NetworkGuide = 113, StatusIndicator = 114;
+constexpr UINT_PTR PollTimer = 1, IndicatorTimer = 2;
+enum class ServerStatus { Offline, Busy, Running, Failed };
 HWND window, consoleWindow, logBox, stopButton, openButton, portBox, addressBox, statusLabel;
 HFONT uiFont, statusFont, consoleFont;
+HWND statusIndicator;
+ServerStatus serverStatus = ServerStatus::Offline;
 HANDLE fontResource;
 constexpr bool rtl = true;
 const wchar_t* tr(const wchar_t* fa, const wchar_t* en) { return rtl ? fa : en; }
@@ -74,12 +78,22 @@ DWORD desktopPid = 0;
 ULONGLONG desktopDeadline = 0;
 #endif
 
-void setStatus(const wchar_t* fa, const wchar_t* en) {
+void refreshIndicator() {
+    if (!statusIndicator) return;
+    InvalidateRect(statusIndicator, nullptr, FALSE);
+    UpdateWindow(statusIndicator);
+}
+
+void setStatus(ServerStatus state, const wchar_t* fa, const wchar_t* en) {
+    serverStatus = state;
+    if (state == ServerStatus::Busy) SetTimer(window, IndicatorTimer, 80, nullptr);
+    else KillTimer(window, IndicatorTimer);
     SetWindowTextW(statusLabel, tr(fa, en));
     RECT area{};
     if (GetClientRect(window, &area))
         SendMessageW(window, WM_SIZE, 0, MAKELPARAM(area.right, area.bottom));
     UpdateWindow(statusLabel);
+    refreshIndicator();
 }
 
 void log(const std::wstring& line) {
@@ -149,15 +163,22 @@ void stopDesktop() {
     EnumWindows(closeDesktopWindow, static_cast<LPARAM>(desktopPid));
 }
 #endif
+void enableIdleCommands(bool idle) {
+#ifdef EDUPIXEL_MODULAR
+    EnableWindow(GetDlgItem(window, Updates), idle);
+#endif
+    EnableWindow(GetDlgItem(window, StartServer), idle);
+}
+
 void setIdle() {
     url.clear();
     activePort = 0;
     SetWindowTextW(addressBox, tr(L"آدرس شبکه پس از راه‌اندازی نمایش داده می‌شود.", L"Wi-Fi address will appear after startup."));
     EnableWindow(portBox, TRUE);
 #ifdef EDUPIXEL_DESKTOP
-    EnableWindow(GetDlgItem(window, StartServer), desktop == nullptr);
+    enableIdleCommands(!closing && desktop == nullptr);
 #else
-    EnableWindow(GetDlgItem(window, StartServer), TRUE);
+    enableIdleCommands(!closing);
 #endif
     EnableWindow(stopButton, FALSE);
     EnableWindow(openButton, FALSE);
@@ -168,7 +189,7 @@ void stop() {
 #endif
     if (!child || stopping) return;
     stopping = true;
-    if (!startupTimedOut) setStatus(L"سامانه در حال توقف است", L"Stopping EduPixel");
+    if (!startupTimedOut) setStatus(ServerStatus::Busy, L"سامانه در حال توقف است", L"Stopping EduPixel");
     closeHandle(inputWrite); // EOF tells the Java bridge to stop cleanly.
     deadline = GetTickCount64() + 30000;
     EnableWindow(stopButton, FALSE);
@@ -238,6 +259,7 @@ bool unpack() {
     extractedDirectories.push_back(root);
 
     std::vector<char> buffer(65536);
+    ULONGLONG nextIndicatorFrame = GetTickCount64() + 80;
     for (std::uint32_t i = 0; i < count; ++i) {
         std::uint32_t nameLength, bytes;
         if (!readExact(input.handle, &nameLength, 4) || !readExact(input.handle, &bytes, 4) ||
@@ -265,6 +287,11 @@ bool unpack() {
                 !WriteFile(target.handle, buffer.data(), part, &written, nullptr) ||
                 written != part) return false;
             bytes -= part;
+            const auto now = GetTickCount64();
+            if (now >= nextIndicatorFrame) {
+                refreshIndicator();
+                nextIndicatorFrame = now + 80;
+            }
         }
     }
     LARGE_INTEGER end;
@@ -431,7 +458,7 @@ void processLine(std::string line) {
             const int actual = std::atoi(value.c_str());
             if (actual > 0 && actual <= 65535) {
                 activePort = actual;
-                setStatus(L"سامانه در حال اجرا است", L"EduPixel is running");
+                setStatus(ServerStatus::Running, L"سامانه در حال اجرا است", L"EduPixel is running");
                 url = httpUrl(L"127.0.0.1", actual);
                 showWifi();
                 EnableWindow(openButton, TRUE);
@@ -471,11 +498,11 @@ void pollChild() {
         closeHandle(child); closeHandle(inputWrite); closeHandle(outputRead);
         log(L"Java process exited (code " + std::to_wstring(exitCode) + L").");
         if (startupTimedOut || (!stopping && !activePort))
-            setStatus(L"راه‌اندازی سامانه ناموفق بود؛ کنسول را بررسی کنید", L"Startup failed; see Console");
+            setStatus(ServerStatus::Failed, L"راه‌اندازی سامانه ناموفق بود؛ کنسول را بررسی کنید", L"Startup failed; see Console");
         else if (!stopping)
-            setStatus(L"سامانه به‌طور غیرمنتظره متوقف شد؛ کنسول را بررسی کنید", L"EduPixel exited unexpectedly; see Console");
+            setStatus(ServerStatus::Failed, L"سامانه به‌طور غیرمنتظره متوقف شد؛ کنسول را بررسی کنید", L"EduPixel exited unexpectedly; see Console");
         else
-            setStatus(L"سامانه متوقف شد", L"EduPixel stopped");
+            setStatus(ServerStatus::Offline, L"سامانه متوقف شد", L"EduPixel stopped");
         stopping = false;
         startupTimedOut = false;
         setIdle();
@@ -494,7 +521,7 @@ void pollChild() {
         } else if (!activePort) {
             log(L"Server startup timed out.");
             startupTimedOut = true;
-            setStatus(L"زمان راه‌اندازی سامانه به پایان رسید", L"EduPixel startup timed out");
+            setStatus(ServerStatus::Failed, L"زمان راه‌اندازی سامانه به پایان رسید", L"EduPixel startup timed out");
             stop();
         }
     }
@@ -520,13 +547,16 @@ void startEmbedded() {
         SetFocus(portBox);
         return;
     }
-    setStatus(L"سامانه در حال راه‌اندازی است", L"Starting EduPixel");
+    enableIdleCommands(false);
+    EnableWindow(portBox, FALSE);
+    setStatus(ServerStatus::Busy, L"سامانه در حال راه‌اندازی است", L"Starting EduPixel");
     if (payloadRoot.empty()) {
         log(L"Extracting bundled Java runtime and EduPixel files.");
         if (!unpack()) {
             log(L"Could not extract the embedded package: " + winError(GetLastError()));
             removePayload();
-            setStatus(L"راه‌اندازی سامانه ناموفق بود؛ کنسول را بررسی کنید", L"Startup failed; see Console");
+            setStatus(ServerStatus::Failed, L"راه‌اندازی سامانه ناموفق بود؛ کنسول را بررسی کنید", L"Startup failed; see Console");
+            setIdle();
             return;
         }
     }
@@ -544,7 +574,8 @@ void startEmbedded() {
         closeHandle(readIn); closeHandle(writeOut);
         closeHandle(inputWrite); closeHandle(outputRead);
         log(L"Cannot create Java pipes: " + winError(error));
-        setStatus(L"راه‌اندازی سامانه ناموفق بود؛ کنسول را بررسی کنید", L"Startup failed; see Console");
+        setStatus(ServerStatus::Failed, L"راه‌اندازی سامانه ناموفق بود؛ کنسول را بررسی کنید", L"Startup failed; see Console");
+        setIdle();
         return;
     }
     STARTUPINFOW si{};
@@ -570,7 +601,8 @@ void startEmbedded() {
     if (!ok) {
         closeHandle(inputWrite); closeHandle(outputRead);
         log(L"Cannot launch Java: " + winError(error));
-        setStatus(L"راه‌اندازی سامانه ناموفق بود؛ کنسول را بررسی کنید", L"Startup failed; see Console");
+        setStatus(ServerStatus::Failed, L"راه‌اندازی سامانه ناموفق بود؛ کنسول را بررسی کنید", L"Startup failed; see Console");
+        setIdle();
         return;
     }
     CloseHandle(pi.hThread);
@@ -579,8 +611,6 @@ void startEmbedded() {
     startupTimedOut = false;
     deadline = GetTickCount64() + 90000;
     pending.clear();
-    EnableWindow(portBox, FALSE);
-    EnableWindow(GetDlgItem(window, StartServer), FALSE);
     EnableWindow(stopButton, TRUE);
 }
 
@@ -640,7 +670,14 @@ void layoutMain(HWND handle, int width) {
         std::wstring content(GetWindowTextLengthW(item) + 1, L'\0');
         GetWindowTextW(item, &content[0], static_cast<int>(content.size()));
         HDC dc = GetDC(item);
-        RECT rect{0, 0, infoWidth, 0};
+        const int indicatorSize = scale(20), indicatorGap = scale(7);
+        const bool status = id == Status;
+        const int textWidth = infoWidth - (status ? indicatorSize + indicatorGap : 0);
+        if (textWidth <= 0) {
+            if (dc) ReleaseDC(item, dc);
+            return;
+        }
+        RECT rect{0, 0, textWidth, 0};
         if (dc) {
             HGDIOBJ previous = SelectObject(dc, font ? font : GetStockObject(DEFAULT_GUI_FONT));
             DrawTextW(dc, content.c_str(), -1, &rect, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX |
@@ -648,8 +685,13 @@ void layoutMain(HWND handle, int width) {
             SelectObject(dc, previous);
             ReleaseDC(item, dc);
         }
-        const int height = rect.bottom > 0 ? rect.bottom + scale(4) : scale(28);
-        MoveWindow(item, infoX, y, infoWidth, height, TRUE);
+        int height = rect.bottom > 0 ? rect.bottom + scale(4) : scale(28);
+        if (status && height < indicatorSize) height = indicatorSize;
+        MoveWindow(item, infoX + (status && !rtl ? indicatorSize + indicatorGap : 0),
+                   y, textWidth, height, TRUE);
+        if (status && statusIndicator)
+            MoveWindow(statusIndicator, rtl ? infoX + infoWidth - indicatorSize : infoX,
+                       y, indicatorSize, indicatorSize, TRUE);
         y += height + scale(12);
     };
     paragraph(Status, statusFont);
@@ -657,6 +699,43 @@ void layoutMain(HWND handle, int width) {
     if (addressBox) MoveWindow(addressBox, infoX, y, infoWidth, scale(24), TRUE);
     y += scale(32);
     paragraph(NetworkGuide, uiFont);
+}
+
+void drawStatusIndicator(const DRAWITEMSTRUCT& item) {
+    const RECT& r = item.rcItem;
+    FillRect(item.hDC, &r, GetSysColorBrush(COLOR_BTNFACE));
+    const int size = r.right - r.left;
+    if (serverStatus != ServerStatus::Busy) {
+        LPCWSTR resource = IDI_APPLICATION;
+        if (serverStatus == ServerStatus::Running) resource = IDI_INFORMATION;
+        else if (serverStatus == ServerStatus::Failed) resource = IDI_ERROR;
+        if (HICON icon = LoadIconW(nullptr, resource))
+            DrawIconEx(item.hDC, r.left, r.top, icon, size, size, 0, nullptr, DI_NORMAL);
+        return;
+    }
+
+    constexpr POINT offsets[] = {{0, -7}, {5, -5}, {7, 0}, {5, 5},
+                                 {0, 7}, {-5, 5}, {-7, 0}, {-5, -5}};
+    const int phase = static_cast<int>((GetTickCount64() / 80) % 8);
+    const COLORREF foreground = GetSysColor(COLOR_HIGHLIGHT);
+    const COLORREF background = GetSysColor(COLOR_BTNFACE);
+    const int centerX = r.left + size / 2, centerY = r.top + size / 2;
+    const int radius = scale(2);
+    HGDIOBJ oldPen = SelectObject(item.hDC, GetStockObject(NULL_PEN));
+    for (int i = 0; i < 8; ++i) {
+        const int strength = 100 - ((phase - i + 8) % 8) * 11;
+        auto blend = [&](int front, int back) { return (front * strength + back * (100 - strength)) / 100; };
+        HBRUSH brush = CreateSolidBrush(RGB(blend(GetRValue(foreground), GetRValue(background)),
+                                           blend(GetGValue(foreground), GetGValue(background)),
+                                           blend(GetBValue(foreground), GetBValue(background))));
+        if (!brush) continue;
+        HGDIOBJ previous = SelectObject(item.hDC, brush);
+        const int x = centerX + scale(offsets[i].x), y = centerY + scale(offsets[i].y);
+        Ellipse(item.hDC, x - radius, y - radius, x + radius, y + radius);
+        SelectObject(item.hDC, previous);
+        DeleteObject(brush);
+    }
+    SelectObject(item.hDC, oldPen);
 }
 
 LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wparam, LPARAM lparam) {
@@ -670,6 +749,12 @@ LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wparam, LPARAM lpar
     case WM_SIZE:
         layoutMain(handle, LOWORD(lparam));
         return 0;
+    case WM_DRAWITEM:
+        if (wparam == StatusIndicator) {
+            drawStatusIndicator(*reinterpret_cast<const DRAWITEMSTRUCT*>(lparam));
+            return TRUE;
+        }
+        break;
     case WM_COMMAND:
         switch (LOWORD(wparam)) {
 #ifdef EDUPIXEL_MODULAR
@@ -677,7 +762,7 @@ LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wparam, LPARAM lpar
             ShellExecuteW(handle, L"open", logsRoot.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             return 0;
         case Updates:
-            if (child || desktop) {
+            if (closing || child || desktop || !IsWindowEnabled(GetDlgItem(handle, Updates))) {
                 log(L"Stop the server before updating.");
                 MessageBoxW(handle, tr(L"برای بروزرسانی ابتدا سامانه را متوقف کنید.", L"Stop the server before updating."),
                             L"EduPixel", MB_OK | MB_ICONINFORMATION | (rtl ? MB_RTLREADING | MB_RIGHT : 0));
@@ -710,6 +795,11 @@ LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wparam, LPARAM lpar
         }
         break;
     case WM_TIMER:
+        if (wparam == IndicatorTimer) {
+            if (serverStatus == ServerStatus::Busy) refreshIndicator();
+            return 0;
+        }
+        if (wparam != PollTimer) return 0;
 #ifdef EDUPIXEL_MODULAR
         pollUpdateCheck();
 #endif
@@ -733,6 +823,7 @@ LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wparam, LPARAM lpar
     case CloseConfirmed:
         if (closing) return 0;
         closing = true;
+        enableIdleCommands(false);
 #ifdef EDUPIXEL_MODULAR
         stopUpdateCheck();
 #endif
@@ -745,7 +836,8 @@ LRESULT CALLBACK procedure(HWND handle, UINT message, WPARAM wparam, LPARAM lpar
         DestroyWindow(handle);
         return 0;
     case WM_DESTROY:
-        KillTimer(handle, 1);
+        KillTimer(handle, PollTimer);
+        KillTimer(handle, IndicatorTimer);
         if (consoleWindow && IsWindow(consoleWindow)) DestroyWindow(consoleWindow);
         if (consoleFont) DeleteObject(consoleFont);
         if (statusFont) DeleteObject(statusFont);
@@ -830,7 +922,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     };
     const wchar_t* face = fontResource ? L"Vazirmatn" : L"Segoe UI";
     uiFont = makeFont(13, FW_NORMAL, face);
-    statusFont = makeFont(16, FW_MEDIUM, face);
+    statusFont = makeFont(16, FW_BOLD, face);
     consoleFont = makeFont(12, FW_NORMAL, L"Consolas");
     auto control = [&](HWND parent, DWORD ex, const wchar_t* kind, const wchar_t* title,
                        DWORD style, int id, HFONT font) {
@@ -855,6 +947,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     portBox = control(window, WS_EX_CLIENTEDGE, L"EDIT", L"80",
                       WS_TABSTOP | ES_NUMBER | ES_AUTOHSCROLL | ES_LEFT, Port, uiFont);
     if (portBox) SendMessageW(portBox, EM_SETLIMITTEXT, 5, 0);
+    statusIndicator = control(window, 0, L"STATIC", L"", SS_OWNERDRAW, StatusIndicator, nullptr);
     statusLabel = control(window, reading, L"STATIC", tr(L"سامانه خاموش است", L"EduPixel is stopped"),
                           paragraphStyle, Status, statusFont);
     control(window, reading, L"STATIC",
@@ -888,7 +981,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     RECT area;
     GetClientRect(window, &area);
     SendMessageW(window, WM_SIZE, 0, MAKELPARAM(area.right, area.bottom));
-    SetTimer(window, 1, 250, nullptr);
+    SetTimer(window, PollTimer, 250, nullptr);
     if (!taskbarConfigured) log(L"Unable to configure Windows taskbar identity.");
     log(L"Choose a port and press Start.");
     SetFocus(portBox);
