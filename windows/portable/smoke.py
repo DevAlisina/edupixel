@@ -24,6 +24,10 @@ user.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, cty
 user.SendMessageW.restype = ctypes.c_ssize_t
 user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 user.PostMessageW.restype = wintypes.BOOL
+user.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+user.GetWindowRect.restype = wintypes.BOOL
+user.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+user.GetClientRect.restype = wintypes.BOOL
 user.IsWindowVisible.argtypes = [wintypes.HWND]
 user.IsWindowVisible.restype = wintypes.BOOL
 user.IsZoomed.argtypes = [wintypes.HWND]
@@ -32,6 +36,16 @@ user.IsWindowEnabled.argtypes = [wintypes.HWND]
 user.IsWindowEnabled.restype = wintypes.BOOL
 user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 user.GetWindowThreadProcessId.restype = wintypes.DWORD
+
+def read_control(handle):
+    buf = ctypes.create_unicode_buffer(65536)
+    user.SendMessageW(handle, 0x000D, len(buf), ctypes.cast(buf, ctypes.c_void_p))
+    return buf.value
+
+def bounds(handle):
+    rect = wintypes.RECT()
+    assert user.GetWindowRect(handle, ctypes.byref(rect))
+    return rect.left, rect.top, rect.right, rect.bottom
 
 def wait_for(check, seconds, explanation, process):
     deadline = time.monotonic() + seconds
@@ -145,7 +159,7 @@ def main():
                     pid = wintypes.DWORD()
                     user.GetWindowThreadProcessId(handle, ctypes.byref(pid))
                     if ((modular or pid.value == p.pid) and user.IsWindowVisible(handle)
-                            and all(user.GetDlgItem(handle, control) for control in (101, 102, 103, 104, 105))):
+                            and all(user.GetDlgItem(handle, control) for control in (101, 102, 103, 104, 109, 110, 111, 112, 113))):
                         return handle
                 return None
             hwnd = wait_for(find_window, 30, "Launcher window or controls missing", p)
@@ -156,6 +170,33 @@ def main():
             stop = user.GetDlgItem(hwnd, 102)
             if not all((port_box, start, stop)):
                 raise RuntimeError("Missing launcher controls")
+            status = user.GetDlgItem(hwnd, 112)
+            console_button = user.GetDlgItem(hwnd, 111)
+            console_window = wait_for(lambda: user.FindWindowW("EduPixelLauncherConsole", None),
+                                      10, "Console window missing", p)
+            log = user.GetDlgItem(console_window, 105)
+            assert log and not user.GetDlgItem(hwnd, 105), "Logs must belong to the separate console"
+            assert not user.IsWindowVisible(console_window), "Console must start hidden"
+            assert read_control(status) == "سامانه خاموش است"
+            buttons = [101, 102, 103] + ([106, 107] if modular else []) + [111, 104]
+            positions = [bounds(user.GetDlgItem(hwnd, control)) for control in buttons]
+            assert all(r[0] == positions[0][0] and r[2] == positions[0][2] for r in positions)
+            assert all(a[3] <= b[1] for a, b in zip(positions, positions[1:])), "Controls overlap or are out of order"
+            assert bounds(status)[2] < positions[0][0], "Status must be left of the controls"
+
+            def verify_console(expected_log):
+                assert user.PostMessageW(hwnd, 0x0111, 111, console_button)
+                wait_for(lambda: user.IsWindowVisible(console_window), 10, "Console did not open", p)
+                assert expected_log in read_control(log), "Console did not retain logs"
+                area = wintypes.RECT()
+                assert user.GetClientRect(console_window, ctypes.byref(area))
+                left, top, right, bottom = bounds(log)
+                assert (right - left, bottom - top) == (area.right, area.bottom), "Log must fill console"
+                assert user.PostMessageW(console_window, 0x0010, 0, 0)
+                wait_for(lambda: not user.IsWindowVisible(console_window), 10, "Console did not close", p)
+                assert user.IsWindowVisible(hwnd), "Closing console closed launcher"
+
+            verify_console("Choose a port and press Start.")
             def run_server(crash=False):
                 with socket.socket() as sock:
                     sock.bind(("127.0.0.1", 0))
@@ -172,6 +213,9 @@ def main():
                         return False
                 wait_for(health, 100, "Embedded Java server did not become healthy", p)
                 wait_for(lambda: user.IsWindowEnabled(user.GetDlgItem(hwnd, 103)), 10, "Ready message absent", p)
+                assert read_control(status) == "سامانه در حال اجرا است"
+                verify_console("Server started:")
+                assert health(), "Closing console interrupted the server"
                 with urlopen(f"http://127.0.0.1:{port}/login.html", timeout=5) as r:
                     assert r.status == 200 and len(r.read()) > 100
                 if crash:
@@ -222,6 +266,7 @@ def main():
                 user.PostMessageW(hwnd, 0x0111, 102, stop)
                 answer_confirmation(hwnd, p)
                 wait_for(lambda: user.IsWindowEnabled(start), 40, "Server did not stop", p)
+                assert read_control(status) == "سامانه متوقف شد"
                 if desktop and user.FindWindowW(None, "EduPixel Desktop - Ready"):
                     raise RuntimeError("CEF still running after server stop")
                 if health():
@@ -250,11 +295,10 @@ def main():
                 assert "Starting" in (logs / "launcher.log").read_text(encoding="utf-8"), "Persistent launcher log missing"
         except Exception:
             if hwnd:
-                log = user.GetDlgItem(hwnd, 105)
+                console = user.FindWindowW("EduPixelLauncherConsole", None)
+                log = user.GetDlgItem(console, 105) if console else None
                 if log:
-                    buf = ctypes.create_unicode_buffer(65536)
-                    user.SendMessageW(log, 0x000D, len(buf), ctypes.cast(buf, ctypes.c_void_p))
-                    print("Launcher log:\n" + buf.value)
+                    print("Launcher log:\n" + read_control(log))
             cef_log = logs / "cef.log" if modular else data_root / "cef-debug.log"
             if cef_log.is_file():
                 print("CEF log:\n" + cef_log.read_text(encoding="utf-8", errors="replace")[-30000:])
