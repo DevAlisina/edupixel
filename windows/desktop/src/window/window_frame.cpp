@@ -81,6 +81,7 @@ bool WindowFrame::Attach() {
 void WindowFrame::Detach() {
     if (!active_) return;
     active_ = false;
+    SetModalBackdrop(0, 0);
     popup_ = {};
     if (IsWindow(window_)) {
         SetWindowLongPtrW(window_, GWL_STYLE, GetWindowLongPtrW(window_, GWL_STYLE) | WS_CAPTION);
@@ -92,7 +93,36 @@ void WindowFrame::Detach() {
 }
 void WindowFrame::SetTheme(bool dark) {
     dark_ = dark;
+    if (modalAlpha_) UpdateModalOutline();
     if (IsWindow(window_)) InvalidateRect(window_, nullptr, TRUE);
+}
+void WindowFrame::SetModalBackdrop(COLORREF color, BYTE alpha) {
+    if (modalColor_ == color && modalAlpha_ == alpha) return;
+    const bool wasDimmed = modalAlpha_ != 0;
+    modalColor_ = color;
+    modalAlpha_ = alpha;
+    if (wasDimmed || modalAlpha_) UpdateModalOutline();
+    if (IsWindow(window_)) InvalidateRect(window_, nullptr, TRUE);
+}
+COLORREF WindowFrame::Dim(COLORREF base) const {
+    const auto blend = [this](BYTE channel, BYTE overlay) {
+        return (channel * (255 - modalAlpha_) + overlay * modalAlpha_ + 127) / 255;
+    };
+    return RGB(blend(GetRValue(base), GetRValue(modalColor_)),
+        blend(GetGValue(base), GetGValue(modalColor_)), blend(GetBValue(base), GetBValue(modalColor_)));
+}
+COLORREF WindowFrame::OutlineColor() const {
+    const bool focused = Foreground();
+    return dark_ ? (focused ? RGB(88,96,107) : RGB(58,63,70))
+                 : (focused ? RGB(171,181,192) : RGB(211,215,220));
+}
+void WindowFrame::UpdateModalOutline() const {
+    if (!IsWindow(window_)) return;
+    // Windows 11 may draw its own outer border; older versions use the GDI frame.
+    constexpr DWORD borderColorAttribute = 34;
+    constexpr COLORREF defaultBorderColor = 0xffffffff;
+    const COLORREF color = modalAlpha_ ? Dim(OutlineColor()) : defaultBorderColor;
+    DwmSetWindowAttribute(window_, borderColorAttribute, &color, sizeof(color));
 }
 void WindowFrame::SetLayout(int header, int left, int top, int right, int bottom) {
     header_ = std::clamp(header, 32, 400);
@@ -167,7 +197,10 @@ LRESULT WindowFrame::Message(UINT msg, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_ACTIVATE:
-        if (active_) InvalidateRect(window_, nullptr, TRUE);
+        if (active_) {
+            if (modalAlpha_) UpdateModalOutline();
+            InvalidateRect(window_, nullptr, TRUE);
+        }
         if (activation_) activation_(LOWORD(w) != WA_INACTIVE);
         break;
     case WM_NCPAINT: if (active_) return 0; break;
@@ -196,19 +229,16 @@ LRESULT WindowFrame::Message(UINT msg, WPARAM w, LPARAM l) {
     case WM_ERASEBKGND:
         if (active_) {
             RECT r{}; GetClientRect(window_, &r);
-            HBRUSH brush = CreateSolidBrush(dark_ ? RGB(32,37,43) : RGB(255,255,255));
+            HBRUSH brush = CreateSolidBrush(Dim(dark_ ? RGB(32,37,43) : RGB(255,255,255)));
             FillRect(reinterpret_cast<HDC>(w), &r, brush);
             DeleteObject(brush);
             r.bottom = ResizeInset() + header_;
-            brush = CreateSolidBrush(dark_ ? RGB(41,46,52) : RGB(238,240,242));
+            brush = CreateSolidBrush(Dim(dark_ ? RGB(41,46,52) : RGB(238,240,242)));
             FillRect(reinterpret_cast<HDC>(w), &r, brush);
             DeleteObject(brush);
             if (!FlushToMonitor()) {
                 GetClientRect(window_, &r);
-                const bool focused = Foreground();
-                const COLORREF outline = dark_ ? (focused ? RGB(88,96,107) : RGB(58,63,70))
-                                               : (focused ? RGB(171,181,192) : RGB(211,215,220));
-                brush = CreateSolidBrush(outline);
+                brush = CreateSolidBrush(Dim(OutlineColor()));
                 FrameRect(reinterpret_cast<HDC>(w), &r, brush);
                 DeleteObject(brush);
             }

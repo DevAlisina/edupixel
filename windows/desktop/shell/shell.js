@@ -68,7 +68,7 @@
         applyTheme();
         byId('profile').addEventListener('click', () => invoke('profile.open'));
         let dragStart = null;
-        const caption = event => !event.target.closest('button,input,select,.search,nav');
+        const caption = event => !blocked && !event.target.closest('button,input,select,.search,nav');
         header.addEventListener('mousedown', event => {
             if (event.isTrusted && event.button === 0 && caption(event))
                 dragStart = { x: event.clientX, y: event.clientY };
@@ -105,6 +105,10 @@
         });
         document.addEventListener('pointerdown', outside, true);
         shadow.addEventListener('pointerdown', event => {
+            if (blocked && !event.target.closest('.controls')) {
+                event.preventDefault();
+                request('shell.focusModal').catch(() => {});
+            }
             if (!event.target.closest('.menu, .search')) closePopups();
         }, true);
         window.addEventListener('blur', () => closePopups());
@@ -167,6 +171,11 @@
     }
     function keydown(event) {
         if (!shadow) return;
+        if (blocked && event.key === 'Tab') {
+            event.preventDefault();
+            request('shell.focusModal').catch(() => {});
+            return;
+        }
         if (event.key === 'Escape') {
             closePopups();
             shadow.activeElement?.blur();
@@ -307,7 +316,10 @@
     }
     function setBlocked(value) {
         blocked = !!value;
-        if (blocked) closePopups();
+        if (blocked) {
+            closePopups();
+            if (!shadow.activeElement?.closest('.controls')) shadow.activeElement?.blur();
+        }
         byId('profile').disabled = blocked;
         byId('query').disabled = blocked;
         byId('scope').disabled = blocked;
@@ -321,12 +333,16 @@
             const ack = update(event.snapshot);
             setBlocked(blocked);
             request('shell.ack', {token:event.token, ack}).catch(() => {});
-        } else if (event.type === 'modal') setBlocked(event.blocked);
+        } else if (event.type === 'modal') {
+            const [r, g, b, a] = event.backdrop;
+            header.style.setProperty('--modal-backdrop', `rgba(${r},${g},${b},${a / 255})`);
+            setBlocked(event.blocked);
+        }
         else if (event.type === 'dismissMenu') closeMenus();
         else if (event.type === 'dismiss') { closePopups(); shadow.activeElement?.blur(); }
         else if (event.type === 'focusSearch' && !blocked && !byId('search').hidden) {
             byId('query').focus(); byId('query').select();
-        } else if (event.type === 'reset') { state = {}; update({}); setBlocked(false); }
+        } else if (event.type === 'reset') { state = {}; update({}); setBlocked(false); header.style.removeProperty('--modal-backdrop'); }
     }});
     function start() {
         mount();

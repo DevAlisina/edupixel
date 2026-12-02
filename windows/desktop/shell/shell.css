@@ -91,7 +91,16 @@ nav { display: flex; align-items: stretch; min-height: 29px; border-top: 1px sol
   .search { order: 3; flex: 1 1 100%; margin: 0 10px 7px; }
 }
 
-header.blocked :is(.search, #menus, .profile) { opacity: .55; }
+header { position: relative; isolation: isolate; }
+header.blocked::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 -1px;
+  z-index: 5;
+  pointer-events: none;
+  background: var(--modal-backdrop);
+}
+header.blocked .controls { position: relative; z-index: 6; }
 .menu-button:disabled { cursor: default; }
 .menu-panel { max-height: min(350px, 55vh); overflow-y: auto; }
 

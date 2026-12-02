@@ -19,6 +19,7 @@ public:
     void Detach();
     bool Active() const { return active_; }
     void SetTheme(bool dark);
+    void SetModalBackdrop(COLORREF color, BYTE alpha);
     bool Foreground() const { return GetForegroundWindow() == window_; }
     void SetActivationHandler(std::function<void(bool)> handler) { activation_ = std::move(handler); }
     void SetLayout(int header, int left, int top, int right, int bottom);
@@ -33,6 +34,11 @@ private:
     void UpdateFrameShape();
     HWND window_ = nullptr, content_ = nullptr, shell_ = nullptr;
     bool active_ = false, dark_ = false, destroying_ = false, shaping_ = false;
+    COLORREF modalColor_ = 0;
+    BYTE modalAlpha_ = 0;
+    COLORREF Dim(COLORREF base) const;
+    COLORREF OutlineColor() const;
+    void UpdateModalOutline() const;
     int header_ = 74;
     RECT popup_{};
     std::function<void()> close_;

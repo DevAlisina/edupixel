@@ -29,11 +29,26 @@ window.addEventListener('DOMContentLoaded', async () => {
         result.connected = ack.profile && ack.search && !document.querySelector('[data-edupixel-shell]');
         const dialog = document.createElement('dialog');
         dialog.textContent = 'Modal isolation'; document.body.append(dialog); dialog.showModal();
+        const style = document.createElement('style');
+        style.textContent = 'dialog::backdrop { background: rgba(22, 41, 65, .37); }';
+        document.head.append(style);
+        const nested = document.createElement('dialog');
+        dialog.append(nested); nested.showModal();
+        await connection.update({theme:'dark'});
+        nested.close();
+        result.invalidBackdrop = await new Promise(resolve => window.edupixelNativeQuery({
+            request:JSON.stringify({method:'shell.modal',version:1,blocked:true,backdrop:[0,0,0,256]}),
+            persistent:false,onSuccess:() => resolve(false),
+            onFailure:(code,message) => resolve(code===400 && message==='INVALID_MODAL_BACKDROP')
+        }));
         const modalAck = await connection.update({theme:'dark'});
         result.modalIsolation = modalAck.profile && modalAck.search && dialog.open;
         const geometry = await (await fetch('/window-state')).json();
         result.maximizedWorkArea = geometry.maximizedWorkArea;
         result.separateViews = geometry.separateViews;
+        dialog.close();
+        dialog.show();
+        await connection.update({theme:'light'});
         dialog.close();
         result.preference = ['system','light','dark'].includes(await host.preferences.get('theme'));
         result.windowCommandExcluded = await new Promise(resolve => window.edupixelNativeQuery({
@@ -218,7 +233,7 @@ def main():
                         raise RuntimeError("CEF did not report the PDF bridge smoke result")
                 expected = dict(binding=True, invalidSize=True, invalidOrientation=True,
                                 invalidMethod=True, iframeExcluded=True, hostContract=True, inactive=True,
-                                versionRejected=True, connected=True, detached=True, modalIsolation=True,
+                                versionRejected=True, connected=True, detached=True, modalIsolation=True, invalidBackdrop=True,
                                 preference=True, windowCommandExcluded=True, maximizedWorkArea=True, separateViews=True)
                 assert result == expected, result
                 print("Verified desktop host contract and sandboxed PDF bridge, route restriction, IPC and validation")

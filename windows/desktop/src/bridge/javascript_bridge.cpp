@@ -350,9 +350,28 @@ bool JavaScriptBridge::OnQuery(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame
             callback->Success("ok"); return true;
         }
         if (shell && method == "shell.modal") {
+            auto backdrop = data->GetList("backdrop");
+            if (data->GetType("blocked") != VTYPE_BOOL || !backdrop || backdrop->GetSize() != 4) {
+                callback->Failure(400, "INVALID_MODAL_STATE"); return true;
+            }
+            for (size_t i = 0; i < 4; ++i) {
+                if (backdrop->GetType(i) != VTYPE_INT || backdrop->GetInt(i) < 0 || backdrop->GetInt(i) > 255) {
+                    callback->Failure(400, "INVALID_MODAL_BACKDROP"); return true;
+                }
+            }
+            const bool entering = !blocked_ && data->GetBool("blocked");
             blocked_ = data->GetBool("blocked");
-            auto event = Event("modal"); event->SetBool("blocked", blocked_);
+            windowFrame_.SetModalBackdrop(RGB(backdrop->GetInt(0), backdrop->GetInt(1), backdrop->GetInt(2)),
+                blocked_ ? static_cast<BYTE>(backdrop->GetInt(3)) : 0);
+            auto event = Event("modal");
+            event->SetBool("blocked", blocked_);
+            event->SetList("backdrop", backdrop->Copy());
+            if (entering) primary_->GetHost()->SetFocus(true);
             Send(shell_, "__edupixelShellEvent", event); callback->Success("ok"); return true;
+        }
+        if (chrome && method == "shell.focusModal" && blocked_) {
+            primary_->GetHost()->SetFocus(true);
+            callback->Success("ok"); return true;
         }
         if (shell && (method == "shell.dismiss" || method == "shell.dismissMenu" || method == "shell.focusSearch")) {
             if (method == "shell.dismiss") Send(shell_, "__edupixelShellEvent", Event("dismiss"));
