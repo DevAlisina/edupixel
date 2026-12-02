@@ -125,7 +125,52 @@ const modernHost = (() => {
     }
   }
 
-  function snapshot(destination) {
+  // The host document has an opaque origin. Transfer a small raster, not an authenticated URL.
+  let avatarAccount = null, avatarPromise = null;
+  async function fetchAvatar(account) {
+    if (account?.avatar_url !== '/api/auth/avatar') return null;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    let objectUrl;
+    try {
+      const response = await fetch(account.avatar_url, {
+        credentials: 'same-origin', cache: 'no-store', signal: controller.signal
+      });
+      if (!response.ok) return null;
+      const blob = await response.blob();
+      if (!['image/jpeg', 'image/svg+xml'].includes(blob.type) || blob.size > 2 * 1024 * 1024) return null;
+      objectUrl = URL.createObjectURL(blob);
+      const image = new Image();
+      image.src = objectUrl;
+      await image.decode();
+      const size = Math.min(image.naturalWidth, image.naturalHeight);
+      if (!size) return null;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 64;
+      const context = canvas.getContext('2d');
+      if (!context) return null;
+      context.drawImage(image, (image.naturalWidth - size) / 2, (image.naturalHeight - size) / 2,
+        size, size, 0, 0, canvas.width, canvas.height);
+      const data = canvas.toDataURL('image/png');
+      // Keep the complete shell.update JSON comfortably below the native 64 KiB limit.
+      return data.startsWith('data:image/png;base64,') && data.length <= 32768 ? data : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timeout);
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    }
+  }
+
+  function profileAvatar(account) {
+    if (avatarAccount !== account || !avatarPromise) {
+      avatarAccount = account;
+      avatarPromise = fetchAvatar(account);
+    }
+    return avatarPromise;
+  }
+
+  function snapshot(destination, avatarData) {
     const available = !modalPages.has(destination);
     const searchScopes = [
       { id: 'all', label: 'همه‌جا' },
@@ -137,7 +182,7 @@ const modernHost = (() => {
     ];
     return {
       theme: modernAppearance.resolved(),
-      profile: { name: byId('profileName').textContent, username: modernAccount.username, avatarUrl: modernAccount.avatar_url, visible: available },
+      profile: { name: byId('profileName').textContent, username: modernAccount.username, avatarData, visible: available },
       menus: available ? [
         { id: 'test.navigation', label: 'آزمایش', items: [
           { id: 'page:dashboard', label: 'خانه' },
@@ -157,7 +202,10 @@ const modernHost = (() => {
     if (!connection) return;
     const token = ++updateSequence;
     try {
-      const ack = await connection.update(snapshot(destination));
+      const account = modernAccount;
+      const avatarData = await profileAvatar(account);
+      if (token !== updateSequence || account !== modernAccount || !connection) return;
+      const ack = await connection.update(snapshot(destination, avatarData));
       if (token !== updateSequence) return;
       connectedProfile = ack?.profile === true;
       updatePresentation();
@@ -171,6 +219,7 @@ const modernHost = (() => {
     ++updateSequence;
     const current = connection;
     connection = null;
+    avatarAccount = null; avatarPromise = null;
     connectedProfile = false;
     updatePresentation();
     if (current) await current.disconnect().catch(() => {});

@@ -293,6 +293,21 @@
             if (shadow && token === searchSequence) { results.textContent = 'جستجو انجام نشد.'; reportLayout(); }
         }
     }
+    let renderedAvatar = null;
+    function renderProfileAvatar(profile) {
+        const value = profile?.avatarData;
+        const data = typeof value === 'string' && value.length <= 32768 &&
+            /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value) ? value : null;
+        if (renderedAvatar === data) return;
+        renderedAvatar = data;
+        const avatar = byId('avatar');
+        if (!data) { avatar.innerHTML = icons.person; return; }
+        const img = document.createElement('img');
+        img.alt = '';
+        img.addEventListener('error', () => { if (avatar.contains(img)) avatar.innerHTML = icons.person; }, {once:true});
+        img.src = data;
+        avatar.replaceChildren(img);
+    }
     function update(next) {
         if (!shadow || !next || typeof next !== 'object') throw new Error('Shell is not ready');
         state = { ...state, ...next };
@@ -300,15 +315,7 @@
         byId('profile').hidden = !profile || profile.visible === false;
         byId('name').textContent = text(profile?.name);
         byId('username').textContent = text(profile?.username);
-        const avatar = byId('avatar');
-        avatar.innerHTML = icons.person;
-        if (profile?.avatarUrl === '/api/auth/avatar') {
-            const img = document.createElement('img');
-            img.alt = '';
-            img.addEventListener('error', () => { if (avatar.contains(img)) avatar.innerHTML = icons.person; }, {once:true});
-            img.src = profile.avatarUrl;
-            avatar.replaceChildren(img);
-        }
+        renderProfileAvatar(profile);
         const scopes = byId('scope');
         const previous = scopes.value;
         scopes.replaceChildren();
