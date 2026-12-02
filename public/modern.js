@@ -385,6 +385,7 @@
         const key = event.key;
         if (key === 'Tab') { this.close(); return; }
         if (key === 'Escape' && this.isOpen) { event.preventDefault(); event.stopPropagation(); this.close(); return; }
+        if (key === 'Enter' && !this.isOpen && this.field.closest('.ui-data-grid')) return;
         if (key === 'Enter' || key === ' ') {
           event.preventDefault();
           this.isOpen ? this.choose(this.index) : this.open();
@@ -530,7 +531,7 @@
         this.table.prepend(this.columnGroup);
         this.initGridSurface();
         container.addEventListener('click', event => this.onBlankGridClick(event));
-        body.addEventListener('keydown', event => this.onGridTab(event));
+        body.addEventListener('keydown', event => this.onGridKey(event));
         this.editors = [];
         this.controls = [];
         container.addEventListener('ui-table:edit', () => this.beginEdit());
@@ -686,13 +687,44 @@
         if (columnIndex >= 0) this.addRow({columnIndex, implicit: true});
       }
 
-      onGridTab(event) {
-        if (event.defaultPrevented || event.key !== 'Tab' || event.shiftKey || !this.editing || !this.canAppendRows) return;
-        const lastRow = this.body.lastElementChild;
-        if (!lastRow || !lastRow.contains(event.target)) return;
-        const controls = [...lastRow.querySelectorAll('input:not([type="hidden"]), button, select, textarea, [tabindex="0"]')].filter(el => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length);
-        if (event.target !== controls[controls.length - 1]) return;
-        if (!modernReady || !canEditTable(this)) return;
+      gridControls(cell) {
+        return cell ? [...cell.querySelectorAll('input:not([type="hidden"]), button, select, textarea, [tabindex="0"]')]
+          .filter(el => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length) : [];
+      }
+
+      focusGridControl(control) {
+        if (!control) return;
+        control.focus({preventScroll: true});
+        control.scrollIntoView({block: 'nearest', inline: 'nearest'});
+      }
+
+      onGridKey(event) {
+        if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.metaKey
+            || !this.editing || this.saving || !modernReady || !canEditTable(this)) return;
+        const cell = event.target.closest('td');
+        const row = cell?.parentElement;
+        if (!row || row.parentElement !== this.body) return;
+        const controls = this.gridControls(cell);
+        if (!controls.includes(event.target)) return;
+        const columnIndex = cell.cellIndex;
+        if (event.key === 'Enter') {
+          // Keep activation keys for file pickers, action buttons, and open selection widgets.
+          if (event.shiftKey || !event.target.matches('input:not([type="file"]):not([type="button"]):not([type="submit"]):not([type="checkbox"]):not([type="radio"]), [role="combobox"][aria-expanded="false"]')) return;
+          event.preventDefault();
+          for (let next = row.nextElementSibling; next; next = next.nextElementSibling) {
+            const control = this.gridControls(next.cells[columnIndex])[0];
+            if (control) { this.focusGridControl(control); return; }
+          }
+          if (!row.nextElementSibling && this.canAppendRows) this.addRow({columnIndex, implicit: true});
+          return;
+        }
+        // Native Tab order covers editable controls (including compound cells), skips disabled
+        // controls, and follows the table's logical column order in RTL and LTR.
+        if (event.key !== 'Tab' || event.shiftKey || !this.canAppendRows || controls[controls.length - 1] !== event.target) return;
+        for (let next = cell.nextElementSibling; next; next = next.nextElementSibling) {
+          if (this.gridControls(next).length) return;
+        }
+        if (row.nextElementSibling) return;
         event.preventDefault();
         this.addRow({implicit: true});
       }
@@ -725,13 +757,8 @@
           this.scheduleGridLines();
         } else this.render();
         const last = this.body.lastElementChild;
-        const focusable = cell => cell?.querySelector('input:not([type="hidden"]), button:not([disabled]), select:not([disabled]), textarea:not([disabled])');
-        const entries = this.controls.filter(entry => entry.index === this.draft.length - 1);
-        const control = (columnIndex == null ? null : entries.find(entry => entry.column === this.columns[columnIndex])?.control || focusable(last?.cells[columnIndex])) || entries[0]?.control || focusable(last);
-        if (control) {
-          control.focus({preventScroll: true});
-          control.scrollIntoView({block: 'nearest', inline: 'nearest'});
-        }
+        const control = (columnIndex == null ? null : this.gridControls(last?.cells[columnIndex])[0]) || this.gridControls(last)[0];
+        this.focusGridControl(control);
       }
 
       beginSelection(confirm, onEnd) {

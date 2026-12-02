@@ -78,3 +78,48 @@ test('directional display content does not change table cell direction',()=>{
   assert.equal(cell.children[0].textContent,7);
   assert.equal(cell.style.textAlign,'left');
 });
+
+function keyboardGrid({fixedRows=false}={}) {
+  const t=Object.create(EditableTable.prototype);
+  const body={};
+  const rows=Array.from({length:2},()=>({parentElement:body,cells:[]}));
+  rows[0].nextElementSibling=rows[1];
+  for(const row of rows) {
+    row.cells=Array.from({length:3},(_,i)=>{
+      const cell={parentElement:row,cellIndex:i};
+      const control={disabled:i===0,tabIndex:0,getClientRects:()=>[{}],closest:()=>cell,matches:()=>true,focus(){t.focused=this},scrollIntoView(){}};
+      cell.querySelectorAll=()=>[control];cell.control=control;return cell;
+    });
+    row.cells[0].nextElementSibling=row.cells[1];row.cells[1].nextElementSibling=row.cells[2];
+  }
+  Object.assign(t,{body,draft:[{},{}],fixedRows,editScope:null,addRow(opts){this.appended=opts;}});
+  return {t,rows,key(row,col,key,extra={}) {
+    const event={key,target:rows[row].cells[col].control,preventDefault(){this.defaultPrevented=true},...extra};
+    t.onGridKey(event);return event;
+  }};
+}
+test('Enter focuses the same column on the next row',()=>{
+  const g=keyboardGrid();const e=g.key(0,1,'Enter');
+  assert.equal(g.t.focused,g.rows[1].cells[1].control);assert.equal(e.defaultPrevented,true);
+});
+test('Tab preserves native traversal until the last editable cell',()=>{
+  const g=keyboardGrid();
+  assert.equal(g.key(0,1,'Tab').defaultPrevented,undefined);
+  assert.equal(g.key(0,2,'Tab').defaultPrevented,undefined);
+  assert.equal(g.key(1,2,'Tab',{shiftKey:true}).defaultPrevented,undefined);
+  assert.equal(g.key(1,2,'Tab').defaultPrevented,true);
+  assert.equal(g.t.appended.implicit,true);assert.equal(g.t.appended.columnIndex,undefined);
+});
+test('Enter appends to the same column only for growable tables',()=>{
+  const g=keyboardGrid();g.key(1,1,'Enter');assert.equal(g.t.appended.columnIndex,1);
+  const fixed=keyboardGrid({fixedRows:true});fixed.key(1,1,'Enter');assert.equal(fixed.t.appended,undefined);
+  assert.equal(fixed.key(1,2,'Tab').defaultPrevented,undefined);
+});
+test('Enter respects widget activation, IME composition and handled events',()=>{
+  const g=keyboardGrid();
+  assert.equal(g.key(0,1,'Enter',{isComposing:true}).defaultPrevented,undefined);
+  assert.equal(g.key(0,1,'Enter',{defaultPrevented:true}).defaultPrevented,true);
+  g.rows[0].cells[1].control.matches=()=>false;
+  assert.equal(g.key(0,1,'Enter').defaultPrevented,undefined);
+  assert.equal(g.t.focused,undefined);
+});
