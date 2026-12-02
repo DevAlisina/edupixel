@@ -528,6 +528,7 @@
         container.parentElement.classList.add('ui-grid-content');
         this.columnGroup = document.createElement('colgroup');
         this.table.prepend(this.columnGroup);
+        this.initGridSurface();
         container.addEventListener('click', event => this.onBlankGridClick(event));
         body.addEventListener('keydown', event => this.onGridTab(event));
         this.editors = [];
@@ -583,33 +584,90 @@
         const signature = widths.join(',');
         if (signature === this.gridSignature) return;
         this.gridSignature = signature;
-        this.gridWidths = widths;
         let total = 0;
-        const stops = [];
         const length = n => 'calc(var(--ui-scale) * ' + n + 'px)';
         this.columnGroup.replaceChildren(...widths.map(width => {
           const col = document.createElement('col'); col.style.width = length(width);
-          stops.push('var(--surface) ' + length(total), 'var(--surface) calc(' + length(total + width) + ' - 1px)', 'var(--table-line) calc(' + length(total + width) + ' - 1px)', 'var(--table-line) ' + length(total + width));
           total += width; return col;
         }));
         this.table.style.setProperty('--grid-table-width', length(total));
-        this.container.style.setProperty('--grid-table-width', length(total));
-        this.container.style.setProperty('--grid-column-lines', stops.length ? 'linear-gradient(to left, ' + stops.join(',') + ')' : 'none');
+      }
+
+      initGridSurface() {
+        const ns = 'http://www.w3.org/2000/svg';
+        this.gridSurface = document.createElement('div');
+        this.gridSurface.className = 'ui-grid-surface';
+        const lines = document.createElementNS(ns, 'svg');
+        lines.setAttribute('class', 'ui-grid-lines');
+        lines.setAttribute('aria-hidden', 'true');
+        lines.setAttribute('focusable', 'false');
+        this.gridPath = document.createElementNS(ns, 'path');
+        lines.append(this.gridPath);
+        this.table.before(this.gridSurface);
+        this.gridSurface.append(lines, this.table);
+        this.gridObserver = new ResizeObserver(() => this.scheduleGridLines());
+        this.gridObserver.observe(this.gridSurface);
+        this.gridObserver.observe(this.table);
+      }
+
+      scheduleGridLines() {
+        if (!this.gridSurface || this.gridFrame) return;
+        this.gridFrame = requestAnimationFrame(() => {
+          this.gridFrame = 0;
+          this.paintGridLines();
+        });
+      }
+
+      paintGridLines() {
+        const surface = this.gridSurface.getBoundingClientRect();
+        if (!surface.width || !surface.height) return;
+        const table = this.table.getBoundingClientRect();
+        const style = getComputedStyle(this.container);
+        const rtl = getComputedStyle(this.table).direction === 'rtl';
+        const scale = Number(style.getPropertyValue('--ui-scale')) || 1;
+        const rowSize = Number(style.getPropertyValue('--grid-row-size')) * scale;
+        const columnSize = Number(style.getPropertyValue('--grid-extra-column-size')) * scale;
+        if (!(rowSize > 0 && columnSize > 0)) return;
+        const width = surface.width, height = surface.height;
+        const bottom = table.bottom - surface.top;
+        const edge = rtl ? table.left - surface.left : table.right - surface.left;
+        const outside = rtl ? 0 : width;
+        const paths = [];
+        const horizontal = (y, from, to) => {
+          if (y > 0 && y <= height && Math.abs(from - to) > 0.01) paths.push('M' + from + ' ' + (y - .5) + 'H' + to);
+        };
+        const vertical = (x, from) => {
+          if (x >= 0 && x <= width && from < height) paths.push('M' + (x + (rtl ? .5 : -.5)) + ' ' + from + 'V' + height);
+        };
+        // Extend the actual laid-out cell boundaries, not estimated row/column positions.
+        if (Math.abs(edge - outside) > 0.01) {
+          for (const row of this.table.rows) horizontal(row.getBoundingClientRect().bottom - surface.top, edge, outside);
+          vertical(edge, 0);
+          for (let x = edge + (rtl ? -columnSize : columnSize); rtl ? x > 0 : x < width; x += rtl ? -columnSize : columnSize) vertical(x, 0);
+        }
+        if (bottom < height) {
+          for (const col of this.columnGroup.children) {
+            const rect = col.getBoundingClientRect();
+            vertical((rtl ? rect.left : rect.right) - surface.left, bottom);
+          }
+          for (let y = bottom + rowSize; y <= height; y += rowSize) horizontal(y, 0, width);
+        }
+        this.gridPath.setAttribute('d', paths.join(' '));
       }
 
       get canAppendRows() { return !this.fixedRows && !this.selection && this.editScope == null && !this.saving; }
 
       onBlankGridClick(event) {
-        if (event.target !== this.container || this.selection || this.saving || this.editScope != null || (this.fixedRows && !this.appendAction)) return;
+        if ((event.target !== this.container && event.target !== this.gridSurface) || this.selection || this.saving || this.editScope != null || (this.fixedRows && !this.appendAction)) return;
         if (!modernReady || !canEditTable(this)) return;
         const rect = this.table.getBoundingClientRect();
         if (event.clientY < rect.bottom || event.clientX < rect.left || event.clientX >= rect.right) return;
         if (this.appendAction) { this.appendAction(this.container); return; }
-        let offset = getComputedStyle(this.table).direction === 'rtl' ? rect.right - event.clientX : event.clientX - rect.left;
-        const scale = rect.width / this.gridWidths.reduce((sum, width) => sum + width, 0);
-        let columnIndex = 0;
-        while (columnIndex < this.gridWidths.length - 1 && offset > this.gridWidths[columnIndex] * scale) offset -= this.gridWidths[columnIndex++] * scale;
-        this.addRow({columnIndex, implicit: true});
+        const columnIndex = [...this.columnGroup.children].findIndex(col => {
+          const bounds = col.getBoundingClientRect();
+          return event.clientX >= bounds.left && event.clientX < bounds.right;
+        });
+        if (columnIndex >= 0) this.addRow({columnIndex, implicit: true});
       }
 
       onGridTab(event) {
@@ -648,6 +706,7 @@
           const tr = document.createElement('tr');
           this.columns.forEach(column => tr.append(this.makeCell(column, row, this.draft.length - 1)));
           this.body.append(tr);
+          this.scheduleGridLines();
         } else this.render();
         const last = this.body.lastElementChild;
         const focusable = cell => cell?.querySelector('input:not([type="hidden"]), button:not([disabled]), select:not([disabled]), textarea:not([disabled])');
@@ -810,6 +869,7 @@
           fragment.append(tr);
         });
         this.body.replaceChildren(fragment);
+        this.scheduleGridLines();
         this.updateSelectionCount();
         if(this.body.id==='studentTableBody'&&typeof renderStudentPager==='function')renderStudentPager(this);
         this.updateLayout();
