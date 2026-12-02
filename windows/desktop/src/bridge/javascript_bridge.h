@@ -17,6 +17,7 @@ CefRefPtr<CefApp> CreateRendererApp();
 class JavaScriptBridge final : public CefMessageRouterBrowserSide::Handler {
 public:
     JavaScriptBridge(std::string origin, WindowFrame& window);
+    ~JavaScriptBridge() { windowFrame_.SetActivationHandler({}); }
     void SetPrimaryBrowser(CefRefPtr<CefBrowser> browser) { primary_ = browser; }
     void SetShellBrowser(CefRefPtr<CefBrowser> browser) { shell_ = browser; }
     bool IsShellBrowser(CefRefPtr<CefBrowser> browser) const { return shell_ && shell_->GetIdentifier() == browser->GetIdentifier(); }

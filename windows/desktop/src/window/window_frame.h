@@ -19,6 +19,8 @@ public:
     void Detach();
     bool Active() const { return active_; }
     void SetTheme(bool dark);
+    bool Foreground() const { return GetForegroundWindow() == window_; }
+    void SetActivationHandler(std::function<void(bool)> handler) { activation_ = std::move(handler); }
     void SetLayout(int header, int left, int top, int right, int bottom);
     bool Dispatch(const std::string& method, std::string& result) const;
     void Destroy();
@@ -32,5 +34,6 @@ private:
     int header_ = 74;
     RECT popup_{};
     std::function<void()> close_;
+    std::function<void(bool)> activation_;
 };
 }

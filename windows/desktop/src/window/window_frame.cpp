@@ -116,6 +116,9 @@ LRESULT WindowFrame::Message(UINT msg, WPARAM w, LPARAM l) {
         info->ptMinTrackSize.y = std::max<LONG>(info->ptMinTrackSize.y, 300);
         return 0;
     }
+    case WM_ACTIVATE:
+        if (activation_) activation_(LOWORD(w) != WA_INACTIVE);
+        break;
     case WM_NCPAINT: if (active_) return 0; break;
     case WM_NCACTIVATE: if (active_) return TRUE; break;
     case WM_NCHITTEST:

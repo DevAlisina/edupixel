@@ -90,3 +90,26 @@ nav { display: flex; align-items: stretch; min-height: 29px; border-top: 1px sol
 header.blocked :is(.search, #menus, .profile) { opacity: .55; }
 .menu-button:disabled { cursor: default; }
 .menu-panel { max-height: min(350px, 55vh); overflow-y: auto; }
+
+header[data-activation="inactive"] {
+  --frame: #f1f2f3;
+  --ink: #626a73;
+  --muted: #69717a;
+  --line: #d5d8dc;
+  --surface: #f8f9fa;
+  --hover: #e2e5e8;
+  --blue: #626a73;
+  --tint: #e7e9ec;
+  --inner-border: #cbd0d5;
+}
+header[data-theme="dark"][data-activation="inactive"] {
+  --frame: #292b2e;
+  --ink: #aeb4bc;
+  --muted: #a1a8b0;
+  --line: #404348;
+  --surface: #25272a;
+  --hover: #3a3d42;
+  --blue: #aeb4bc;
+  --tint: #36393d;
+  --inner-border: #50545a;
+}

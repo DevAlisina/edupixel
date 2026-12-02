@@ -7,7 +7,7 @@
         onFailure: (code, message) => reject(Object.assign(new Error(message), { code }))
     }));
     let root, shadow, header, observer, blocked = false;
-    let state = {}, searchSequence = 0;
+    let state = {}, searchSequence = 0, focused = true, activationRevision = 0;
     const byId = id => shadow.getElementById(id);
     const text = (value, max = 200) => typeof value === 'string' ? value.slice(0, max) : '';
     const icon = path => '<svg viewBox="0 0 24 24" aria-hidden="true">' + path + '</svg>';
@@ -43,6 +43,7 @@
         <nav id="menus" aria-label="منوی اصلی" hidden></nav>
       </header>`;
     const logos = { light: 'data:image/svg+xml,' + encodeURIComponent(`__BLUE_LOGO__`), dark: 'data:image/svg+xml,' + encodeURIComponent(`__WHITE_LOGO__`) };
+    logos.inactive = 'data:image/svg+xml,' + encodeURIComponent(decodeURIComponent(logos.light.split(',')[1]).replace(/#2563EB/gi, '#858B93'));
     function mount() {
         root = document.createElement('div');
         root.setAttribute('data-edupixel-shell', '');
@@ -116,11 +117,17 @@
         request('shell.layout', layout).catch(() => { lastLayout = ''; });
     }
     const media = matchMedia('(prefers-color-scheme: dark)');
+    function setActivation(value) {
+        focused = value;
+        header.dataset.activation = focused ? 'active' : 'inactive';
+        applyTheme();
+        if (!focused) closePopups();
+    }
     function applyTheme() {
         if (!header) return;
         const theme = state.theme === 'dark' || state.theme === 'light' ? state.theme : media.matches ? 'dark' : 'light';
         header.dataset.theme = theme;
-        header.querySelector('.logo').src = logos[theme];
+        header.querySelector('.logo').src = focused ? logos[theme] : logos.inactive;
     }
     media.addEventListener('change', applyTheme);
     function refreshWindow() {
@@ -265,7 +272,8 @@
     }
     Object.defineProperty(window, '__edupixelShellEvent', {value: event => {
         if (!header) return;
-        if (event.type === 'update') {
+        if (event.type === 'activation') { ++activationRevision; setActivation(event.focused === true); }
+        else if (event.type === 'update') {
             const ack = update(event.snapshot);
             setBlocked(blocked);
             request('shell.ack', {token:event.token, ack}).catch(() => {});
@@ -275,7 +283,13 @@
             byId('query').focus(); byId('query').select();
         } else if (event.type === 'reset') { state = {}; update({}); setBlocked(false); }
     }});
-    function start() { mount(); request('shell.ready').catch(() => {}); }
+    function start() {
+        mount();
+        const revision = activationRevision;
+        request('shell.ready').then(status => {
+            if (revision === activationRevision) setActivation(status === 'active');
+        }).catch(() => {});
+    }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once:true});
     else start();
 })();

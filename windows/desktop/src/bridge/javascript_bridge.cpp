@@ -197,6 +197,13 @@ CefRefPtr<CefApp> CreateRendererApp() {
 JavaScriptBridge::JavaScriptBridge(std::string origin, WindowFrame& window)
     : origin_(std::move(origin)), windowFrame_(window), router_(CefMessageRouterBrowserSide::Create(RouterConfig())) {
     router_->AddHandler(this, false);
+    windowFrame_.SetActivationHandler([this](bool focused) {
+        if (!shellReady_) return;
+        auto event = CefDictionaryValue::Create();
+        event->SetString("type", "activation");
+        event->SetBool("focused", focused);
+        Send(shell_, "__edupixelShellEvent", event);
+    });
 }
 
 void JavaScriptBridge::BeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const CefString& target) {
@@ -305,7 +312,7 @@ bool JavaScriptBridge::OnQuery(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame
             else callback->Failure(500, "THEME_PREFERENCE_UNAVAILABLE");
             return true;
         }
-        if (chrome && method == "shell.ready") { shellReady_ = true; callback->Success("ok"); return true; }
+        if (chrome && method == "shell.ready") { shellReady_ = true; callback->Success(windowFrame_.Foreground() ? "active" : "inactive"); return true; }
         if (chrome && method == "shell.layout") {
             windowFrame_.SetLayout(data->GetInt("header"), data->GetInt("left"), data->GetInt("top"),
                 data->GetInt("right"), data->GetInt("bottom"));
