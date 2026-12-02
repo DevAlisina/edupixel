@@ -478,23 +478,53 @@
     class EditableTable {
       static instances = [];
 
-      constructor({ container, body, empty, actions, columns, rows = [], createRow, prepareCommit, validateRow, onCommit, onInvalid, onCancel, onRowOpen, rowLinkKey = 'first_name', rowLinkHash, fixedRows = false }) {
-        Object.assign(this, { container, body, empty, actions, columns, rows, createRow, prepareCommit, validateRow, onCommit, onInvalid, onCancel, onRowOpen, rowLinkKey, rowLinkHash, fixedRows });
+      constructor({ container, body, empty, actions, columns, rows = [], createRow, prepareCommit, validateRow, onCommit, onInvalid, onCancel, onRowOpen, rowLinkKey = 'first_name', rowLinkHash, fixedRows = false, pageSize = 0 }) {
+        Object.assign(this, { container, body, empty, actions, columns, rows, createRow, prepareCommit, validateRow, onCommit, onInvalid, onCancel, onRowOpen, rowLinkKey, rowLinkHash, fixedRows, pageSize });
         EditableTable.instances.push(this);
         this.draft = null;
         this.selection = null;
+        this.pageIndex = 0;
+        this.selectionRows = new Map();
         this.editors = [];
         this.controls = [];
         container.addEventListener('ui-table:edit', () => this.beginEdit());
         container.addEventListener('ui-table:add', () => this.addRow());
         container.addEventListener('ui-table:commit', () => this.commit());
         container.addEventListener('ui-table:cancel', () => this.cancel());
-        actions.querySelector('[data-table-confirm]').addEventListener('click', () => this.selection ? this.selection.confirm([...this.selection.ids]) : this.commit());
+        this.confirmButton = actions.querySelector('[data-table-confirm]');
+        this.confirmLabel = this.confirmButton.textContent;
+        this.confirmButton.addEventListener('click', () => this.selection ? this.selection.confirm([...this.selection.ids]) : this.commit());
+        const selectRow = event => {
+          if (!this.selection) return;
+          const row = event.target.closest('tr[aria-selected]');
+          const entry = row && this.selectionRows.get(row.dataset.record);
+          if (!entry || entry.element !== row) return;
+          if (event.type === 'keydown') {
+            if (event.key !== ' ' && event.key !== 'Enter') return;
+            event.preventDefault();
+          }
+          this.toggleSelection(entry.id);
+        };
+        body.addEventListener('click', selectRow);
+        body.addEventListener('keydown', selectRow);
         actions.querySelector('[data-table-cancel]').addEventListener('click', () => this.selection ? this.endSelection() : this.cancel());
         this.render();
       }
 
       get editing() { return this.draft !== null; }
+      get pageCount() { return this.pageSize ? Math.max(1, Math.ceil(this.rows.length / this.pageSize)) : 1; }
+
+      visibleRows(data) {
+        if (this.editing || !this.pageSize) return data;
+        this.pageIndex = Math.max(0, Math.min(this.pageIndex, this.pageCount - 1));
+        const start = this.pageIndex * this.pageSize;
+        return data.slice(start, start + this.pageSize);
+      }
+
+      updateSelectionCount() {
+        const label = this.selection ? this.confirmLabel + ' (' + this.selection.ids.size.toLocaleString('fa-AF') + ')' : this.confirmLabel;
+        if (this.confirmButton.textContent !== label) this.confirmButton.textContent = label;
+      }
 
       beginEdit(id = null) {
         if (this.editing || this.selection || this.saving || !modernReady || !canEditTable(this)) return;
@@ -526,11 +556,17 @@
         if (!this.selection) return;
         const ids = this.selection.ids;
         if (ids.has(id)) ids.delete(id); else ids.add(id);
-        this.render();
+        const entry = this.selectionRows.get(String(id));
+        if (entry) entry.element.setAttribute('aria-selected', String(ids.has(id)));
+        this.updateSelectionCount();
       }
       selectAll() {
         if (!this.selection) return;
-        this.selection.ids = new Set(this.rows.map(row => row.id)); this.render();
+        this.selection.ids = new Set(this.rows.map(row => row.id));
+        for (const {id, element} of this.selectionRows.values()) {
+          element.setAttribute('aria-selected', String(this.selection.ids.has(id)));
+        }
+        this.updateSelectionCount();
       }
       endSelection() {
         if (!this.selection) return;
@@ -634,14 +670,14 @@
         this.container.classList.toggle('is-editing', this.editing);
         this.container.classList.toggle('is-selecting', Boolean(this.selection));
         const fragment = document.createDocumentFragment();
-        const visible = !this.editing && !this.selection && this.body.id==='studentTableBody' ? data.slice((this.pageIndex||0)*50,((this.pageIndex||0)+1)*50) : data;
+        const visible = this.visibleRows(data);
+        this.selectionRows.clear();
         visible.forEach((row, index) => {
           const tr = document.createElement('tr');
           this.columns.forEach(column => tr.append(this.makeCell(column, row, index)));
           if (this.selection) {
             tr.dataset.record = row.id; tr.tabIndex = 0; tr.setAttribute('aria-selected', String(this.selection.ids.has(row.id)));
-            tr.addEventListener('click', () => this.toggleSelection(row.id));
-            tr.addEventListener('keydown', event => { if (event.key === ' ' || event.key === 'Enter') { event.preventDefault(); this.toggleSelection(row.id); this.body.querySelector(`[data-record="${row.id}"]`)?.focus(); } });
+            this.selectionRows.set(String(row.id), {id: row.id, element: tr});
           } else if (!this.editing && this.onRowOpen) {
             tr.dataset.record = row.id;
             tr.addEventListener('click', event => { if (!event.target.closest('a,button,input')) this.onRowOpen(row); });
@@ -657,6 +693,7 @@
           fragment.append(tr);
         });
         this.body.replaceChildren(fragment);
+        this.updateSelectionCount();
         if(this.body.id==='studentTableBody'&&typeof renderStudentPager==='function')renderStudentPager(this);
         this.updateLayout();
       }
@@ -937,7 +974,10 @@
     function photoView(value, small = false) {
       const el = document.createElement(value ? 'img' : 'div');
       el.className = 'ui-photo' + (small ? ' ui-photo--small' : '');
-      if (value) { el.src = value; el.alt = 'عکس دانش‌آموز'; }
+      if (value) {
+        if (small) { el.loading = 'lazy'; el.decoding = 'async'; }
+        el.src = value; el.alt = 'عکس دانش‌آموز';
+      }
       else { el.innerHTML = icon('profile'); el.setAttribute('aria-label','بدون عکس'); }
       return el;
     }
@@ -974,7 +1014,7 @@
     let profileId = null;
     const studentTable = new EditableTable({
       container: byId('studentTableContainer'), body: byId('studentTableBody'), empty: byId('studentEmpty'), actions: byId('studentTableActions'),
-      columns: identityColumns,
+      columns: identityColumns, pageSize: 50,
       createRow: () => ({id:null, ...Object.fromEntries(identityFields.map(([key]) => [key,'']))}),
       validateRow(row,index,rows) {
         const issues = [];

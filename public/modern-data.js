@@ -82,7 +82,6 @@ async function reloadModernData(){
   classTable.rows=safeArray(classes).map(mapClass);
   academicYearTable.rows=safeArray(years).map(y=>({...y,startDate:solarDisplay(y.start_date),endDate:solarDisplay(y.end_date)}));
   studentTable.rows=safeArray(students).map(mapStudent);
-  studentTable.pageIndex=Math.min(studentTable.pageIndex||0,Math.max(0,Math.ceil(studentTable.rows.length/50)-1));
   managedUsers.splice(0,managedUsers.length,...safeArray(users).map(u=>({...u,status:u.is_active?'فعال':'غیرفعال',created:solarDisplay(u.created_at),updated:solarDisplay(u.updated_at)})));
   teacherTable.rows=safeArray(teachers).map(t=>({...t,fullName:t.full_name,username:t.username||managedUsers.find(u=>u.id===t.user_id)?.username||''}));
   assignmentRows=safeArray(assignments);
@@ -289,9 +288,9 @@ function renderStudentPager(table){
   if(!table.container?.parentElement)return;
   let pager=byId('studentPager');
   if(!pager){pager=document.createElement('div');pager.id='studentPager';pager.className='ui-student-pager';table.container.after(pager);}
-  pager.hidden=table.editing||table.rows.length<=50;
+  pager.hidden=table.editing||table.pageCount<=1;
   if(pager.hidden)return;
-  const pages=Math.ceil(table.rows.length/50);table.pageIndex=Math.min(table.pageIndex||0,pages-1);
+  const pages=table.pageCount;
   const previous=document.createElement('button'),next=document.createElement('button'),label=document.createElement('span');
   previous.type=next.type='button';previous.textContent='قبلی';next.textContent='بعدی';label.textContent=(table.pageIndex+1)+' / '+pages;
   previous.disabled=table.pageIndex===0;next.disabled=table.pageIndex===pages-1;
@@ -309,7 +308,7 @@ function mountRecordActions(){
     edit.onclick=()=>{if(table===studentTable){toast('برای ویرایش، نمایه دانش‌آموز را باز کنید.');return;}if(table.rows.length)table.beginEdit();};
     remove.onclick=()=>{if(!table.rows.length)return;table.beginSelection(async ids=>{
       if(!ids.length)return toast('حداقل یک ردیف انتخاب کنید.');
-      if(!confirm('اطلاعات انتخاب‌شده و سوابق وابسته حذف شوند؟'))return;
+      if(!confirm('اطلاعات '+ids.length.toLocaleString('fa-AF')+' ردیف انتخاب‌شده و سوابق وابسته حذف شوند؟'))return;
       try{for(const id of ids)await modernApi('/api/'+resource+'/'+id,'DELETE');table.endSelection();await reloadModernData();table.render();toast('اطلاعات حذف شدند.');}
       catch(error){toast(error.message);await reloadModernData();table.endSelection();}
     });};

@@ -437,8 +437,11 @@
     .ui-academic-table, .ui-table-scroll.is-editing .ui-academic-table { min-width: calc(var(--ui-scale) * 610px); }
     .ui-enrollment-table th:nth-child(2) { min-width: calc(var(--ui-scale) * 200px); width: 38%; }
     .ui-enrollment-table tr[data-record] { cursor: pointer; }
-    .ui-enrollment-table tr[data-record]:hover td, .ui-enrollment-table tr[aria-selected="true"] td { background: var(--blue-tint); }
-    .ui-enrollment-table tr[aria-selected="true"] td:first-child { box-shadow: inset calc(var(--ui-scale) * -3px) 0 var(--blue); }
+    .ui-enrollment-table tr[data-record]:hover td,
+    .ui-table-scroll.is-selecting tr[aria-selected]:hover td,
+    .ui-table-scroll.is-selecting tr[aria-selected="true"] td { background: var(--blue-tint); }
+    .ui-table-scroll.is-selecting tr[aria-selected] { cursor: pointer; }
+    .ui-table-scroll.is-selecting tr[aria-selected="true"] td:first-child { box-shadow: inset calc(var(--ui-scale) * -3px) 0 var(--blue); }
     .ui-attendance-table th:first-child { min-width: calc(var(--ui-scale) * 180px); }
     .ui-attendance-table th:not(:first-child) { min-width: calc(var(--ui-scale) * 75px); }
     .ui-academic-table input[type=number] { text-align:center; font-variant-numeric:tabular-nums; }
