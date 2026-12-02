@@ -16,12 +16,11 @@ if(NOT USE_SANDBOX)
 endif()
 add_subdirectory("${CEF_LIBCEF_DLL_WRAPPER_PATH}" libcef_dll_wrapper)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-  shell/content_binding.js shell/shell.js shell/shell.css shell/edupixel-blue.svg shell/edupixel-white.svg)
+  shell/content_binding.js shell/shell.js shell/shell.css shell/edupixel.svg)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/shell/shell.js" SHELL_SCRIPT)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/shell/content_binding.js" CONTENT_BINDING)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/shell/shell.css" SHELL_CSS)
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/shell/edupixel-blue.svg" SHELL_BLUE_LOGO)
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/shell/edupixel-white.svg" SHELL_WHITE_LOGO)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/shell/edupixel.svg" SHELL_LOGO)
 configure_file(shell/shell_binding.h.in generated/shell_binding.h @ONLY)
 
 add_executable(EduPixelDesktop WIN32

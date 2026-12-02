@@ -9,8 +9,7 @@ inline std::string ShellBinding() {
         if (position != std::string::npos) script.replace(position, std::char_traits<char>::length(key), value);
     };
     replace("__SHELL_CSS__", R"EDUPIXELSHELL(@SHELL_CSS@)EDUPIXELSHELL");
-    replace("__BLUE_LOGO__", R"EDUPIXELSHELL(@SHELL_BLUE_LOGO@)EDUPIXELSHELL");
-    replace("__WHITE_LOGO__", R"EDUPIXELSHELL(@SHELL_WHITE_LOGO@)EDUPIXELSHELL");
+    replace("__SHELL_LOGO__", R"EDUPIXELSHELL(@SHELL_LOGO@)EDUPIXELSHELL");
     return script;
 }
 }

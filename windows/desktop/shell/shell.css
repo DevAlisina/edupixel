@@ -9,6 +9,7 @@
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
 header {
+  --logo-color: #2563EB;
   --frame: #eef0f2;
   --ink: #242b32;
   --muted: #66717c;
@@ -25,6 +26,7 @@ header {
   color-scheme: light;
 }
 header[data-theme="dark"] {
+  --logo-color: #FFFFFF;
   --frame: #292e34;
   --ink: #edf0f3;
   --muted: #b0bac4;
@@ -39,10 +41,12 @@ header[data-theme="dark"] {
 button, input, select { font: inherit; color: inherit; }
 button { border: 0; background: transparent; padding: 0; cursor: default; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
-svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+svg:not(.logo svg) { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .titlebar { display: grid; grid-template-columns: minmax(132px, 1fr) minmax(100px, 366px) minmax(132px, 1fr); min-height: 44px; align-items: stretch; }
 .heading { display: flex; align-items: center; gap: 8px; padding-inline: 12px; min-width: 0; container: heading / inline-size; overflow: hidden; }
-.logo { width: 21px; height: 17px; flex: 0 0 21px; object-fit: contain; }
+.logo { width: 21px; height: 17px; flex: 0 0 21px; display: block; color: var(--logo-color); }
+.logo svg { display: block; width: 100%; height: 100%; }
+.logo svg > g { fill: currentColor; }
 .title { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; flex-shrink: 1; font-weight: 500; }
 .controls { display: flex; justify-self: end; grid-column: 3; }
 .controls button { width: 44px; height: 44px; display: grid; place-items: center; }
@@ -92,6 +96,7 @@ header.blocked :is(.search, #menus, .profile) { opacity: .55; }
 .menu-panel { max-height: min(350px, 55vh); overflow-y: auto; }
 
 header[data-activation="inactive"] {
+  --logo-color: #737373;
   --frame: #f1f2f3;
   --ink: #626a73;
   --muted: #69717a;

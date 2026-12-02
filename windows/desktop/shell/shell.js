@@ -24,7 +24,7 @@
       <header dir="rtl">
         <div class="titlebar">
           <div class="heading">
-            <img class="logo" alt="" width="21" height="17">
+            <span class="logo" aria-hidden="true">__SHELL_LOGO__</span>
             <span class="title">ادوپیکسل</span>
             <button id="profile" class="profile" title="حساب کاربری" aria-label="حساب کاربری" hidden>
               <span class="avatar">${icons.person}</span><span class="identity"><strong id="name"></strong><span id="username" dir="ltr"></span></span>
@@ -42,8 +42,6 @@
         </div>
         <nav id="menus" aria-label="منوی اصلی" hidden></nav>
       </header>`;
-    const logos = { light: 'data:image/svg+xml,' + encodeURIComponent(`__BLUE_LOGO__`), dark: 'data:image/svg+xml,' + encodeURIComponent(`__WHITE_LOGO__`) };
-    logos.inactive = 'data:image/svg+xml,' + encodeURIComponent(decodeURIComponent(logos.light.split(',')[1]).replace(/#2563EB/gi, '#858B93'));
     function mount() {
         root = document.createElement('div');
         root.setAttribute('data-edupixel-shell', '');
@@ -127,7 +125,6 @@
         if (!header) return;
         const theme = state.theme === 'dark' || state.theme === 'light' ? state.theme : media.matches ? 'dark' : 'light';
         header.dataset.theme = theme;
-        header.querySelector('.logo').src = focused ? logos[theme] : logos.inactive;
     }
     media.addEventListener('change', applyTheme);
     function refreshWindow() {
