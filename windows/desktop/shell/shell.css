@@ -1,6 +1,6 @@
 :host {
   all: initial;
-  position: fixed;
+  position: absolute;
   inset: 0 0 auto;
   z-index: 2147483000;
   display: block;
@@ -86,3 +86,7 @@ nav { display: flex; align-items: stretch; min-height: 29px; border-top: 1px sol
   .controls button { width: 36px; height: 36px; }
   .search { order: 3; flex: 1 1 100%; margin: 0 10px 7px; }
 }
+
+header.blocked :is(.search, #menus, .profile) { opacity: .55; }
+.menu-button:disabled { cursor: default; }
+.menu-panel { max-height: min(350px, 55vh); overflow-y: auto; }

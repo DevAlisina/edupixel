@@ -1,4 +1,7 @@
 // Standalone CEF host; no dependency on the Java server or launcher ABI.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #include <shellapi.h>
 #include <string>
@@ -87,15 +90,42 @@ class BrowserClient final : public CefClient, public CefLifeSpanHandler,
                             public CefResourceRequestHandler {
 public:
     BrowserClient(std::string origin, std::wstring entryPoint)
-        : origin_(std::move(origin)), entryPoint_(std::move(entryPoint)), bridge_(origin_) {}
+        : origin_(std::move(origin)), entryPoint_(std::move(entryPoint)), bridge_(origin_, frame_) {}
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
     CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
     CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
 
+    bool CreateMain(const CefString& url, const RECT& bounds) {
+        if (!frame_.Create(kTitle, bounds)) return false;
+        frame_.SetCloseHandler([this] {
+            if (shellCreating_) { closePending_ = true; return; }
+            if (!main_ || main_->GetHost()->TryCloseBrowser()) { closingParent_ = true; frame_.Destroy(); }
+        });
+        CefWindowInfo info;
+        RECT client{}; GetClientRect(frame_.Handle(), &client);
+        info.SetAsChild(frame_.Handle(), CefRect(0, 0, client.right, client.bottom));
+        CefBrowserSettings settings;
+        if (!CefBrowserHost::CreateBrowser(info, this, url, settings,
+            edupixel::BridgeExtraInfo(origin_, true), nullptr)) { frame_.Destroy(); return false; }
+        return true;
+    }
     void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
-        const bool main = browsers_.empty();
+        const bool main = !main_ && !mainCreated_;
+        HWND child = browser->GetHost()->GetWindowHandle();
+        const bool shell = !main && (GetWindowLongPtrW(child, GWL_STYLE) & WS_CHILD) &&
+            GetParent(child) == frame_.Handle();
+        if (shell) {
+            shellCreating_ = false;
+            shell_ = browser;
+            browsers_.push_back(browser->GetIdentifier());
+            bridge_.SetShellBrowser(browser);
+            frame_.SetShell(child);
+            if (!main_) browser->GetHost()->CloseBrowser(true);
+            else if (closePending_) PostMessageW(frame_.Handle(), WM_CLOSE, 0, 0);
+            return;
+        }
         browsers_.push_back(browser->GetIdentifier());
-        HWND hwnd = browser->GetHost()->GetWindowHandle();
+        HWND hwnd = main ? frame_.Handle() : child;
         if (!entryPoint_.empty() && !edupixel::taskbar::setWindowIdentity(hwnd, entryPoint_))
             OutputDebugStringW(L"EduPixel: unable to configure Windows taskbar identity.\n");
         HINSTANCE instance = GetModuleHandleW(nullptr);
@@ -106,22 +136,42 @@ public:
             if (icon) SendMessageW(hwnd, WM_SETICON, size, reinterpret_cast<LPARAM>(icon));
         }
         if (main) {
-            bridge_.SetPrimaryBrowser(browser->GetIdentifier());
+            mainCreated_ = true;
+            main_ = browser;
+            bridge_.SetPrimaryBrowser(browser);
+            frame_.SetContent(child);
             ShowWindow(hwnd, SW_MAXIMIZE);
+            CefWindowInfo chrome;
+            chrome.SetAsChild(hwnd, CefRect(0, 0, 1, 1));
+            chrome.style &= ~WS_VISIBLE;
+            CefBrowserSettings settings;
+            // The chrome document is packaged with the executable, not fetched from the server.
+            shellCreating_ = CefBrowserHost::CreateBrowser(chrome, this, edupixel::ShellUrl(), settings,
+                edupixel::BridgeExtraInfo(origin_, false, true), nullptr);
         }
     }
     void OnBeforeClose(CefRefPtr<CefBrowser> browser) override {
+        const bool main = main_ && main_->GetIdentifier() == browser->GetIdentifier();
+        const bool shell = shell_ && shell_->GetIdentifier() == browser->GetIdentifier();
         bridge_.BeforeClose(browser);
+        if (main) {
+            main_ = nullptr;
+            frame_.SetContent(nullptr);
+            if (shell_ && !closingParent_) shell_->GetHost()->CloseBrowser(true);
+        }
+        if (shell) { shell_ = nullptr; frame_.SetShell(nullptr); }
+        if (!main_ && !shell_ && !shellCreating_ && !closingParent_) frame_.Destroy();
         for (auto it = browsers_.begin(); it != browsers_.end(); ++it) {
             if (*it == browser->GetIdentifier()) { browsers_.erase(it); break; }
         }
-        if (browsers_.empty()) CefQuitMessageLoop();
+        if (browsers_.empty() && !shellCreating_) CefQuitMessageLoop();
     }
-    bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
+    bool OnBeforePopup(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame>,
         const CefString& target_url, const CefString&,
         CefLifeSpanHandler::WindowOpenDisposition,
         bool user_gesture, const CefPopupFeatures&, CefWindowInfo&, CefRefPtr<CefClient>& client,
         CefBrowserSettings&, CefRefPtr<CefDictionaryValue>& extra_info, bool*) override {
+        if (bridge_.IsShellBrowser(browser)) return true;
         // Same-origin report and transcript windows are part of EduPixel.
         if (!allowed(target_url)) {
             if (user_gesture && target_url.ToWString() == kProjectUrl)
@@ -134,6 +184,7 @@ public:
     }
     bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                         CefRefPtr<CefRequest> request, bool user_gesture, bool) override {
+        if (bridge_.IsShellBrowser(browser)) return !frame->IsMain() || request->GetURL().ToString() != edupixel::ShellUrl();
         if (!allowed(request->GetURL())) {
             if (user_gesture && frame->IsMain() && request->GetURL().ToWString() == kProjectUrl)
                 ShellExecuteW(nullptr, L"open", kProjectUrl, nullptr, nullptr, SW_SHOWNORMAL);
@@ -165,14 +216,17 @@ public:
     void OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                    int status) override {
         if (frame->IsMain() && allowed(frame->GetURL()) && status >= 200 && status < 400)
-            SetWindowTextW(browser->GetHost()->GetWindowHandle(), kReadyTitle);
+            SetWindowTextW(main_ && main_->GetIdentifier() == browser->GetIdentifier() ? frame_.Handle() : browser->GetHost()->GetWindowHandle(), kReadyTitle);
     }
 
 private:
     bool allowed(const CefString& url) const { return edupixel::OriginOf(url) == origin_; }
     const std::string origin_;
     const std::wstring entryPoint_;
+    edupixel::WindowFrame frame_;
     edupixel::JavaScriptBridge bridge_;
+    CefRefPtr<CefBrowser> main_, shell_;
+    bool mainCreated_ = false, shellCreating_ = false, closingParent_ = false, closePending_ = false;
     std::vector<int> browsers_; // UI thread only; origin is immutable on IO thread.
     IMPLEMENT_REFCOUNTING(BrowserClient);
 };
@@ -198,19 +252,15 @@ public:
             CefQuitMessageLoop();
             return;
         }
-        CefWindowInfo window;
-        window.SetAsPopup(nullptr, kTitle);
         RECT work{};
         if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0))
             work = RECT{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
         const int width = work.right - work.left;
         const int height = work.bottom - work.top;
-        window.bounds = CefRect(work.left + width / 16, work.top + height / 16,
-                                width * 7 / 8, height * 7 / 8);
-        window.style |= WS_MAXIMIZE;
-        CefBrowserSettings settings;
-        if (!CefBrowserHost::CreateBrowser(window, new BrowserClient(origin, entryPoint_),
-                                           url_, settings, edupixel::BridgeExtraInfo(origin, true), nullptr)) {
+        RECT bounds{work.left + width / 16, work.top + height / 16,
+                    work.left + width * 15 / 16, work.top + height * 15 / 16};
+        CefRefPtr<BrowserClient> client = new BrowserClient(origin, entryPoint_);
+        if (!client->CreateMain(url_, bounds)) {
             failed = true;
             CefQuitMessageLoop();
         }

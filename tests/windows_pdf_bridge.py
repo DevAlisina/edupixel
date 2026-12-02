@@ -26,9 +26,23 @@ window.addEventListener('DOMContentLoaded', async () => {
         const connection = await host.connect({version:1, onCommand:() => {}, onSearch:() => []});
         const ack = await connection.update({profile:{name:'Test',username:'test'}, menus:[],
             searchScopes:[{id:'all',label:'All'}],searchEnabled:true});
-        result.connected = ack.profile && ack.search && !!document.querySelector('[data-edupixel-shell]');
+        result.connected = ack.profile && ack.search && !document.querySelector('[data-edupixel-shell]');
+        const dialog = document.createElement('dialog');
+        dialog.textContent = 'Modal isolation'; document.body.append(dialog); dialog.showModal();
+        const modalAck = await connection.update({theme:'dark'});
+        result.modalIsolation = modalAck.profile && modalAck.search && dialog.open;
+        const geometry = await (await fetch('/window-state')).json();
+        result.maximizedWorkArea = geometry.maximizedWorkArea;
+        result.separateViews = geometry.separateViews;
+        dialog.close();
+        result.preference = ['system','light','dark'].includes(await host.preferences.get('theme'));
+        result.windowCommandExcluded = await new Promise(resolve => window.edupixelNativeQuery({
+            request:JSON.stringify({method:'shell.close',version:1}),persistent:false,
+            onSuccess:() => resolve(false),onFailure:code => resolve(code===400)
+        }));
         await connection.disconnect();
-        result.detached = !document.querySelector('[data-edupixel-shell]');
+        try { await connection.update({profile:{name:'Test'}}); result.detached = false; }
+        catch { result.detached = true; }
     } catch (error) { result.error = String(error); }
     sessionStorage.setItem('shell-test', JSON.stringify(result));
     location.replace('/reports/results.html');
@@ -90,7 +104,60 @@ def close_windows(pid):
     user.EnumWindows(close, 0)
 
 
+def window_state(pid):
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    cb_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user.EnumWindows.argtypes = [cb_type, wintypes.LPARAM]
+    user.EnumChildWindows.argtypes = [wintypes.HWND, cb_type, wintypes.LPARAM]
+    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user.IsZoomed.argtypes = [wintypes.HWND]
+    user.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    user.MonitorFromWindow.restype = wintypes.HANDLE
+    user.GetParent.argtypes = [wintypes.HWND]
+    user.GetParent.restype = wintypes.HWND
+    user.IsWindowVisible.argtypes = [wintypes.HWND]
+
+    class MonitorInfo(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                    ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+    user.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MonitorInfo)]
+    state = {"maximizedWorkArea": False, "separateViews": False}
+
+    @cb_type
+    def window(hwnd, _):
+        owner = wintypes.DWORD()
+        user.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        name = ctypes.create_unicode_buffer(128)
+        user.GetClassNameW(hwnd, name, len(name))
+        if owner.value != pid or name.value != "EduPixelDesktopFrame":
+            return True
+        rect = wintypes.RECT()
+        monitor = MonitorInfo()
+        monitor.cbSize = ctypes.sizeof(monitor)
+        if user.GetWindowRect(hwnd, ctypes.byref(rect)) and user.GetMonitorInfoW(
+                user.MonitorFromWindow(hwnd, 2), ctypes.byref(monitor)):
+            values = lambda r: (r.left, r.top, r.right, r.bottom)
+            state["maximizedWorkArea"] = bool(user.IsZoomed(hwnd)) and values(rect) == values(monitor.rcWork)
+        children = []
+
+        @cb_type
+        def child(ch, _):
+            if user.GetParent(ch) == hwnd and user.IsWindowVisible(ch):
+                children.append(ch)
+            return True
+
+        user.EnumChildWindows(hwnd, child, 0)
+        state["separateViews"] = len(children) >= 2
+        return False
+
+    user.EnumWindows(window, 0)
+    return state
+
+
 def main():
+    ctypes.WinDLL("user32").SetProcessDPIAware()
     host = Path(sys.argv[1]).resolve()
     done = threading.Event()
     result = {}
@@ -98,6 +165,14 @@ def main():
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             path = urlsplit(self.path).path
+            if path == "/window-state":
+                content = json.dumps(window_state(proc.pid)).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(content)))
+                self.end_headers()
+                self.wfile.write(content)
+                return
             if path == "/":
                 body = HOME
             elif path == "/reports/results.html":
@@ -143,7 +218,8 @@ def main():
                         raise RuntimeError("CEF did not report the PDF bridge smoke result")
                 expected = dict(binding=True, invalidSize=True, invalidOrientation=True,
                                 invalidMethod=True, iframeExcluded=True, hostContract=True, inactive=True,
-                                versionRejected=True, connected=True, detached=True)
+                                versionRejected=True, connected=True, detached=True, modalIsolation=True,
+                                preference=True, windowCommandExcluded=True, maximizedWorkArea=True, separateViews=True)
                 assert result == expected, result
                 print("Verified desktop host contract and sandboxed PDF bridge, route restriction, IPC and validation")
             except Exception:

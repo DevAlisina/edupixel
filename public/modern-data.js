@@ -341,6 +341,7 @@ async function initializeModern(){
     modernReady=true;document.body.classList.remove('modern-loading');byId('startupStatus').hidden=true;
     mountRecordActions();
     await showModernRoute();
+    await modernAppearance.restore();
     await modernHost.connect();
   }catch(error){
     const status=byId('startupStatus');status.replaceChildren(document.createTextNode(error.message+' '));

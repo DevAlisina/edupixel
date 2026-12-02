@@ -1,6 +1,38 @@
 'use strict';
 
 // The adapter depends on the versioned host contract, not the CEF transport.
+const modernAppearance = (() => {
+  const key = 'edupixel.modern.theme';
+  const media = matchMedia('(prefers-color-scheme: dark)');
+  const select = document.getElementById('appearanceTheme');
+  const valid = value => ['system','light','dark'].includes(value);
+  let mode = 'system';
+  try { const stored = localStorage.getItem(key); if (valid(stored)) mode = stored; } catch {}
+  function apply() {
+    document.documentElement.dataset.theme = mode === 'system' ? (media.matches ? 'dark' : 'light') : mode;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', document.documentElement.dataset.theme === 'dark' ? '#20252b' : '#ffffff');
+    if (select.value !== mode) { select.value = mode; selectors.find(item => item.native === select)?.sync(); }
+  }
+  const preferences = window.EduPixel?.host?.preferences;
+  async function restore() {
+    try {
+      const stored = await preferences?.get('theme');
+      if (valid(stored)) { mode = stored; apply(); }
+    } catch {}
+  }
+  select.addEventListener('change', () => {
+    if (!valid(select.value)) return;
+    mode = select.value;
+    try { localStorage.setItem(key, mode); } catch {}
+    Promise.resolve(preferences?.set('theme', mode)).catch(() => {});
+    apply();
+    modernHost.sync();
+  });
+  media.addEventListener('change', () => { if (mode === 'system') { apply(); modernHost.sync(); } });
+  apply();
+  return Object.freeze({ restore, resolved: () => document.documentElement.dataset.theme });
+})();
+
 const modernHost = (() => {
   const api = window.EduPixel?.host;
   let connection = null;
@@ -104,6 +136,7 @@ const modernHost = (() => {
       { id: 'page', label: 'صفحات برنامه' }
     ];
     return {
+      theme: modernAppearance.resolved(),
       profile: { name: byId('profileName').textContent, username: modernAccount.username, visible: available },
       menus: available ? [
         { id: 'test.navigation', label: 'آزمایش', items: [

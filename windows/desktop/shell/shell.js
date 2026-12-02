@@ -1,13 +1,12 @@
 (() => {
     'use strict';
     const nativeQuery = window.edupixelNativeQuery;
-    const request = method => new Promise((resolve, reject) => nativeQuery({
-        request: JSON.stringify({ method, version: 1 }), persistent: false,
+    const request = (method, data = {}) => new Promise((resolve, reject) => nativeQuery({
+        request: JSON.stringify({ method, version: 1, ...data }), persistent: false,
         onSuccess: resolve,
         onFailure: (code, message) => reject(Object.assign(new Error(message), { code }))
     }));
-    const capabilities = Object.freeze({ profile: true, menu: true, search: true, windowFrame: true });
-    let connection, root, shadow, header, observer, generation = 0;
+    let root, shadow, header, observer, blocked = false;
     let state = {}, searchSequence = 0;
     const byId = id => shadow.getElementById(id);
     const text = (value, max = 200) => typeof value === 'string' ? value.slice(0, max) : '';
@@ -57,10 +56,10 @@
         header = shadow.querySelector('header');
         document.body.append(root);
         observer = new ResizeObserver(() => {
-            if (header) document.documentElement.style.setProperty('--edupixel-host-inset-top', header.offsetHeight + 'px');
+            reportLayout();
         });
         observer.observe(header);
-        document.documentElement.style.setProperty('--edupixel-host-inset-top', header.offsetHeight + 'px');
+        reportLayout();
         applyTheme();
         byId('profile').addEventListener('click', () => invoke('profile.open'));
         let dragStart = null;
@@ -101,8 +100,20 @@
         });
         document.addEventListener('pointerdown', outside, true);
         document.addEventListener('keydown', keydown, true);
-        window.addEventListener('resize', refreshWindow);
+        window.addEventListener('resize', () => { refreshWindow(); reportLayout(); });
         refreshWindow();
+    }
+    let lastLayout = '';
+    function reportLayout() {
+        if (!header) return;
+        const rect = shadow.querySelector('.popup:not([hidden])')?.getBoundingClientRect();
+        const d = window.devicePixelRatio || 1;
+        const layout = {header: Math.ceil(header.offsetHeight*d), left: Math.floor((rect?.left||0)*d),
+            top: Math.floor((rect?.top||0)*d), right: Math.ceil((rect?.right||0)*d), bottom: Math.ceil((rect?.bottom||0)*d)};
+        const serialized = JSON.stringify(layout);
+        if (serialized === lastLayout) return;
+        lastLayout = serialized;
+        request('shell.layout', layout).catch(() => { lastLayout = ''; });
     }
     const media = matchMedia('(prefers-color-scheme: dark)');
     function applyTheme() {
@@ -129,6 +140,7 @@
         byId('search').classList.remove('open');
         shadow.querySelectorAll('.menu-panel').forEach(panel => { panel.hidden = true; });
         shadow.querySelectorAll('.menu-button').forEach(button => button.setAttribute('aria-expanded', 'false'));
+        reportLayout();
     }
     function outside(event) {
         if (root && !event.composedPath().includes(root)) closePopups();
@@ -140,7 +152,7 @@
             shadow.activeElement.blur();
         }
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !byId('search').hidden) {
-            if (document.querySelector('dialog[open]')) return;
+            if (blocked) return;
             event.preventDefault();
             byId('query').focus();
             byId('query').select();
@@ -148,8 +160,8 @@
     }
     function invoke(id) {
         closePopups();
-        if (!connection || typeof connection.onCommand !== 'function') return;
-        Promise.resolve().then(() => connection?.onCommand(id)).catch(() => {});
+        if (blocked) return;
+        request('shell.command', {id}).catch(() => {});
     }
     function renderMenus() {
         const nav = byId('menus');
@@ -180,6 +192,7 @@
                 panel.hidden = !opening;
                 button.setAttribute('aria-expanded', String(opening));
                 if (opening && panel.getBoundingClientRect().left < 0) panel.style.right = 'auto', panel.style.left = '0';
+                reportLayout();
             });
             wrapper.append(button, panel);
             nav.append(wrapper);
@@ -187,7 +200,7 @@
         nav.hidden = !nav.children.length;
     }
     async function runSearch() {
-        if (!shadow || !connection || byId('search').hidden) return;
+        if (!shadow || blocked || byId('search').hidden) return;
         closePopups();
         const token = ++searchSequence;
         const results = byId('results');
@@ -196,7 +209,8 @@
         results.hidden = false;
         results.textContent = 'در حال جستجو…';
         try {
-            const rows = await connection.onSearch({ query, scope: byId('scope').value, limit: 20 });
+            reportLayout();
+            const rows = JSON.parse(await request('shell.search', {query:{query, scope:byId('scope').value, limit:20}}));
             if (!shadow || token !== searchSequence) return;
             results.replaceChildren();
             for (const row of (Array.isArray(rows) ? rows.slice(0, 20) : [])) {
@@ -214,12 +228,13 @@
                 results.append(button);
             }
             if (!results.children.length) results.textContent = query.trim() ? 'نتیجه‌ای پیدا نشد.' : 'عبارتی برای جستجو وارد کنید.';
+            reportLayout();
         } catch {
-            if (shadow && token === searchSequence) results.textContent = 'جستجو انجام نشد.';
+            if (shadow && token === searchSequence) { results.textContent = 'جستجو انجام نشد.'; reportLayout(); }
         }
     }
     function update(next) {
-        if (!connection || !shadow || !next || typeof next !== 'object') throw new Error('Host connection is not active');
+        if (!shadow || !next || typeof next !== 'object') throw new Error('Shell is not ready');
         state = { ...state, ...next };
         const profile = state.profile;
         byId('profile').hidden = !profile || profile.visible === false;
@@ -232,50 +247,35 @@
             if (row && text(row.id) && text(row.label)) scopes.add(new Option(text(row.label), text(row.id)));
         }
         if ([...scopes.options].some(option => option.value === previous)) scopes.value = previous;
-        byId('search').hidden = state.searchEnabled === false || !scopes.length || typeof connection.onSearch !== 'function';
+        byId('search').hidden = state.searchEnabled === false || !scopes.length;
         closePopups();
         renderMenus();
         applyTheme();
-        return Promise.resolve({ profile: !byId('profile').hidden, menu: !byId('menus').hidden, search: !byId('search').hidden });
+        reportLayout();
+        return { profile: !byId('profile').hidden, menu: !byId('menus').hidden, search: !byId('search').hidden };
     }
-    function removeShell() {
-        observer?.disconnect();
-        root?.remove();
-        root = shadow = header = observer = null;
-        document.removeEventListener('pointerdown', outside, true);
-        document.removeEventListener('keydown', keydown, true);
-        window.removeEventListener('resize', refreshWindow);
-        document.documentElement.style.removeProperty('--edupixel-host-inset-top');
-        state = {};
+    function setBlocked(value) {
+        blocked = !!value;
+        if (blocked) closePopups();
+        byId('profile').disabled = blocked;
+        byId('query').disabled = blocked;
+        byId('scope').disabled = blocked;
+        shadow.querySelectorAll('.menu-button').forEach(button => button.disabled = blocked);
+        header.classList.toggle('blocked', blocked);
     }
-    async function disconnect() {
-        ++generation;
-        connection = null;
-        removeShell();
-        await request('shell.detach');
-    }
-    async function connect(options) {
-        if (options?.version !== 1 || typeof options.onCommand !== 'function') throw new Error('Unsupported host contract');
-        if (connection) throw new Error('Host already connected');
-        const token = ++generation;
-        connection = options;
-        try {
-            mount();
-            await request('shell.attach');
-            if (token !== generation) throw new Error('Host connection cancelled');
-            refreshWindow();
-            return Object.freeze({ version: 1, capabilities, update, disconnect });
-        } catch (error) {
-            if (token === generation) {
-                connection = null;
-                removeShell();
-                await request('shell.detach').catch(() => {});
-            }
-            throw error;
-        }
-    }
-    Object.defineProperty(window, 'EduPixel', {
-        value: Object.freeze({ host: Object.freeze({ version: 1, capabilities, connect }) }),
-        writable: false, configurable: false
-    });
+    Object.defineProperty(window, '__edupixelShellEvent', {value: event => {
+        if (!header) return;
+        if (event.type === 'update') {
+            const ack = update(event.snapshot);
+            setBlocked(blocked);
+            request('shell.ack', {token:event.token, ack}).catch(() => {});
+        } else if (event.type === 'modal') setBlocked(event.blocked);
+        else if (event.type === 'dismiss') { closePopups(); shadow.activeElement?.blur(); }
+        else if (event.type === 'focusSearch' && !blocked && !byId('search').hidden) {
+            byId('query').focus(); byId('query').select();
+        } else if (event.type === 'reset') { state = {}; update({}); setBlocked(false); }
+    }});
+    function start() { mount(); request('shell.ready').catch(() => {}); }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once:true});
+    else start();
 })();

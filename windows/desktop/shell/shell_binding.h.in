@@ -1,6 +1,7 @@
 #pragma once
 #include <string>
 namespace edupixel {
+inline std::string ContentBinding() { return R"EDUPIXELSHELL(@CONTENT_BINDING@)EDUPIXELSHELL"; }
 inline std::string ShellBinding() {
     std::string script = R"EDUPIXELSHELL(@SHELL_SCRIPT@)EDUPIXELSHELL";
     const auto replace = [&script](const char* key, const char* value) {

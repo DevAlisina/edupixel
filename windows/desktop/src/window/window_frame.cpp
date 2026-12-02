@@ -1,64 +1,174 @@
 #include "window_frame.h"
+#include <windowsx.h>
+#include <algorithm>
 
 namespace edupixel {
-namespace {
-bool ApplyStyle(HWND window, LONG_PTR style) {
-    SetLastError(ERROR_SUCCESS);
-    const auto previous = SetWindowLongPtrW(window, GWL_STYLE, style);
-    if (!previous && GetLastError() != ERROR_SUCCESS) return false;
-    return SetWindowPos(window, nullptr, 0, 0, 0, 0,
-        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED) != FALSE;
+bool WindowFrame::Create(const wchar_t* title, const RECT& bounds) {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = Proc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    wc.lpszClassName = L"EduPixelDesktopFrame";
+    if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
+    window_ = CreateWindowExW(0, wc.lpszClassName, title, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top,
+        nullptr, nullptr, wc.hInstance, this);
+    return window_ != nullptr;
 }
+void WindowFrame::SetContent(HWND content) { content_ = content; Layout(); }
+void WindowFrame::SetShell(HWND shell) { shell_ = shell; Layout(); }
+int WindowFrame::ResizeInset() const {
+    return active_ && !IsZoomed(window_) ? std::max(4, GetSystemMetrics(SM_CXSIZEFRAME)) : 0;
 }
-
-bool WindowFrame::Attach(HWND window) {
-    if (Active(window)) return true;
-    if (window_ || !IsWindow(window)) return false;
-    const LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
-    if (!(style & WS_CAPTION)) return false;
-    // Keep the Win32 resize border, system menu and taskbar identity.
-    if (!ApplyStyle(window, (style & ~static_cast<LONG_PTR>(WS_CAPTION)) | WS_THICKFRAME)) {
-        ApplyStyle(window, style);
-        return false;
+bool WindowFrame::Attach() {
+    if (!IsWindow(window_) || !IsWindow(shell_) || !IsWindow(content_)) return false;
+    active_ = true;
+    SetWindowLongPtrW(window_, GWL_STYLE, GetWindowLongPtrW(window_, GWL_STYLE) & ~static_cast<LONG_PTR>(WS_CAPTION));
+    SetWindowPos(window_, nullptr, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    if (IsZoomed(window_)) {
+        MONITORINFO m{sizeof(MONITORINFO)};
+        if (GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &m))
+            SetWindowPos(window_, nullptr, m.rcWork.left, m.rcWork.top, m.rcWork.right-m.rcWork.left,
+                m.rcWork.bottom-m.rcWork.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
-    originalStyle_ = style;
-    window_ = window;
+    Layout();
     return true;
 }
-
 void WindowFrame::Detach() {
-    if (!window_) return;
+    if (!active_) return;
+    active_ = false;
+    popup_ = {};
     if (IsWindow(window_)) {
-        const auto current = GetWindowLongPtrW(window_, GWL_STYLE);
-        const LONG_PTR mask = WS_CAPTION | WS_THICKFRAME;
-        ApplyStyle(window_, (current & ~mask) | (originalStyle_ & mask));
+        SetWindowLongPtrW(window_, GWL_STYLE, GetWindowLongPtrW(window_, GWL_STYLE) | WS_CAPTION);
+        SetWindowPos(window_, nullptr, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        Layout();
     }
-    Forget();
 }
-
-bool WindowFrame::Dispatch(const std::string& method, std::string& result) const {
-    if (!window_ || !IsWindow(window_)) return false;
-    if (method == "shell.status") {
-        result = IsZoomed(window_) ? "maximized" : "normal";
-        return true;
+void WindowFrame::SetTheme(bool dark) {
+    dark_ = dark;
+    if (IsWindow(window_)) InvalidateRect(window_, nullptr, TRUE);
+}
+void WindowFrame::SetLayout(int header, int left, int top, int right, int bottom) {
+    header_ = std::clamp(header, 32, 400);
+    popup_ = RECT{left, top, right, bottom};
+    Layout();
+}
+void WindowFrame::Layout() {
+    if (!IsWindow(window_)) return;
+    RECT client{}; GetClientRect(window_, &client);
+    const int edge = ResizeInset();
+    const int width = std::max(0, static_cast<int>(client.right) - 2 * edge);
+    const int height = std::max(0, static_cast<int>(client.bottom) - 2 * edge);
+    const int header = active_ ? std::min(header_, height) : 0;
+    if (IsWindow(content_)) SetWindowPos(content_, HWND_BOTTOM, edge, edge + header, width,
+        std::max(0, height - header), SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    if (IsWindow(shell_)) {
+        if (!active_) { ShowWindow(shell_, SW_HIDE); return; }
+        const int extent = std::clamp(static_cast<int>(popup_.bottom), header, height);
+        // The overlay only occupies the header and the actual open popup.
+        HRGN region = CreateRectRgn(0, 0, width, header);
+        HRGN popup = CreateRectRgn(std::clamp(static_cast<int>(popup_.left), 0, width),
+            std::clamp(static_cast<int>(popup_.top), 0, extent),
+            std::clamp(static_cast<int>(popup_.right), 0, width), extent);
+        CombineRgn(region, region, popup, RGN_OR);
+        DeleteObject(popup);
+        if (!SetWindowRgn(shell_, region, FALSE)) DeleteObject(region);
+        // Keep the independent document tall enough to lay out its popups.
+        SetWindowPos(shell_, HWND_TOP, edge, edge, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
-    if (method == "shell.minimize") {
-        PostMessageW(window_, WM_SYSCOMMAND, SC_MINIMIZE, 0);
-    } else if (method == "shell.toggleMaximize") {
-        PostMessageW(window_, WM_SYSCOMMAND, IsZoomed(window_) ? SC_RESTORE : SC_MAXIMIZE, 0);
-    } else if (method == "shell.close") {
-        PostMessageW(window_, WM_CLOSE, 0, 0);
-    } else if (method == "shell.drag") {
+}
+LRESULT CALLBACK WindowFrame::Proc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
+    auto* self = reinterpret_cast<WindowFrame*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (msg == WM_NCCREATE) {
+        self = static_cast<WindowFrame*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);
+        self->window_ = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    }
+    if (!self) return DefWindowProcW(hwnd, msg, w, l);
+    return self->Message(msg, w, l);
+}
+LRESULT WindowFrame::Message(UINT msg, WPARAM w, LPARAM l) {
+    switch (msg) {
+    case WM_NCCALCSIZE:
+        if (active_ && w) {
+            if (IsZoomed(window_)) {
+                auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(l);
+                MONITORINFO monitor{sizeof(MONITORINFO)};
+                if (GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &monitor)) {
+                    RECT intersection{};
+                    if (IntersectRect(&intersection, &params->rgrc[0], &monitor.rcWork)) params->rgrc[0] = intersection;
+                }
+            }
+            return 0;
+        }
+        break;
+    case WM_GETMINMAXINFO: {
+        auto* info = reinterpret_cast<MINMAXINFO*>(l);
+        MONITORINFO monitor{sizeof(MONITORINFO)};
+        if (active_ && GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            info->ptMaxPosition = {monitor.rcWork.left - monitor.rcMonitor.left, monitor.rcWork.top - monitor.rcMonitor.top};
+            info->ptMaxSize = {monitor.rcWork.right - monitor.rcWork.left, monitor.rcWork.bottom - monitor.rcWork.top};
+        }
+        info->ptMinTrackSize.x = std::max<LONG>(info->ptMinTrackSize.x, 360);
+        info->ptMinTrackSize.y = std::max<LONG>(info->ptMinTrackSize.y, 300);
+        return 0;
+    }
+    case WM_NCPAINT: if (active_) return 0; break;
+    case WM_NCACTIVATE: if (active_) return TRUE; break;
+    case WM_NCHITTEST:
+        if (active_ && !IsZoomed(window_)) {
+            RECT r{}; GetWindowRect(window_, &r);
+            const int x = GET_X_LPARAM(l), y = GET_Y_LPARAM(l), edge = ResizeInset();
+            const bool left = x < r.left + edge, right = x >= r.right - edge;
+            const bool top = y < r.top + edge, bottom = y >= r.bottom - edge;
+            if (top) return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
+            if (bottom) return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
+            if (left) return HTLEFT;
+            if (right) return HTRIGHT;
+            return HTCLIENT;
+        }
+        if (active_) return HTCLIENT;
+        break;
+    case WM_SIZE: Layout(); break;
+    case WM_ERASEBKGND:
+        if (active_) {
+            RECT r{}; GetClientRect(window_, &r);
+            HBRUSH brush = CreateSolidBrush(dark_ ? RGB(32,37,43) : RGB(255,255,255));
+            FillRect(reinterpret_cast<HDC>(w), &r, brush);
+            DeleteObject(brush);
+            r.bottom = ResizeInset() + header_;
+            brush = CreateSolidBrush(dark_ ? RGB(41,46,52) : RGB(238,240,242));
+            FillRect(reinterpret_cast<HDC>(w), &r, brush);
+            DeleteObject(brush);
+            return 1;
+        }
+        break;
+    case WM_SETFOCUS: if (IsWindow(content_)) SetFocus(content_); break;
+    case WM_CLOSE: if (close_) { close_(); return 0; } break;
+    case WM_NCDESTROY: {
+        HWND hwnd = window_; window_ = nullptr;
+        return DefWindowProcW(hwnd, msg, w, l);
+    }
+    }
+    return DefWindowProcW(window_, msg, w, l);
+}
+void WindowFrame::Destroy() { if (!destroying_ && IsWindow(window_)) { destroying_ = true; DestroyWindow(window_); } }
+bool WindowFrame::Dispatch(const std::string& method, std::string& result) const {
+    if (!active_ || !IsWindow(window_)) return false;
+    if (method == "shell.status") { result = IsZoomed(window_) ? "maximized" : "normal"; return true; }
+    if (method == "shell.minimize") PostMessageW(window_, WM_SYSCOMMAND, SC_MINIMIZE, 0);
+    else if (method == "shell.toggleMaximize") PostMessageW(window_, WM_SYSCOMMAND, IsZoomed(window_) ? SC_RESTORE : SC_MAXIMIZE, 0);
+    else if (method == "shell.close") PostMessageW(window_, WM_CLOSE, 0, 0);
+    else if (method == "shell.drag") {
         POINT cursor{};
-        if (!GetCursorPos(&cursor) || !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) return false;
-        if (GetForegroundWindow() != window_) return false;
+        if (!GetCursorPos(&cursor) || !(GetAsyncKeyState(VK_LBUTTON) & 0x8000) || GetForegroundWindow() != window_) return false;
         ReleaseCapture();
         PostMessageW(window_, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(cursor.x, cursor.y));
-    } else {
-        return false;
-    }
+    } else return false;
     result = "ok";
     return true;
 }
-
-}  // namespace edupixel
+}

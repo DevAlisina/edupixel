@@ -95,10 +95,12 @@ if (host?.version === 1) {
 - An optional theme of "light" or "dark" overrides the system appearance.
   The host reserves its occupied height in the CSS custom property
   --edupixel-host-inset-top on the document root, in CSS pixels.
-- The Windows implementation uses a bundled, host-owned Shadow DOM shell
-  and Win32 window commands over the existing CEF message router. Shadow
-  DOM isolates styles, not security privileges. Native modal web dialogs
-  may overlay the shell while open. The classic template is not an adapter
+- The Windows implementation uses a bundled, host-owned shell
+  in a separate CEF child browser, independent of the content browser.
+  Win32 owns the top-level window, resize hit testing, maximized work area
+  and clipping of shell popups. The content's native HTML modal stays in its
+  own document; ordinary shell commands are blocked while it is open.
+  Window controls remain independent. The classic template is not an adapter
   and retains ordinary window chrome. Report and popup bindings are separate.
 - To implement another host, implement this contract; the modern template
   does not call or depend on the CEF-specific IPC function.
@@ -107,3 +109,14 @@ The Windows bridge smoke test exercises negotiation, profile/search rendering,
 disconnect, and the existing PDF checks. Manual checks: narrow/wide layouts,
 system light/dark, search scopes, menu test commands, dragging, double-click,
 resize, minimize, maximize/restore, close, login/logout and classic fallback.
+
+The optional `host.preferences.get("theme")` and
+`host.preferences.set("theme", value)` methods return Promises. Values are
+`system`, `light`, or `dark`. Windows stores only this preference under the
+current user's EduPixel Desktop registry key; it does not persist the web
+session. Other hosts may omit the optional interface; the template uses
+localStorage in an ordinary browser. The resolved light/dark palette is
+sent in the existing update snapshot.
+
+The modern template uses a central proportional design scale of 0.85 for
+fine-pointer devices, leaving touch devices and print templates unchanged.
