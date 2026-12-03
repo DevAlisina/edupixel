@@ -54,7 +54,9 @@ final class DateSchema {
         }
         boolean deprivationMigration = table.equals("enrollments")
             && schema.contains("'EXCUSED','ABSENT')");
-        if (!LEGACY_DEFAULT.matcher(schema).find() && !deprivationMigration) return;
+        boolean transferMigration = table.equals("enrollments")
+            && (deprivationMigration || schema.contains("'EXCUSED','ABSENT','DEPRIVED')"));
+        if (!LEGACY_DEFAULT.matcher(schema).find() && !transferMigration) return;
 
         List<String> objects = new ArrayList<>();
         try (ResultSet rs = st.executeQuery("""
@@ -89,6 +91,9 @@ final class DateSchema {
             ddl = ddl.replace("'EXCUSED','ABSENT')", "'EXCUSED','ABSENT','DEPRIVED')")
                 .replace("term1_status != 'REGISTERED' OR term2_status IS NULL",
                     "term1_status NOT IN ('REGISTERED','DEPRIVED') OR term2_status IS NULL");
+        }
+        if (transferMigration) {
+            ddl = ddl.replace("'EXCUSED','ABSENT','DEPRIVED')", "'EXCUSED','ABSENT','DEPRIVED','TRANSFERRED_OUT')");
         }
         st.execute("CREATE TABLE " + replacement + " " + ddl.substring(ddl.indexOf('(')));
         st.execute("INSERT INTO " + replacement + " (" + String.join(", ", columns) + ") SELECT "

@@ -166,7 +166,7 @@ public final class Database {
                     membership_id INTEGER NOT NULL,
                     class_id INTEGER NOT NULL,
                     term1_status TEXT NOT NULL DEFAULT 'REGISTERED'
-                        CHECK (term1_status IN ('REGISTERED','SUCCESSFUL','NEEDS_MORE_EFFORT','EXCUSED','ABSENT','DEPRIVED')),
+                        CHECK (term1_status IN ('REGISTERED','SUCCESSFUL','NEEDS_MORE_EFFORT','EXCUSED','ABSENT','DEPRIVED','TRANSFERRED_OUT')),
                     term2_status TEXT DEFAULT NULL
                         CHECK (term2_status IS NULL OR term2_status IN ('REGISTERED','PROMOTED','CONDITIONAL','REPEAT_CLASS','DEPRIVED','EXCUSED','TRANSFERRED_OUT')),
                     term1_present INTEGER NOT NULL DEFAULT 0 CHECK (term1_present >= 0),

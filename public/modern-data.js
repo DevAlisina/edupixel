@@ -277,7 +277,7 @@ async function persistTable(table,rows){
     table===classTable?['classes',r=>Object.fromEntries(Object.entries(classFields).map(([key,field])=>[field,key==='grade'?String(integerValue(r[key])):classNumberKeys.has(key)?numberOrNull(r[key]):str(r[key])]))]:
     table===subjectTable?['subjects',r=>({name:r.name})]:
     table===studentTable?['students',studentPayload]:
-    table===enrollmentTable||table===enrollmentProfileTable?['enrollments',r=>({membership_id:r.membership_id??studentIndex().get(String(r.studentId))?.membership_id,class_id:classId,term1_remarks:r.term1_remarks||'',term2_remarks:r.term2_remarks||''})]:null;
+    table===enrollmentTable||table===enrollmentProfileTable?['enrollments',r=>({membership_id:r.membership_id??studentIndex().get(String(r.studentId))?.membership_id,class_id:classId,term1_status:r.term1_status??'REGISTERED',term2_status:r.term2_status??null,term1_remarks:r.term1_remarks||'',term2_remarks:r.term2_remarks||''})]:null;
   if(!config)throw new Error('جدول قابل ذخیره نیست.');
   const [resource,payload]=config,old=new Map(table.rows.map(r=>[r.id,r]));
   if(table===studentTable&&rows.length>1&&rows.every(r=>r.id==null&&!r.photoFile)){

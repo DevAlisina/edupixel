@@ -38,7 +38,7 @@ final class ClassReport {
                     var decision = (String) summary.get("result_code");
                     if ("PROMOTED".equals(decision)) graduated++;
                     if ("REPEAT_CLASS".equals(decision)) repeated++;
-                    if ("DEPRIVED".equals(decision)) deprived++;
+                    if ("DEPRIVED".equals(decision) || "TRANSFERRED_OUT".equals(decision)) deprived++;
                     needsReview |= Boolean.TRUE.equals(report.get("term_1_needs_review"))
                         || Boolean.TRUE.equals(report.get("term_2_needs_review"));
                 }

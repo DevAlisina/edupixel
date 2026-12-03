@@ -31,6 +31,10 @@ public class LifecycleTest {
                     if (((Number) Database.queryOne("SELECT seq FROM sqlite_sequence WHERE name='classes'").get("seq")).longValue() != 100)
                         throw new AssertionError("Class ID sequence not preserved");
                     System.out.println("Optional class days migration passed");
+                    Database.execute("UPDATE enrollments SET term1_status='TRANSFERRED_OUT' WHERE id=1");
+                    if (!"TRANSFERRED_OUT".equals(Database.queryOne("SELECT term1_status FROM enrollments WHERE id=1").get("term1_status")))
+                        throw new AssertionError("First-term transfer status migration failed");
+                    Database.execute("UPDATE enrollments SET term1_status='REGISTERED' WHERE id=1");
                     testGradeBatch(port, client);
                     testReportTerms();
                 }
@@ -44,6 +48,7 @@ public class LifecycleTest {
                     Database.execute("INSERT INTO student_memberships(id,student_id,asas_number) VALUES (1,1,'99999')");
                     Database.execute("INSERT INTO enrollments (id, membership_id, class_id) VALUES (1, 1, 1)");
                     restoreLegacyClassDays();
+                    restoreLegacyEnrollmentStatuses();
                     Database.execute("ALTER TABLE enrollments DROP COLUMN term1_remarks");
                     Database.execute("ALTER TABLE enrollments DROP COLUMN term2_remarks");
                     Database.execute("ALTER TABLE users DROP COLUMN avatar_ref");
@@ -121,6 +126,22 @@ public class LifecycleTest {
             st.execute("ALTER TABLE classes_legacy RENAME TO classes");
             for (var object : objects) st.execute((String) object.get("sql"));
             st.execute("UPDATE sqlite_sequence SET seq=100 WHERE name='classes'");
+        }
+    }
+
+    private static void restoreLegacyEnrollmentStatuses() throws Exception {
+        try (var conn = Database.connect(); var st = conn.createStatement()) {
+            st.execute("PRAGMA foreign_keys=OFF");
+            st.execute("PRAGMA legacy_alter_table=ON");
+            var ddl = (String) Database.queryList(conn, "SELECT sql FROM sqlite_schema WHERE name='enrollments'").getFirst().get("sql");
+            var objects = Database.queryList(conn, "SELECT sql FROM sqlite_schema WHERE tbl_name='enrollments' AND type IN ('trigger','index') AND sql IS NOT NULL");
+            String legacy = ddl.substring(ddl.indexOf('(')).replace("'EXCUSED','ABSENT','DEPRIVED','TRANSFERRED_OUT')", "'EXCUSED','ABSENT','DEPRIVED')");
+            if (legacy.equals(ddl.substring(ddl.indexOf('(')))) throw new AssertionError("Missing status constraint");
+            st.execute("CREATE TABLE enrollments_legacy " + legacy);
+            st.execute("INSERT INTO enrollments_legacy SELECT * FROM enrollments");
+            st.execute("DROP TABLE enrollments");
+            st.execute("ALTER TABLE enrollments_legacy RENAME TO enrollments");
+            for (var object : objects) st.execute((String) object.get("sql"));
         }
     }
 
@@ -293,6 +314,15 @@ public class LifecycleTest {
                 expectReport((java.util.Map<?, ?>) ((java.util.Map<?, ?>) history.get("11")).get("report"), "ANNUAL", 70.0, 45.0);
             }
         }
+        for (String status : java.util.List.of("DEPRIVED", "TRANSFERRED_OUT")) {
+            Database.execute("UPDATE enrollments SET term2_status=? WHERE id=1", status);
+            for (boolean all : new boolean[]{false, true}) {
+                var stats = (java.util.List<?>) ClassReport.grade12Statistics(1, all).get("statistics");
+                var first = (java.util.Map<?, ?>) stats.getFirst();
+                if (!Integer.valueOf(1).equals(first.get("deprived"))) throw new AssertionError(first);
+            }
+        }
+        Database.execute("UPDATE enrollments SET term2_status='PROMOTED' WHERE id=1");
         System.out.println("Three-year report term tests passed");
     }
 

@@ -111,17 +111,24 @@ async function renderGradeSheets(data) {
   }
 }
 
-function renderSummary(page, data, annual, includeFirstDeprived = true) {
+// Official statistics group administrative results without changing individual result codes.
+function statisticsResultCode(code, annual) {
+  if (annual && code === 'TRANSFERRED_OUT') return 'DEPRIVED';
+  if (!annual && ['DEPRIVED', 'TRANSFERRED_OUT'].includes(code)) return 'ABSENT';
+  return code;
+}
+
+function renderSummary(page, data, annual) {
   const summary = page.querySelector('[data-summary]');
   const first = data.enrollments.map(student => student.report.term_1);
   const second = data.enrollments.map(student => ({
     graded_subject_count: student.report.term_2?.graded_subject_count,
     result_code: student.report.summary.result_code
   }));
-  function value(list, code) {
+  function value(list, code, annualPeriod) {
     if (code === 'ENROLLED') return number(list.length);
     if (code === 'EXAM') return number(list.filter(row => row.graded_subject_count > 0).length);
-    return code ? number(list.filter(row => row.result_code === code).length) : '';
+    return code ? number(list.filter(row => statisticsResultCode(row.result_code, annualPeriod) === code).length) : '';
   }
   const groups = [
     ['تعداد داخله', 'ENROLLED', 'تعداد داخله', 'ENROLLED'],
@@ -130,11 +137,11 @@ function renderSummary(page, data, annual, includeFirstDeprived = true) {
     ['تلاش بیشتر', 'NEEDS_MORE_EFFORT', 'تکرار صنف', 'REPEAT_CLASS'],
     ['معذرتی', 'EXCUSED', 'مشروط', 'CONDITIONAL'],
     ['غایب', 'ABSENT', 'معذرتی', 'EXCUSED'],
-    [includeFirstDeprived ? 'محروم' : '', includeFirstDeprived ? 'DEPRIVED' : null, 'محروم', 'DEPRIVED']
+    ['', null, 'محروم', 'DEPRIVED']
   ];
   for (const [label1, code1, label2, code2] of groups) {
     const row = summary.insertRow();
-    for (const valueText of [label1, value(first, code1), label2, annual ? value(second, code2) : '']) {
+    for (const valueText of [label1, value(first, code1, false), label2, annual ? value(second, code2, true) : '']) {
       cell(row, valueText);
     }
   }
@@ -308,7 +315,7 @@ async function renderGrade1To6(data) {
       fill(page, 'page', 'صفحه ' + number(pages.children.length + 1));
       fill(page, 'principal-label', 'تائیدی آمر ' + (data.settings.school_name ?? ''));
       fill(page, 'office-label', 'تائید آمریت ' + (data.settings.education_office ?? ''));
-      renderSummary(page, data, annual, false);
+      renderSummary(page, data, annual);
       fillPrimaryLedger(page, data, students, index * capacity, subjects, annual);
       pages.append(page);
       await preview.checkpoint();
@@ -382,9 +389,9 @@ async function renderGrade12Statistics(data, consolidated) {
 function periodStatistics(data) {
   const annual = data.term === 'TERM_2';
   const resultCodes = annual
-    ? ['PROMOTED', 'REPEAT_CLASS', 'CONDITIONAL', 'EXCUSED', 'DEPRIVED', 'TRANSFERRED_OUT']
-    : ['SUCCESSFUL', 'NEEDS_MORE_EFFORT', 'EXCUSED', 'ABSENT', 'DEPRIVED'];
-  const results = data.enrollments.map(student => student.report.summary.result_code);
+    ? ['PROMOTED', 'REPEAT_CLASS', 'CONDITIONAL', 'EXCUSED', 'DEPRIVED']
+    : ['SUCCESSFUL', 'NEEDS_MORE_EFFORT', 'EXCUSED', 'ABSENT'];
+  const results = data.enrollments.map(student => statisticsResultCode(student.report.summary.result_code, annual));
   return [
     ['تعداد داخله', data.enrollments.length],
     ['شامل امتحان', data.enrollments.filter(student =>
@@ -549,12 +556,12 @@ async function renderResultLists(data) {
       ? ['فارغان', [['PROMOTED', 'فارغ']]]
       : ['شاگردان کامیاب', [['PROMOTED', 'کامیاب']]]
   ] : [
-    ['شاگردان نیازمند تلاش بیشتر، غایب و محروم', [['NEEDS_MORE_EFFORT'], ['ABSENT'], ['DEPRIVED']]],
+    ['شاگردان نیازمند تلاش بیشتر و غایب', [['NEEDS_MORE_EFFORT'], ['ABSENT']]],
     ['شاگردان معذرتی', [['EXCUSED']]],
     ['شاگردان موفق', [['SUCCESSFUL']]]
   ];
   const students = data.enrollments.map((student, index) => ({
-    student, index, code: student.report.summary.result_code
+    student, index, code: statisticsResultCode(student.report.summary.result_code, annual)
   }));
   const otherCodes = [...new Set(students.map(({ code }) => code))].filter(code =>
     !groups.some(([, results]) => results.some(([key]) => key === code)));
@@ -595,7 +602,7 @@ async function renderResultLists(data) {
         cell(row, student?.asas_number, { style: 'td-asas' });
         cell(row, (student?.electronic_tazkira_number || student?.paper_tazkira_number), { style: 'td-tazkira' });
         row.lastElementChild.dir = 'ltr';
-        cell(row, entry ? (resultName(entry.code, data.classroom.grade_level) ?? 'بدون نتیجه') : '');
+        cell(row, entry ? (resultName(student.report.summary.result_code, data.classroom.grade_level) ?? 'بدون نتیجه') : '');
         cell(row, '');
       }
       pages.append(page);

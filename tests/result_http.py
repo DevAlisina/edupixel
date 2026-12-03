@@ -273,6 +273,19 @@ def run_cases(db, examples):
     assert request("enrollments/1/status", "PATCH", {"term1_status": "SUCCESSFUL"})[0] == 400
     status, saved = request("enrollments/1/status", "PATCH", {"term1_status": "ABSENT"})
     assert status == 200 and saved["term1_present"] == 90
+    # Both administrative first-term choices survive finalization and reports.
+    status_path = "enrollments/1/status"
+    finalize_path = "enrollments/1/result/finalize"
+    for manual in ("ABSENT", "TRANSFERRED_OUT"):
+        assert request(status_path, "PATCH", {"term1_status": manual})[0] == 200
+        decision = request(finalize_path, "POST", {"term": "TERM_1"})[1]
+        assert decision["status"] == "administrative" and decision["result_code"] == manual
+        assert request("enrollments/1/result")[1]["term_1"]["result_code"] == manual
+    assert request(status_path, "PATCH", {"term2_status": "TRANSFERRED_OUT"})[0] == 200
+    assert request(finalize_path, "POST", {"term": "TERM_2"})[1]["result_code"] == "TRANSFERRED_OUT"
+    # Both statuses remain distinct in individual reports; only the printed counts group them.
+    assert request(status_path, "PATCH", {"term1_status": "ABSENT", "term2_status": None})[0] == 200
+    assert request(status_path, "PATCH", {"term1_status": "EXCUSED"})[0] == 400
     status, saved = request(path, "PATCH", annual_attendance)
     assert status == 200 and saved["term2_absent"] == 4 and saved["term1_absent"] == 3
     assert result()["summary"]["result_code"] is None

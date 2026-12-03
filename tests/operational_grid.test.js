@@ -312,3 +312,49 @@ test('student profile renders all groups and history, clearing stale records whe
   assert.equal(ids.studentProfileIdentity.textContent,'دانش‌آموز یافت نشد.');
   for(const id of ['studentProfileDetails','studentProfileAdmission','membershipHistory'])assert.equal(ids[id].children.length,0);
 });
+
+test('registration status choices respect the period and preserve calculated decisions',()=>{
+  const node=tag=>({tag,children:[],events:{},classList:{add(){}},setAttribute(){},
+    append(...items){this.children.push(...items);},replaceChildren(...items){this.children=items;},
+    addEventListener(type,cb){this.events[type]=cb;}});
+  const render=vm.runInNewContext(
+    source.slice(source.indexOf('    function statusCell('),source.indexOf('    const enrollmentColumns'))+'\nstatusCell',
+    {document:{createElement:node},Option:class {constructor(label,value){this.label=label;this.value=value;}},
+      SelectComponent:class {constructor(field){this.button=node('button');}},
+      byId:()=>null,periodName:period=>period,resultStatus:(row,period)=>row[period==='TERM_1'?'term1_status':'term2_status']||'pending'}
+  );
+  const row={id:1,term1_status:'SUCCESSFUL',term2_status:'PROMOTED'};
+  const table={rows:[{...row}],body:{id:'enrollmentBody'},editors:[],controls:[],columns:[{key:'term1_status'},{key:'term2_status'}],render(){}};
+  const select=(period,editing=true)=>{
+    const cell=node('td');render(cell,row,period,editing,0,table);
+    return cell.children[0]?.children[1];
+  };
+  let first=select('TERM_1');
+  assert.deepEqual(first.children.map(option=>option.value),['SUCCESSFUL','REGISTERED','ABSENT','TRANSFERRED_OUT']);
+  assert.deepEqual(select('TERM_2').children.map(option=>option.value),['PROMOTED','','REGISTERED','TRANSFERRED_OUT']);
+  first.value='TRANSFERRED_OUT';first.events.change();
+  assert.equal(row.term1_status,'TRANSFERRED_OUT');
+  assert.equal(row.term2_status,'PROMOTED');
+  first=select('TERM_1');first.value='REGISTERED';first.events.change();
+  assert.equal(row.term2_status,null);
+  assert.equal(select('TERM_2'),undefined);
+  assert.equal(select('TERM_1',false),undefined);
+});
+
+test('registration updates send both manual status codes to the backend',async()=>{
+  const data=fs.readFileSync(require.resolve('../public/modern-data.js'),'utf8');
+  const start=data.indexOf('async function persistTable(');
+  const end=data.indexOf('\nasync function',start+1);
+  const old={id:1,membership_id:3,term1_status:'REGISTERED',term2_status:null};
+  const enrollmentTable={rows:[old]},requests=[];
+  const ctx={enrollmentTable,enrollmentProfileTable:{},studentTable:{},teacherTable:{},
+    academicYearTable:{},classTable:{},subjectTable:{},marksTable:{},attendanceTable:{},
+    term:{value:'TERM_1'},classKey:()=>7,canEditTable:()=>true,
+    modernApi:async(path,method,body)=>{requests.push({path,method,body});return {id:1,membership_id:3};}};
+  const persist=vm.runInNewContext(data.slice(start,end)+'\npersistTable',ctx);
+  await persist(enrollmentTable,[{...old,term1_status:'ABSENT',term2_status:'TRANSFERRED_OUT'}]);
+  assert.equal(requests[0].path,'/api/enrollments/1');
+  assert.equal(requests[0].method,'PATCH');
+  assert.equal(requests[0].body.term1_status,'ABSENT');
+  assert.equal(requests[0].body.term2_status,'TRANSFERRED_OUT');
+});

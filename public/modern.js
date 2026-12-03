@@ -852,7 +852,7 @@
 
       makeCell(column, row, index) {
         const cell = document.createElement('td');
-        if (column.renderCell) { column.renderCell(cell, row, this.editing, index); return cell; }
+        if (column.renderCell) { column.renderCell(cell, row, this.editing, index, this); return cell; }
         if (!this.editing || column.readonly || (column.key==='studentId' && row.id!=null) || (this.body.id==='studentTableBody'&&column.key==='asas_number'&&row.id!=null)) {
           const value = row[column.key];
           const label = column.type === 'select'
@@ -1806,13 +1806,53 @@
       const marks = markStore.get(periodKey(record.id,period)) || {};
       return attendanceComplete(record,period) && subjects.length > 0 && subjects.every(subject => marks[subject.id] != null && marks[subject.id] !== '');
     };
-    const statusCell = (cell, row, period) => { cell.textContent = resultStatus(row,period); };
+    function statusCell(cell, row, period, editing, index, table) {
+      const first = period === 'TERM_1', key = first ? 'term1_status' : 'term2_status';
+      const annualAllowed = !['REGISTERED','DEPRIVED'].includes(row.term1_status ?? 'REGISTERED');
+      if (!editing || (!first && !annualAllowed)) {
+        cell.textContent = resultStatus(row,period);
+        return;
+      }
+      const current = row[key] ?? (first ? 'REGISTERED' : '');
+      const original = table.rows.find(record => record.id === row.id)?.[key];
+      const options = first ? ['REGISTERED','ABSENT','TRANSFERRED_OUT'] : ['', 'REGISTERED','TRANSFERRED_OUT'];
+      // Existing calculated decisions may be kept, but only administrative decisions can be selected manually.
+      if (original && !options.includes(original)) options.unshift(original);
+      if (!options.includes(current)) options.unshift(current);
+      cell.classList.add('ui-table-edit-cell');
+      const field = document.createElement('div');
+      field.className = 'ui-select-field ui-table-select';
+      const select = document.createElement('select');
+      select.id = table.body.id + '-' + index + '-' + key;
+      const label = document.createElement('label');
+      label.className = 'ui-visually-hidden';
+      label.htmlFor = select.id;
+      label.textContent = 'وضعیت ' + periodName(period) + '، ردیف ' + (index + 1);
+      select.replaceChildren(...options.map(value => new Option(value ? resultStatus({...row,[key]:value},period) : 'تعیین نشده', value)));
+      select.value = current;
+      const arrow = document.createElement('span');
+      arrow.className = 'ui-select-arrow';
+      arrow.setAttribute('aria-hidden','true');
+      field.append(label,select,arrow);
+      cell.append(field);
+      const editor = new SelectComponent(field);
+      table.editors.push(editor);
+      table.controls.push({index,column:table.columns.find(column=>column.key===key),control:editor.button});
+      select.addEventListener('change', () => {
+        row[key] = select.value || null;
+        if (first) {
+          if (['REGISTERED','DEPRIVED'].includes(row[key])) row.term2_status = null;
+          table.render();
+          byId(select.id+'-trigger')?.focus();
+        }
+      });
+    }
     const enrollmentColumns = [
       {key:'id',label:'شناسه',readonly:true},
       {key:'studentId',label:'دانش‌آموز',type:'select',required:true,options:studentOptions},
       {key:'readiness',label:'آمادگی نتیجه',readonly:true,renderCell:(cell,row)=>{cell.textContent = row.id == null ? '—' : (readinessLabels.get(row.id)||'در حال بررسی');}},
-      {key:'term1Status',label:'وضعیت چهار و نیم ماه',readonly:true,renderCell:(cell,row)=>statusCell(cell,row,'TERM_1')},
-      {key:'annualStatus',label:'وضعیت سالانه',readonly:true,renderCell:(cell,row)=>statusCell(cell,row,'TERM_2')},
+      {key:'term1_status',label:'وضعیت چهار و نیم ماه',renderCell:(cell,row,editing,index,table)=>statusCell(cell,row,'TERM_1',editing,index,table)},
+      {key:'term2_status',label:'وضعیت سالانه',renderCell:(cell,row,editing,index,table)=>statusCell(cell,row,'TERM_2',editing,index,table)},
       {key:'term1_remarks',label:'ملاحظات چهار و نیم ماه',type:'text',maxLength:120},{key:'term2_remarks',label:'ملاحظات سالانه',type:'text',maxLength:120}
     ];
     const tableElements = prefix => ({container:byId(prefix+'Container'),body:byId(prefix+'Body'),empty:byId(prefix+'Empty'),actions:byId(prefix+'Actions')});
@@ -1837,7 +1877,7 @@
     };
     const enrollmentTable = new EditableTable({...tableElements('enrollment'),columns:enrollmentColumns,appendGuard:canAppendEnrollment,
       rowLinkKey:'studentId',rowLinkHash:row=>'#enrollment-profile/'+row.id,onRowOpen:row=>{enrollmentProfileId=row.id; navigate('enrollment-profile');},
-      createRow:()=>({id:null,studentId:'',finalized:{},term1_remarks:'',term2_remarks:''}),validateRow:enrollmentValidate,prepareValidation:prepareEnrollmentValidation,onInvalid:academicInvalid,
+      createRow:()=>({id:null,studentId:'',finalized:{},term1_status:'REGISTERED',term2_status:null,term1_remarks:'',term2_remarks:''}),validateRow:enrollmentValidate,prepareValidation:prepareEnrollmentValidation,onInvalid:academicInvalid,
       prepareCommit:rows=>rows.map(row=>({...row,id:row.id ?? ++nextEnrollmentId,membershipNumber:row.membershipNumber??(studentTable.rows.find(st=>String(st.id)===String(row.studentId))?.membershipNumber||1)})),
       onCommit(rows){enrollmentStore.set(classKey(),rows);toast('ثبت‌نام‌ها ذخیره شدند.');},onCancel(){refreshEnrollmentToolbar();}
     });
@@ -1883,6 +1923,7 @@
     function refreshEnrollmentToolbar() {
       enrollmentToolbar.setActions(enrollmentTable.selection ? [{label:'انتخاب همه',run:()=>enrollmentTable.selectAll()}] : [
         {label:'حذف',run:()=>startEnrollmentSelection('delete')},
+        {label:'ویرایش',run:()=>{if(enrollmentTable.rows.length)enrollmentTable.beginEdit();}},
         {label:'قطعی‌سازی جمعی',run:trigger=>{if(!enrollmentTable.editing)finalizeEnrollments(currentEnrollments().map(row=>row.id),trigger);}},
         {label:'قطعی‌سازی تکی',run:()=>startEnrollmentSelection('finalize')}
       ]);

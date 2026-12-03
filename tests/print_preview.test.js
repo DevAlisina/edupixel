@@ -147,3 +147,52 @@ test('record cards align unique subjects by ID without changing per-enrollment r
   assert.equal(context.admissionGrade({id:1, admission_year:1401},
     [{membership_id:1, start_date:'2023-04-01', grade_level:'4'}]), '');
 });
+
+test('spreadsheet statistics merge only administrative result counts across all grades', () => {
+  const source = read('public/reports/preview.js');
+  const rows = [];
+  const scope = vm.createContext({
+    number: value => String(value),
+    cell: (row, value) => row.push(value)
+  });
+  vm.runInContext(
+    source.slice(source.indexOf('const resultNames'), source.indexOf('const letters')) +
+    source.slice(source.indexOf('function statisticsResultCode'), source.indexOf('function attendance(')) +
+    source.slice(source.indexOf('function periodStatistics'), source.indexOf('async function renderSubjectList')),
+    scope
+  );
+  const page = {querySelector: () => ({insertRow: () => {const row = []; rows.push(row); return row;}})};
+  const enrollments = [
+    ['SUCCESSFUL','PROMOTED'], ['NEEDS_MORE_EFFORT','CONDITIONAL'],
+    ['ABSENT','DEPRIVED'], ['DEPRIVED',null], ['TRANSFERRED_OUT','TRANSFERRED_OUT'],
+    ['EXCUSED','EXCUSED'], [null,null]
+  ].map(([first, annual]) => ({report: {
+    term_1: {result_code:first, graded_subject_count:0},
+    term_2: {graded_subject_count:0},
+    summary: {result_code:annual}
+  }}));
+  for (const grade of ['1','6','7','9','10','11','12']) {
+    const data = {classroom:{grade_level:grade}, enrollments, term:'TERM_2'};
+    rows.length = 0;
+    scope.renderSummary(page, data, true);
+    assert.deepEqual(rows[5], ['غایب','3','معذرتی','1']);
+    assert.deepEqual(rows[6], ['','','محروم','2']);
+    const annual = new Map(scope.periodStatistics(data));
+    assert.equal(annual.get('محروم'), 2);
+    assert.equal(annual.has('سه‌پارچه'), false);
+    assert.equal(annual.get('معذرتی'), 1);
+    assert.equal(annual.get(grade==='12'?'فارغ':'ارتقا صنف'), 1);
+    data.term = 'TERM_1';
+    data.enrollments = enrollments.map(student=>({report:{...student.report,summary:student.report.term_1}}));
+    const first = new Map(scope.periodStatistics(data));
+    assert.equal(first.get('غایب'), 3);
+    assert.equal(first.has('محروم'), false);
+    assert.equal(first.has('سه‌پارچه'), false);
+    assert.equal(first.get('معذرتی'), 1);
+    rows.length = 0;
+    scope.renderSummary(page, data, false);
+    assert.deepEqual(rows[6], ['','','محروم','']);
+  }
+  assert.equal(enrollments[4].report.summary.result_code, 'TRANSFERRED_OUT');
+  assert.equal(enrollments[3].report.term_1.result_code, 'DEPRIVED');
+});

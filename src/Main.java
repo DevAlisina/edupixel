@@ -1510,7 +1510,7 @@ public class Main {
     }
 
     private static void validateManualFirstStatus(String next, String previous) {
-        if (!Objects.equals(next, previous) && !Set.of("REGISTERED", "ABSENT").contains(next))
+        if (!Objects.equals(next, previous) && !Set.of("REGISTERED", "ABSENT", "TRANSFERRED_OUT").contains(next))
             throw new IllegalArgumentException("نتیجهٔ چهار و نیم ماهه از طریق قطعی‌سازی تعیین می‌شود.");
     }
 
