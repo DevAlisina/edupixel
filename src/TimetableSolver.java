@@ -23,6 +23,7 @@ final class TimetableSolver {
         final List<String> errors=new ArrayList<>();
         final Map<Course,List<Long>> candidates=new LinkedHashMap<>();
         final Map<Course,List<Entry>> timeLocks=new HashMap<>();
+        final Map<Position,Course> reservedTimes=new HashMap<>();
         final int gapWeight,spreadWeight,balanceWeight,seconds;
         final Map<Long,Integer> capacities=new HashMap<>();
         final int[] dailyCapacity=new int[6];
@@ -97,7 +98,10 @@ final class TimetableSolver {
                 entries.add(new Entry(c,Timetable.id(row,"teacher_id"),Timetable.integer(row.get("day"),0,5),
                     Timetable.integer(row.get("period"),0,15),Timetable.flag(row,"locked"),Timetable.flag(row,"time_locked")));
             }
-            for(var e:entries) if(e.timeLocked()&&!e.locked()) timeLocks.computeIfAbsent(e.course(),k->new ArrayList<>()).add(e);
+            for(var e:entries) if(e.timeLocked()&&!e.locked()) {
+                timeLocks.computeIfAbsent(e.course(),k->new ArrayList<>()).add(e);
+                reservedTimes.put(new Position(e.course().classId(),e.day(),e.period()),e.course());
+            }
             for(var c:needs.keySet()) {
                 var possible=teachers.keySet().stream().filter(t->eligible(c,t)).toList();
                 candidates.put(c,possible);
@@ -152,6 +156,7 @@ final class TimetableSolver {
             final Map<Position,Integer> dayLoad=new HashMap<>();
             final List<Entry> result=new ArrayList<>();
             final Map<Course,int[]> distribution=new HashMap<>();
+            final Map<Position,Long> teacherDayMasks=new HashMap<>();
             String check(Entry e) {
                 Course c=e.course(); long t=e.teacher();
                 if(!needs.containsKey(c)) return "مضمون خارج از نصاب: "+label(c);
@@ -159,9 +164,8 @@ final class TimetableSolver {
                 if(e.period()>=periods[e.day()]) return "زنگ خارج از محدوده: "+label(c);
                 int absolute=offset(c.classId())+e.period();
                 if(policies.get(t).unavailable().contains(e.day()*64+absolute)) return "استاد در این زنگ حضور ندارد: "+teacherName(t);
-                for(var lock:timeLocks.values()) for(var reserved:lock)
-                    if(reserved.course().classId()==c.classId()&&reserved.day()==e.day()&&reserved.period()==e.period()
-                        &&!reserved.course().equals(c)) return "زنگ برای مضمون دیگری قفل شده است: "+label(c);
+                var reserved=reservedTimes.get(new Position(c.classId(),e.day(),e.period()));
+                if(reserved!=null&&!reserved.equals(c))return "زنگ برای مضمون دیگری قفل شده است: "+label(c);
                 if(classSlots.containsKey(new Position(c.classId(),e.day(),e.period()))) return "تداخل صنف: "+label(c);
                 if(teacherSlots.containsKey(new Position(t,e.day(),absolute))) return "تداخل استاد: "+teacherName(t);
                 if(assigned.containsKey(c)&&assigned.get(c)!=t) return "استاد مضمون باید در تمام زنگ‌ها یکسان باشد: "+label(c);
@@ -177,6 +181,7 @@ final class TimetableSolver {
                 assigned.put(c,t);count.merge(c,1,Integer::sum);load.merge(t,1,Integer::sum);
                 dayLoad.merge(new Position(t,e.day(),0),1,Integer::sum);result.add(e);
                 distribution.computeIfAbsent(c,k->new int[6])[e.day()]++;
+                teacherDayMasks.merge(new Position(t,e.day(),0),1L<<(offset(c.classId())+e.period()),(a,b)->a|b);
             }
             void undo(int size) {
                 while(result.size()>size) {
@@ -186,16 +191,18 @@ final class TimetableSolver {
                     if(count.merge(c,-1,Integer::sum)==0) assigned.remove(c);
                     load.merge(t,-1,Integer::sum);dayLoad.merge(new Position(t,e.day(),0),-1,Integer::sum);
                     distribution.get(c)[e.day()]--;
+                    var key=new Position(t,e.day(),0);
+                    teacherDayMasks.put(key,teacherDayMasks.get(key)&~(1L<<(offset(c.classId())+e.period())));
                 }
             }
             int slotCost(Entry e) {
                 int repeat=distribution.getOrDefault(e.course(),new int[6])[e.day()];
                 int absolute=offset(e.course().classId())+e.period();
-                int min=absolute,max=absolute,used=0;
-                for(int p=0;p<64;p++) if(teacherSlots.containsKey(new Position(e.teacher(),e.day(),p))) {
-                    min=Math.min(min,p);max=Math.max(max,p);used++;
-                }
-                return spreadWeight*repeat*4+gapWeight*(max-min-used);
+                long old=teacherDayMasks.getOrDefault(new Position(e.teacher(),e.day(),0),0L);
+                long mask=old|(1L<<absolute);
+                int gaps=64-Long.numberOfLeadingZeros(mask)-Long.numberOfTrailingZeros(mask)-Long.bitCount(mask);
+                int before=old==0?0:64-Long.numberOfLeadingZeros(old)-Long.numberOfTrailingZeros(old)-Long.bitCount(old);
+                return spreadWeight*repeat*4+gapWeight*(gaps-before);
             }
             long score() {
                 long result=0;
@@ -204,11 +211,8 @@ final class TimetableSolver {
                     long n=load.getOrDefault(t,0);
                     result+=(long)balanceWeight*n*n;
                     for(int d=0;d<6;d++) {
-                        int first=64,last=-1,count=0;
-                        for(int p=0;p<64;p++) if(teacherSlots.containsKey(new Position(t,d,p))) {
-                            first=Math.min(first,p);last=p;count++;
-                        }
-                        if(count>0)result+=(long)gapWeight*(last-first+1-count);
+                        long mask=teacherDayMasks.getOrDefault(new Position(t,d,0),0L);
+                        if(mask!=0)result+=(long)gapWeight*(64-Long.numberOfLeadingZeros(mask)-Long.numberOfTrailingZeros(mask)-Long.bitCount(mask));
                     }
                 }
                 return result;
@@ -241,6 +245,9 @@ final class TimetableSolver {
             }
             return options;
         }
+        private boolean bestContains(List<Entry> entries,Entry lock) {
+            return entries.stream().anyMatch(e->e.course().equals(lock.course())&&e.day()==lock.day()&&e.period()==lock.period()&&e.timeLocked());
+        }
         private boolean place(State state,Course c,long teacher,Random random) {
             int mark=state.result.size();
             for(var lock:timeLocks.getOrDefault(c,List.of())) {
@@ -271,7 +278,8 @@ final class TimetableSolver {
             if(balanceWeight>0)eligible.sort(Comparator.comparingDouble(t->(double)state.load.getOrDefault(t,0)/Math.max(1,capacities.get(t))));
             return eligible;
         }
-        Map<String,Object> solve() {
+        Map<String,Object> solve() {return solve(new Random());}
+        Map<String,Object> solve(Random random) {
             var initial=new State();
             var problems=new ArrayList<>(errors);
             var reserved=new HashSet<Position>();
@@ -289,8 +297,7 @@ final class TimetableSolver {
                 problems.add("تعداد قفل‌های زمانی بیش از نصاب: "+label(c));
             if(!problems.isEmpty()) return Map.of("status","invalid","errors",problems);
             long deadline=System.nanoTime()+seconds*1_000_000_000L;
-            var random=new Random();
-            List<Entry> best=List.of(); long bestScore=Long.MAX_VALUE;
+            List<Entry> best=List.copyOf(initial.result); long bestScore=Long.MAX_VALUE;
             boolean complete=false; int visited=0;
             for(int attempt=0;attempt<24&&System.nanoTime()<deadline&&!Thread.currentThread().isInterrupted();attempt++){
                 var state=new State();initial.result.forEach(state::add);
@@ -308,7 +315,7 @@ final class TimetableSolver {
                         if(!complete||score<bestScore){best=List.copyOf(state.result);bestScore=score;}
                         complete=true;break;
                     }
-                    if(!complete&&state.result.size()>best.size())best=List.copyOf(state.result);
+                    if(!complete&&state.result.size()>best.size()&&timeLocks.entrySet().stream().allMatch(x->x.getValue().stream().allMatch(lock->state.result.stream().anyMatch(e->e.course().equals(lock.course())&&e.day()==lock.day()&&e.period()==lock.period()&&e.timeLocked()))))best=List.copyOf(state.result);
                     Course c=order.get(depth);
                     if(frames.size()==depth) {
                         var options=choices(state,c,random);
@@ -328,6 +335,9 @@ final class TimetableSolver {
                 if(complete&&(attempt>=2||System.nanoTime()+100_000_000L>=deadline))break;
             }
             if(complete)return Map.of("status","complete","entries",best.stream().map(Entry::json).toList(),"score",bestScore,"visited",visited);
+            var partial=best;
+            if(!timeLocks.entrySet().stream().allMatch(x->x.getValue().stream().allMatch(lock->bestContains(partial,lock))))
+                best=List.of();
             return Map.of("status","incomplete","entries",best.stream().map(Entry::json).toList(),"visited",visited,
                 "message","در محدوده محاسبه برنامه کامل یافت نشد؛ این نتیجه به معنای اثبات ناممکن بودن نیست.");
         }

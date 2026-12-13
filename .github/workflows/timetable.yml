@@ -7,6 +7,9 @@ on:
       - 'public/modern*'
       - 'public/ui-matrix.js'
       - 'tests/LifecycleTest.java'
+      - 'tests/TimetableScaleTest.java'
+      - 'tests/timetable_browser.py'
+      - 'public/timetable-print.*'
       - '.github/workflows/timetable.yml'
   pull_request:
     paths:
@@ -14,6 +17,9 @@ on:
       - 'public/modern-timetable.js'
       - 'public/ui-matrix.js'
       - 'tests/LifecycleTest.java'
+      - 'tests/TimetableScaleTest.java'
+      - 'tests/timetable_browser.py'
+      - 'public/timetable-print.*'
 permissions:
   contents: read
 jobs:
@@ -22,7 +28,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -31,12 +37,30 @@ jobs:
       - name: Compile server and lifecycle tests
         run: |
           mkdir -p build/classes
-          javac --release 21 -encoding UTF-8 -cp 'lib/*' -d build/classes src/*.java tests/LifecycleTest.java
+          javac --release 21 -encoding UTF-8 -cp 'lib/*' -d build/classes src/*.java tests/LifecycleTest.java tests/TimetableScaleTest.java
       - name: Verify JavaScript
         run: |
           node --check public/modern.js
           node --check public/modern-data.js
           node --check public/ui-matrix.js
           node --check public/modern-timetable.js
+          node --check public/timetable-print.js
       - name: Verify database and scheduling lifecycle
         run: java -cp 'build/classes:lib/*' LifecycleTest
+      - name: Verify scheduling capacity and constraints
+        run: java -Xmx1g -cp 'build/classes:lib/*' TimetableScaleTest
+      - name: Install browser test dependencies
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install playwright==1.57.0
+          .venv/bin/python -m playwright install --with-deps chromium
+      - name: Verify timetable in Chromium
+        run: .venv/bin/python tests/timetable_browser.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: timetable-browser
+          path: build/timetable-browser/
+          if-no-files-found: ignore
+  jvm-package:
+    uses: ./.github/workflows/fat-jar.yml
