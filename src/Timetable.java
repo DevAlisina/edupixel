@@ -101,6 +101,31 @@ final class Timetable {
             return Map.of("status","published","periods",Arrays.stream(p.periods).map(n->n==0?0:n+offset).boxed().toList(),"entries",entries);
         }
     }
+    static Map<String,Object> report(long year) throws SQLException {
+        try(Connection conn=Database.connect()) {
+            var stored=stored(conn,year);
+            if(!stored.containsKey("published"))return Map.of("status","unpublished");
+            if(Boolean.TRUE.equals(stored.get("published_stale")))return Map.of("status","stale");
+            var plan=object(stored.get("published"));
+            var p=problem(conn,year,plan);
+            var names=new HashMap<Long,String>();
+            for(var teacher:rows(plan.get("teachers"))) {
+                String name=string(teacher.get("display_name"));
+                if(!name.isBlank())names.put(id(teacher,"teacher_id"),name);
+            }
+            var entries=new ArrayList<Map<String,Object>>();
+            for(var e:p.entries)entries.add(Map.of(
+                "day",e.day(),"period",e.period(),"absolute_period",e.period()+p.offset(e.course().classId()),
+                "class_id",e.course().classId(),"teacher_id",e.teacher(),
+                "class_name",p.name(p.classes.get(e.course().classId())),
+                "subject_name",p.name(p.subjects.get(e.course().subjectId())),
+                "teacher_name",names.getOrDefault(e.teacher(),p.teacherName(e.teacher()))));
+            int offset=p.classes.keySet().stream().mapToInt(p::offset).max().orElse(0);
+            return Map.of("status","published","periods",Arrays.stream(p.periods).boxed().toList(),
+                "staff_periods",Arrays.stream(p.periods).map(n->n==0?0:n+offset).boxed().toList(),
+                "entries",entries,"classes",p.classes.values(),"teachers",p.teachers.values());
+        }
+    }
     static Map<String,Object> load(long year) throws SQLException {
         try(Connection conn=Database.connect()) {return stored(conn,year);}
     }

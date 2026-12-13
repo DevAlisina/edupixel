@@ -780,7 +780,7 @@ public class Main {
 
     private static void timetables(HttpExchange ex) throws Exception {
         String sub=subPath(ex,"/api/timetables");
-        if(sub==null || !sub.matches("/[0-9]+(?:/(validate|generate|status|cancel|publish|personal))?")) {
+        if(sub==null || !sub.matches("/[0-9]+(?:/(validate|generate|status|cancel|publish|personal|report))?")) {
             notFound(ex); return;
         }
         String[] parts=sub.substring(1).split("/");
@@ -794,6 +794,7 @@ public class Main {
         if("GET".equals(method)) {
             if(action.isEmpty()) sendJson(ex,200,Timetable.load(year));
             else if(action.equals("status")) sendJson(ex,200,Timetable.status(year));
+            else if(action.equals("report")) sendJson(ex,200,Timetable.report(year));
             else methodNotAllowed(ex);
             return;
         }
@@ -2116,7 +2117,7 @@ public class Main {
             case "/" -> UiTemplates.asset();
             case "/index.html", "/classic.html" -> "index.html";
             case "/modern.html", "/modern.css", "/modern.js", "/modern-data.js", "/modern-host.js", "/modern-timetable.js", "/ui-matrix.js", "/ui-template.js" -> path.substring(1);
-            case "/overlay-scrollbar.css", "/overlay-scrollbar.js", "/modern-scrollbars.js" -> path.substring(1);
+            case "/overlay-scrollbar.css", "/overlay-scrollbar.js", "/modern-scrollbars.js", "/timetable-print.html", "/timetable-print.js" -> path.substring(1);
             case "/login.html", "/login.js", "/theme.css", "/branding/edupixel.png", "/workspace.js", "/workspace.css", "/excel-import.js", "/excel-import.css", "/excel-import-worker.js", "/vendor/sheetjs-0.20.3.min.js", "/icons/hugeicons.svg" -> path.substring(1);
             case "/transcript/", "/transcript/index.html" -> "transcript/index.html";
             case "/reports/grades.html", "/reports/results.html", "/reports/subjects.html", "/reports/summary.html",
