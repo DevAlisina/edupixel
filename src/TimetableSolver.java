@@ -3,13 +3,13 @@ import java.util.*;
 final class TimetableSolver {
     private TimetableSolver() {}
     record Course(long classId,long subjectId) {}
-    record Entry(Course course,long teacher,int day,int period,boolean locked) {
+    record Entry(Course course,long teacher,int day,int period,boolean locked,boolean timeLocked) {
         Map<String,Object> json() {return Map.of("class_id",course.classId(),"subject_id",course.subjectId(),
-            "teacher_id",teacher,"day",day,"period",period,"locked",locked);}
+            "teacher_id",teacher,"day",day,"period",period,"locked",locked,"time_locked",timeLocked);}
     }
     record Qualification(long teacher,long subject,String grade) {}
     record Position(long resource,int day,int period) {}
-    record Teacher(int daily,int weekly,Set<Long> classes,Set<Integer> unavailable) {}
+    record Teacher(int daily,int weekly,Set<Long> classes,Set<Integer> unavailable,boolean restricted) {}
     static final class Problem {
         final int[] periods;
         final int slots;
@@ -22,8 +22,17 @@ final class TimetableSolver {
         final List<Entry> entries=new ArrayList<>();
         final List<String> errors=new ArrayList<>();
         final Map<Course,List<Long>> candidates=new LinkedHashMap<>();
+        final Map<Course,List<Entry>> timeLocks=new HashMap<>();
+        final int gapWeight,spreadWeight,balanceWeight,seconds;
+        final Map<Long,Integer> capacities=new HashMap<>();
+        final int[] dailyCapacity=new int[6];
 
         Problem(Map<String,Object> draft,List<Map<String,Object>> classRows,List<Map<String,Object>> teacherRows,List<Map<String,Object>> subjectRows) {
+            var preferences=Timetable.object(draft.getOrDefault("preferences",Map.of()));
+            gapWeight=Timetable.integer(preferences.getOrDefault("gaps",3),0,10);
+            spreadWeight=Timetable.integer(preferences.getOrDefault("spread",5),0,10);
+            balanceWeight=Timetable.integer(preferences.getOrDefault("balance",2),0,10);
+            seconds=Timetable.integer(preferences.getOrDefault("seconds",10),1,30);
             for(var row:classRows) classes.put(Timetable.id(row,"id"),row);
             for(var row:teacherRows) teachers.put(Timetable.id(row,"id"),row);
             for(var row:subjectRows) subjects.put(Timetable.id(row,"id"),row);
@@ -73,10 +82,10 @@ final class TimetableSolver {
                 var unavailable=new HashSet<Integer>();
                 for(var v:Timetable.list(row.get("unavailable"))) unavailable.add(Timetable.integer(v,0,383));
                 if(policies.putIfAbsent(teacher,new Teacher(Timetable.integer(row.get("daily"),0,64),
-                    Timetable.integer(row.get("weekly"),0,384),allowed,unavailable))!=null)
+                    Timetable.integer(row.get("weekly"),0,384),allowed,unavailable,Timetable.flag(row,"restrict_classes")||!allowed.isEmpty()))!=null)
                     throw new IllegalArgumentException("تنظیم استاد تکراری است.");
             }
-            for(long t:teachers.keySet()) policies.putIfAbsent(t,new Teacher(64,384,Set.of(),Set.of()));
+            for(long t:teachers.keySet()) policies.putIfAbsent(t,new Teacher(64,384,Set.of(),Set.of(),false));
             for(var row:Timetable.rows(draft.get("assignments"))) {
                 var c=course(row);
                 long teacher=Timetable.id(row,"teacher_id");
@@ -86,14 +95,42 @@ final class TimetableSolver {
             for(var row:Timetable.rows(draft.get("entries"))) {
                 var c=course(row);
                 entries.add(new Entry(c,Timetable.id(row,"teacher_id"),Timetable.integer(row.get("day"),0,5),
-                    Timetable.integer(row.get("period"),0,15),Timetable.flag(row,"locked")));
+                    Timetable.integer(row.get("period"),0,15),Timetable.flag(row,"locked"),Timetable.flag(row,"time_locked")));
             }
+            for(var e:entries) if(e.timeLocked()&&!e.locked()) timeLocks.computeIfAbsent(e.course(),k->new ArrayList<>()).add(e);
             for(var c:needs.keySet()) {
                 var possible=teachers.keySet().stream().filter(t->eligible(c,t)).toList();
                 candidates.put(c,possible);
                 if(possible.isEmpty()) errors.add("استاد واجد صلاحیت برای "+label(c)+" وجود ندارد.");
             }
             if(classes.isEmpty()) errors.add("برای این سال تحصیلی صنفی ثبت نشده است.");
+            for(var t:policies.entrySet()) {
+                var allowedOffsets=new HashSet<Integer>();
+                for(var c:needs.keySet()) if(candidates.get(c).contains(t.getKey())) allowedOffsets.add(offset(c.classId()));
+                int weekly=0;
+                for(int d=0;d<6;d++) {
+                    var available=new BitSet(64);
+                    for(int start:allowedOffsets) for(int p=0;p<periods[d];p++)
+                        if(!t.getValue().unavailable().contains(d*64+start+p)) available.set(start+p);
+                    int daily=Math.min(t.getValue().daily(),available.cardinality());
+                    dailyCapacity[d]+=daily;weekly+=daily;
+                }
+                capacities.put(t.getKey(),Math.min(weekly,t.getValue().weekly()));
+            }
+            // Each group is a necessary upper bound, not an independent allocation.
+            var demand=new LinkedHashMap<String,Integer>();
+            var eligibleByGroup=new HashMap<String,Set<Long>>();
+            for(var c:needs.keySet()) {
+                String key=grade(c.classId())+" — "+name(subjects.get(c.subjectId()));
+                demand.merge(key,needs.get(c),Integer::sum);
+                eligibleByGroup.computeIfAbsent(key,k->new HashSet<>()).addAll(candidates.get(c));
+            }
+            for(var group:demand.entrySet()) {
+                int capacity=eligibleByGroup.get(group.getKey()).stream().mapToInt(capacities::get).sum();
+                if(capacity<group.getValue()) errors.add("کمبود ظرفیت "+group.getKey()+": "+(group.getValue()-capacity)+" زنگ.");
+            }
+            if(capacities.values().stream().mapToInt(Integer::intValue).sum()<needs.values().stream().mapToInt(Integer::intValue).sum())
+                errors.add("ظرفیت کل اساتید کمتر از نصاب است.");
         }
         Course course(Map<String,Object> row) {return new Course(Timetable.id(row,"class_id"),Timetable.id(row,"subject_id"));}
         String grade(long c) {return Timetable.string(classes.get(c).get("grade_level"));}
@@ -104,7 +141,7 @@ final class TimetableSolver {
         boolean eligible(Course c,long t) {
             var p=policies.get(t);
             return p!=null && qualifications.contains(new Qualification(t,c.subjectId(),grade(c.classId())))
-                && (p.classes().isEmpty()||p.classes().contains(c.classId()))
+                && (!p.restricted()||p.classes().contains(c.classId()))
                 && (!fixedTeachers.containsKey(c)||fixedTeachers.get(c)==t);
         }
         final class State {
@@ -114,6 +151,7 @@ final class TimetableSolver {
             final Map<Long,Integer> load=new HashMap<>();
             final Map<Position,Integer> dayLoad=new HashMap<>();
             final List<Entry> result=new ArrayList<>();
+            final Map<Course,int[]> distribution=new HashMap<>();
             String check(Entry e) {
                 Course c=e.course(); long t=e.teacher();
                 if(!needs.containsKey(c)) return "مضمون خارج از نصاب: "+label(c);
@@ -121,6 +159,9 @@ final class TimetableSolver {
                 if(e.period()>=periods[e.day()]) return "زنگ خارج از محدوده: "+label(c);
                 int absolute=offset(c.classId())+e.period();
                 if(policies.get(t).unavailable().contains(e.day()*64+absolute)) return "استاد در این زنگ حضور ندارد: "+teacherName(t);
+                for(var lock:timeLocks.values()) for(var reserved:lock)
+                    if(reserved.course().classId()==c.classId()&&reserved.day()==e.day()&&reserved.period()==e.period()
+                        &&!reserved.course().equals(c)) return "زنگ برای مضمون دیگری قفل شده است: "+label(c);
                 if(classSlots.containsKey(new Position(c.classId(),e.day(),e.period()))) return "تداخل صنف: "+label(c);
                 if(teacherSlots.containsKey(new Position(t,e.day(),absolute))) return "تداخل استاد: "+teacherName(t);
                 if(assigned.containsKey(c)&&assigned.get(c)!=t) return "استاد مضمون باید در تمام زنگ‌ها یکسان باشد: "+label(c);
@@ -135,6 +176,42 @@ final class TimetableSolver {
                 teacherSlots.put(new Position(t,e.day(),offset(c.classId())+e.period()),e);
                 assigned.put(c,t);count.merge(c,1,Integer::sum);load.merge(t,1,Integer::sum);
                 dayLoad.merge(new Position(t,e.day(),0),1,Integer::sum);result.add(e);
+                distribution.computeIfAbsent(c,k->new int[6])[e.day()]++;
+            }
+            void undo(int size) {
+                while(result.size()>size) {
+                    Entry e=result.removeLast();Course c=e.course();long t=e.teacher();
+                    classSlots.remove(new Position(c.classId(),e.day(),e.period()));
+                    teacherSlots.remove(new Position(t,e.day(),offset(c.classId())+e.period()));
+                    if(count.merge(c,-1,Integer::sum)==0) assigned.remove(c);
+                    load.merge(t,-1,Integer::sum);dayLoad.merge(new Position(t,e.day(),0),-1,Integer::sum);
+                    distribution.get(c)[e.day()]--;
+                }
+            }
+            int slotCost(Entry e) {
+                int repeat=distribution.getOrDefault(e.course(),new int[6])[e.day()];
+                int absolute=offset(e.course().classId())+e.period();
+                int min=absolute,max=absolute,used=0;
+                for(int p=0;p<64;p++) if(teacherSlots.containsKey(new Position(e.teacher(),e.day(),p))) {
+                    min=Math.min(min,p);max=Math.max(max,p);used++;
+                }
+                return spreadWeight*repeat*4+gapWeight*(max-min-used);
+            }
+            long score() {
+                long result=0;
+                for(int[] days:distribution.values()) for(int n:days) result+=(long)spreadWeight*n*(n-1);
+                for(long t:teachers.keySet()) {
+                    long n=load.getOrDefault(t,0);
+                    result+=(long)balanceWeight*n*n;
+                    for(int d=0;d<6;d++) {
+                        int first=64,last=-1,count=0;
+                        for(int p=0;p<64;p++) if(teacherSlots.containsKey(new Position(t,d,p))) {
+                            first=Math.min(first,p);last=p;count++;
+                        }
+                        if(count>0)result+=(long)gapWeight*(last-first+1-count);
+                    }
+                }
+                return result;
             }
         }
         Map<String,Object> validate(boolean complete) {
@@ -151,100 +228,108 @@ final class TimetableSolver {
                 int left=n.getValue()-state.count.getOrDefault(n.getKey(),0);
                 if(left>0) missing.add(Map.of("class_id",n.getKey().classId(),"subject_id",n.getKey().subjectId(),"hours",left));
             }
-            int[] capacity=new int[6];
-            for(int day=0;day<6;day++) {
-                final int d=day;
-                for(var t:policies.entrySet()) {
-                    var available=new HashSet<Integer>();
-                    for(var c:needs.keySet()) if(eligible(c,t.getKey()))
-                        for(int p=0;p<periods[d];p++) {
-                            int absolute=offset(c.classId())+p;
-                            if(!t.getValue().unavailable().contains(d*64+absolute)) available.add(absolute);
-                        }
-                    capacity[d]+=Math.min(t.getValue().daily(),available.size());
-                }
-            }
-            int weekly=0;
-            for(var t:policies.entrySet()) {
-                int sum=0;
-                for(int d=0;d<6;d++) {
-                    var available=new HashSet<Integer>();
-                    for(var c:needs.keySet()) if(eligible(c,t.getKey()))
-                        for(int p=0;p<periods[d];p++) if(!t.getValue().unavailable().contains(d*64+offset(c.classId())+p))
-                            available.add(offset(c.classId())+p);
-                    sum+=Math.min(t.getValue().daily(),available.size());
-                }
-                weekly+=Math.min(sum,t.getValue().weekly());
-            }
+            int weekly=capacities.values().stream().mapToInt(Integer::intValue).sum();
             return Map.of("valid",issues.isEmpty()&&missing.isEmpty(),"errors",issues,"missing",missing,
-                "demand",demand,"scheduled",state.result.size(),"capacity",weekly,"daily_capacity",Arrays.stream(capacity).boxed().toList());
+                "demand",demand,"scheduled",state.result.size(),"capacity",weekly,
+                "daily_capacity",Arrays.stream(dailyCapacity).boxed().toList(),"score",state.score());
         }
         List<Entry> options(State state,Course c,long t) {
             var options=new ArrayList<Entry>();
             for(int d=0;d<6;d++) for(int p=0;p<periods[d];p++) {
-                var e=new Entry(c,t,d,p,false);
+                var e=new Entry(c,t,d,p,false,false);
                 if(state.check(e)==null) options.add(e);
             }
             return options;
         }
+        private boolean place(State state,Course c,long teacher,Random random) {
+            int mark=state.result.size();
+            for(var lock:timeLocks.getOrDefault(c,List.of())) {
+                var e=new Entry(c,teacher,lock.day(),lock.period(),false,true);
+                if(state.check(e)!=null){state.undo(mark);return false;}state.add(e);
+            }
+            int remaining=needs.get(c)-state.count.getOrDefault(c,0);
+            if(remaining<0){state.undo(mark);return false;}
+            var policy=policies.get(teacher);
+            if(policy.weekly()-state.load.getOrDefault(teacher,0)<remaining){state.undo(mark);return false;}
+            for(int i=0;i<remaining;i++) {
+                var opts=options(state,c,teacher);
+                if(opts.isEmpty()){state.undo(mark);return false;}
+                Collections.shuffle(opts,random);
+                Entry best=null;int cost=Integer.MAX_VALUE;
+                for(var e:opts) {
+                    int candidate=state.slotCost(e);
+                    if(candidate<cost){cost=candidate;best=e;}
+                }
+                state.add(best);
+            }
+            return true;
+        }
+        private List<Long> choices(State state,Course c,Random random) {
+            var eligible=new ArrayList<>(candidates.get(c));
+            if(state.assigned.containsKey(c))eligible.removeIf(t->!t.equals(state.assigned.get(c)));
+            Collections.shuffle(eligible,random);
+            if(balanceWeight>0)eligible.sort(Comparator.comparingDouble(t->(double)state.load.getOrDefault(t,0)/Math.max(1,capacities.get(t))));
+            return eligible;
+        }
         Map<String,Object> solve() {
             var initial=new State();
             var problems=new ArrayList<>(errors);
+            var reserved=new HashSet<Position>();
             for(var e:entries) if(e.locked()) {
                 String error=initial.check(e);
-                if(error==null) initial.add(e); else problems.add(error);
+                if(error==null){initial.add(e);reserved.add(new Position(e.course().classId(),e.day(),e.period()));}
+                else problems.add(error);
             }
+            for(var e:entries) if(e.timeLocked()&&!e.locked()) {
+                if(!needs.containsKey(e.course())||e.period()>=periods[e.day()]||
+                    !reserved.add(new Position(e.course().classId(),e.day(),e.period())))
+                    problems.add("قفل زمانی ناسازگار: "+label(e.course()));
+            }
+            for(var c:timeLocks.keySet())if(timeLocks.get(c).size()+initial.count.getOrDefault(c,0)>needs.getOrDefault(c,0))
+                problems.add("تعداد قفل‌های زمانی بیش از نصاب: "+label(c));
             if(!problems.isEmpty()) return Map.of("status","invalid","errors",problems);
-            // A bounded randomized constructive search chooses constrained courses first.
-            // Each candidate is complete before it is returned; exhaustion is not a proof of infeasibility.
-            long deadline=System.nanoTime()+TimeUnitSeconds.TEN;
+            long deadline=System.nanoTime()+seconds*1_000_000_000L;
             var random=new Random();
-            List<Entry> best=List.of();
-            for(int attempt=0;attempt<400 && System.nanoTime()<deadline&&!Thread.currentThread().isInterrupted();attempt++) {
+            List<Entry> best=List.of(); long bestScore=Long.MAX_VALUE;
+            boolean complete=false; int visited=0;
+            for(int attempt=0;attempt<24&&System.nanoTime()<deadline&&!Thread.currentThread().isInterrupted();attempt++){
                 var state=new State();initial.result.forEach(state::add);
                 var order=new ArrayList<>(needs.keySet());
+                order.removeIf(c->state.count.getOrDefault(c,0)==needs.get(c)&&!timeLocks.containsKey(c));
                 Collections.shuffle(order,random);
-                order.sort(Comparator.comparingDouble(c->(double)candidates.get(c).size()/needs.get(c)));
-                boolean failed=false;
-                for(var c:order) {
-                    if(System.nanoTime()>=deadline||Thread.currentThread().isInterrupted()) {failed=true;break;}
-                    int remaining=needs.get(c)-state.count.getOrDefault(c,0);
-                    if(remaining==0) continue;
-                    var eligible=new ArrayList<>(candidates.get(c));
-                    if(state.assigned.containsKey(c)) eligible.removeIf(t->!t.equals(state.assigned.get(c)));
-                    Collections.shuffle(eligible,random);
-                    eligible.sort(Comparator.comparingInt(t->state.load.getOrDefault(t,0)));
-                    Long chosen=null;
-                    for(long t:eligible) {
-                        var policy=policies.get(t);
-                        if(policy.weekly()-state.load.getOrDefault(t,0)<remaining) continue;
-                        var opts=options(state,c,t);
-                        int capacity=0;
-                        for(int d=0;d<6;d++) {
-                            final int day=d;
-                            capacity+=Math.min(policy.daily()-state.dayLoad.getOrDefault(new Position(t,d,0),0),
-                                (int)opts.stream().filter(e->e.day()==day).count());
-                        }
-                        if(capacity>=remaining) {chosen=t;break;}
+                order.sort(Comparator.comparingInt((Course c)->timeLocks.containsKey(c)?0:1)
+                    .thenComparingDouble(c->(double)candidates.get(c).size()/needs.get(c)));
+                int n=order.size(),depth=0,steps=0;
+                var frames=new ArrayList<List<Long>>();
+                int[] next=new int[n],marks=new int[n];
+                while(depth>=0&&steps++<Math.max(3000,n*20)&&System.nanoTime()<deadline&&!Thread.currentThread().isInterrupted()){
+                    if(depth==n){
+                        long score=state.score();
+                        if(!complete||score<bestScore){best=List.copyOf(state.result);bestScore=score;}
+                        complete=true;break;
                     }
-                    if(chosen==null) {failed=true;break;}
-                    for(int i=0;i<remaining;i++) {
-                        var opts=options(state,c,chosen);
-                        if(opts.isEmpty()) {failed=true;break;}
-                        Collections.shuffle(opts,random);
-                        int[] distribution=new int[6];
-                        for(var existing:state.result) if(existing.course().equals(c)) distribution[existing.day()]++;
-                        opts.sort(Comparator.comparingInt(e->distribution[e.day()]));
-                        state.add(opts.getFirst());
+                    if(!complete&&state.result.size()>best.size())best=List.copyOf(state.result);
+                    Course c=order.get(depth);
+                    if(frames.size()==depth) {
+                        var options=choices(state,c,random);
+                        var repeated=new ArrayList<Long>();
+                        for(long t:options){repeated.add(t);repeated.add(t);}
+                        frames.add(repeated);next[depth]=0;marks[depth]=state.result.size();
                     }
-                    if(failed) break;
+                    var options=frames.get(depth);
+                    if(next[depth]>=options.size()){
+                        frames.removeLast();depth--;
+                        if(depth>=0)state.undo(marks[depth]);
+                        continue;
+                    }
+                    long teacher=options.get(next[depth]++);visited++;
+                    if(place(state,c,teacher,random))depth++;
                 }
-                if(state.result.size()>best.size()) best=List.copyOf(state.result);
-                if(!failed) return Map.of("status","complete","entries",state.result.stream().map(Entry::json).toList());
+                if(complete&&(attempt>=2||System.nanoTime()+100_000_000L>=deadline))break;
             }
-            return Map.of("status","incomplete","entries",best.stream().map(Entry::json).toList(),
-                "message","در محدوده محاسبه برنامه کامل یافت نشد؛ محدودیت‌ها را بررسی کنید یا دوباره محاسبه کنید.");
+            if(complete)return Map.of("status","complete","entries",best.stream().map(Entry::json).toList(),"score",bestScore,"visited",visited);
+            return Map.of("status","incomplete","entries",best.stream().map(Entry::json).toList(),"visited",visited,
+                "message","در محدوده محاسبه برنامه کامل یافت نشد؛ این نتیجه به معنای اثبات ناممکن بودن نیست.");
         }
     }
-    private static final class TimeUnitSeconds {static final long TEN=10_000_000_000L;}
 }
