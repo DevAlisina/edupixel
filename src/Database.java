@@ -256,6 +256,7 @@ public final class Database {
             return null;
         });
         ensureGradeTriggers();
+        Timetable.init();
         Auth.init();
     }
 

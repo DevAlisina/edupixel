@@ -66,6 +66,7 @@ public class Main {
         server.createContext("/api/academic-years", ex -> handle(ex, Main::academicYears));
         server.createContext("/api/classes", ex -> handle(ex, Main::classes));
         server.createContext("/api/class-subjects", ex -> handle(ex, Main::classSubjects));
+        server.createContext("/api/timetables", ex -> handle(ex, Main::timetables));
         server.createContext("/api/students", ex -> handle(ex, Main::students));
         server.createContext("/api/enrollments", ex -> handle(ex, Main::enrollments));
         server.createContext("/api/grades", ex -> handle(ex, Main::grades));
@@ -771,6 +772,34 @@ public class Main {
             // Fractional values and numbers outside the SQLite integer range are invalid.
         }
         throw new IllegalArgumentException("ایام تعلیمی باید عدد صحیح نامنفی باشد.");
+    }
+
+    private static void timetables(HttpExchange ex) throws Exception {
+        if (!ACCOUNT.get().admin()) throw new Access.Denied();
+        String sub=subPath(ex,"/api/timetables");
+        if(sub==null || !sub.matches("/[0-9]+(?:/(validate|generate|status|cancel|publish))?")) {
+            notFound(ex); return;
+        }
+        String[] parts=sub.substring(1).split("/");
+        long year=parseParamLong(parts[0],"academic_year_id");
+        String action=parts.length==1?"":parts[1];
+        String method=ex.getRequestMethod();
+        if("GET".equals(method)) {
+            if(action.isEmpty()) sendJson(ex,200,Timetable.load(year));
+            else if(action.equals("status")) sendJson(ex,200,Timetable.status(year));
+            else methodNotAllowed(ex);
+            return;
+        }
+        if(!"POST".equals(method)) {methodNotAllowed(ex);return;}
+        if(action.equals("cancel")) {sendJson(ex,200,Timetable.cancel(year));return;}
+        var body=readJsonBody(ex);
+        var draft=Timetable.object(body.get("draft"));
+        switch(action) {
+            case "validate" -> sendJson(ex,200,Timetable.validate(year,draft));
+            case "generate" -> sendJson(ex,202,Timetable.generate(year,draft));
+            case "", "publish" -> sendJson(ex,200,Timetable.save(year,reqLong(body,"revision"),draft,action.equals("publish")));
+            default -> methodNotAllowed(ex);
+        }
     }
 
     // 5.5) دروس کلاس‌ها: /api/class-subjects | /api/class-subjects/{id} | /api/class-subjects/copy
@@ -2079,7 +2108,7 @@ public class Main {
         String asset = switch (path) {
             case "/" -> UiTemplates.asset();
             case "/index.html", "/classic.html" -> "index.html";
-            case "/modern.html", "/modern.css", "/modern.js", "/modern-data.js", "/modern-host.js", "/ui-template.js" -> path.substring(1);
+            case "/modern.html", "/modern.css", "/modern.js", "/modern-data.js", "/modern-host.js", "/modern-timetable.js", "/ui-matrix.js", "/ui-template.js" -> path.substring(1);
             case "/overlay-scrollbar.css", "/overlay-scrollbar.js", "/modern-scrollbars.js" -> path.substring(1);
             case "/login.html", "/login.js", "/theme.css", "/branding/edupixel.png", "/workspace.js", "/workspace.css", "/excel-import.js", "/excel-import.css", "/excel-import-worker.js", "/vendor/sheetjs-0.20.3.min.js", "/icons/hugeicons.svg" -> path.substring(1);
             case "/transcript/", "/transcript/index.html" -> "transcript/index.html";

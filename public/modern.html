@@ -211,6 +211,14 @@
     <p class="extended-workspace"><span id="extendedWorkspace" aria-live="polite"></span> <span>(در صورت تمایل به تغییر محیط کاری، از <a href="#home" id="workspaceHomeLink">صفحه خانه</a> اقدام کنید)</span></p>
     <div class="extended-groups" id="extendedActions"></div>
   </main>
+  <main class="ui-operation-page" id="timetable-page" aria-label="برنامه زمانی" hidden>
+    <div class="ui-operation-content ui-timetable-content" id="timetableContent"></div>
+  </main>
+  <dialog class="ui-modal ui-form-modal" id="timetableEditModal" aria-labelledby="timetableEditTitle">
+    <div class="ui-modal-toolbar"><h2 class="ui-modal-title" id="timetableEditTitle">ویرایش زنگ</h2><button type="button" data-modal-close aria-label="بستن" class="close" data-icon="close"></button></div>
+    <div class="ui-modal-content" id="timetableEditContent"></div>
+    <div class="ui-modal-actions"><button type="button" class="ui-button ui-button--primary" id="timetableEditApply">تأیید</button><button type="button" class="ui-button ui-button--secondary" id="timetableEditCancel">لغو</button></div>
+  </dialog>
   <main class="ui-operation-page" id="teachers-page" aria-label="اساتید" hidden>
     <p class="ui-operation-intro">برای تعیین کردن استاد یک مضمون در شقه و تعیین کردن نگران یک کلاس، باید اول استاد را در اینجا بسازید.</p>
     <div class="ui-operation-content">
@@ -428,6 +436,8 @@
   <script src="/ui-template.js"></script>
   <script src="/modern.js"></script>
   <script src="/modern-host.js"></script>
+  <script src="/ui-matrix.js"></script>
+  <script src="/modern-timetable.js"></script>
   <script src="/modern-data.js"></script>
   <script src="/overlay-scrollbar.js"></script>
   <script src="/modern-scrollbars.js"></script>

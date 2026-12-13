@@ -140,7 +140,7 @@
     };
     const workflowGroups = [
       workflow.slice(0, 2),
-      workflow.slice(2, 6),
+      [...workflow.slice(2, 6), ['timetable','برنامه زمانی','calendar']],
       workflow.slice(6, 10),
       workflow.slice(10, 11),
       workflow.slice(11)
@@ -173,7 +173,7 @@
     };
     Guide.render(byId('classSetupGuide'), setupSteps, 'تبریک! شما کلاس‌های خود را موفقانه ساختید! :)');
     Guide.render(byId('studentSetupGuide'), studentSetupSteps, 'تبریک! شما موفقانه دانش‌آموز ساختید و اطلاعات کامل آن را مدیریت کردید!');
-    byId('classActions').innerHTML = List.renderRows(setupSteps.map(step => step.destination === 'class-records' ? ['class-records','کلاس‌ها','school'] : step.action), 'actions');
+    byId('classActions').innerHTML = List.renderRows([...setupSteps.map(step => step.destination === 'class-records' ? ['class-records','کلاس‌ها','school'] : step.action), ['timetable','برنامه زمانی','calendar']], 'actions');
     byId('studentActions').innerHTML = List.renderRows(studentSetupSteps.slice(1).map(step => step.destination === 'student-records' ? ['student-records','اطلاعات هویتی دانش‌آموزان','people'] : step.destination === 'enrollments' ? ['enrollments','ثبت‌نام‌ها','register'] : step.action), 'actions');
     const pageHelp = new Map();
     for (const main of document.querySelectorAll('main')) {
@@ -2250,6 +2250,7 @@
     }
 
     const pages = {
+      timetable: {element:byId('timetable-page'),title:'برنامه زمانی | ادوپیکسل',hash:'#timetable',parent:'classes',breadcrumb:'برنامه زمانی'},
       help: {element:byId('help-page'), title:'راهنما | ادوپیکسل',hash:'#help',parent:'dashboard',breadcrumb:'راهنما'},
       'excel-import': {element:byId('excel-import-page'),title:'ورود اطلاعات از اکسل | ادوپیکسل',hash:'#excel-import'},
       users: {element:byId('users-page'), title:'کاربران | ادوپیکسل',hash:'#users',parent:'dashboard',breadcrumb:'کاربران',addLabel:'افزودن کاربر',add:trigger=>openUser(null,trigger)},
@@ -2387,6 +2388,7 @@
       if(destination==='academic-years')academicYearTable.render();
       if(destination==='subjects')subjectTable.render();
       if (destination === 'class-subjects') classSubjectAssignments.render();
+      if (destination === 'timetable') openTimetable();
       EditableTable.updateLayouts();
       const activeGrid = pages[destination].element.classList.contains('ui-grid-page');
       document.body.classList.toggle('grid-view', activeGrid);
@@ -2451,7 +2453,7 @@
         navigate('class-records');
         return;
       }
-      if (['teachers', 'academic-years', 'subjects', 'class-subjects','class-records','student-records'].includes(id)) {
+      if (['teachers', 'academic-years', 'subjects', 'class-subjects','class-records','student-records','timetable'].includes(id)) {
         navigate(id);
         return;
       }
