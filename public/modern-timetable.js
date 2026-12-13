@@ -19,7 +19,7 @@ function timetableField(label,type,value,change,min,max){
   if(type==='number')input.step=1;
   l.append(input);f.append(l);
   input.addEventListener('change',()=>{
-    if(!input.validity.valid||input.value===''){input.value=value;return;}
+    if(!input.validity.valid||(type==='number'&&input.value==='')){input.value=value;return;}
     change(type==='number'?Number(input.value):input.value);
   });return f;
 }
@@ -86,8 +86,8 @@ function scheduleTimetableValidation(){
   },180);
 }
 async function openTimetable(){
-  if(timetableState){renderTimetable();return;}
-  const year=Number(academicYearTable.rows[0]?.id);
+  if(timetableState){renderTimetable();scheduleTimetableValidation();return;}
+  const year=Number(workspaceYear.value||academicYearTable.rows[0]?.id);
   if(!year){byId('timetableContent').textContent='ابتدا سال تحصیلی را ایجاد کنید.';return;}
   await loadTimetable(year);
 }
@@ -314,20 +314,21 @@ function updateTimetableStatus(){
   const theoretical=s.draft.periods.map(n=>n*teacherTable.rows.length);
   summary.textContent='اساتید: '+timetableNumber(teacherTable.rows.length)+' | صنف‌ها: '+timetableNumber(classes.length)+' | ظرفیت نظری روزانه (یک نوبت): '+theoretical.map(timetableNumber).join('، ')+
     (v?'\nظرفیت مؤثر روزانه: '+v.daily_capacity.map(timetableNumber).join('، ')+' | ظرفیت مؤثر هفتگی: '+timetableNumber(v.capacity)+' | نیاز هفتگی: '+timetableNumber(v.demand)+' | زنگ‌های تنظیم‌شده: '+timetableNumber(v.scheduled):'');
-  const messages=[s.notice,s.error];
-  if(v){messages.push(...v.errors);if(v.missing.length)messages.push('زنگ‌های باقی‌مانده: '+timetableNumber(v.missing.reduce((n,x)=>n+x.hours,0)));if(v.capacity<v.demand)messages.push('ظرفیت هفتگی اساتید از نیاز درسی کمتر است.');if(v.valid)messages.push('تمام محدودیت‌های سخت رعایت شده‌اند.');}
+  const messages=[s.notice,s.error,s.published?'یک نسخه تأییدشده برای این سال وجود دارد.':''];
+  if(v){messages.push(...v.errors);if(v.missing.length)messages.push('زنگ‌های باقی‌مانده: '+timetableNumber(v.missing.reduce((n,x)=>n+x.hours,0)));if(v.capacity<v.demand)messages.push('ظرفیت هفتگی اساتید از نیاز درسی کمتر است.');if(v.removable_connections)messages.push('اتصال‌های خارج از نصاب و بدون نمره که هنگام تأیید حذف می‌شوند: '+timetableNumber(v.removable_connections));if(v.valid)messages.push('تمام محدودیت‌های سخت رعایت شده‌اند.');}
   else if(!s.error)messages.push('در حال بررسی محدودیت‌ها…');
   status.textContent=messages.filter(Boolean).join('\n');
   byId('timetablePublish').disabled=s.busy||!v?.valid;
   byId('timetableSave').disabled=s.busy;
   byId('timetableGenerate').disabled=s.busy;
-  byId('timetableCancel').hidden=!s.busy;
+  byId('timetableCancel').hidden=!s.busy||!!s.saving;
 }
 async function saveTimetable(publish){
   const s=timetableState;if(s.busy)return;
   if(publish&&!s.validation?.valid)return;
-  if(publish&&!confirm('برنامه زمانی و تخصیص اساتید برای این سال تحصیلی اعمال شود؟'))return;
+  if(publish&&!confirm('برنامه زمانی و تخصیص اساتید برای این سال تحصیلی اعمال شود؟'+(s.validation.removable_connections?' '+timetableNumber(s.validation.removable_connections)+' اتصال خارج از نصاب و بدون نمره حذف می‌شود.':'')))return;
   const version=s.version;
+  s.busy=true;s.saving=true;updateTimetableStatus();
   try{
     const r=await ttApi(s,publish?'publish':'','POST',{draft:s.draft,revision:s.revision});
     if(s!==timetableState)return;
@@ -336,6 +337,7 @@ async function saveTimetable(publish){
     if(publish)await reloadModernData();
     updateTimetableStatus();
   }catch(e){toast(e.message);scheduleTimetableValidation();}
+  finally{if(s===timetableState){s.busy=false;s.saving=false;updateTimetableStatus();}}
 }
 async function generateTimetable(){
   const s=timetableState;if(s.busy)return;

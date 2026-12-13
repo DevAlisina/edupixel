@@ -71,24 +71,50 @@ final class Timetable {
         var subjects=Database.queryList(conn,"SELECT id,name FROM subjects ORDER BY id");
         return new TimetableSolver.Problem(draft,classes,teachers,subjects);
     }
+    private static List<Map<String,Object>> obsolete(Connection conn,long year,TimetableSolver.Problem p) throws SQLException {
+        return Database.queryList(conn,"""
+            SELECT cs.id,cs.class_id,cs.subject_id,
+              EXISTS(SELECT 1 FROM grades g WHERE g.class_subject_id=cs.id) AS has_grades
+            FROM class_subjects cs JOIN classes c ON c.id=cs.class_id
+            WHERE c.academic_year_id=?
+            """,year).stream().filter(r->!p.needs.containsKey(new TimetableSolver.Course(id(r,"class_id"),id(r,"subject_id")))).toList();
+    }
+    private static Map<String,Object> validation(Connection conn,long year,TimetableSolver.Problem p) throws SQLException {
+        var result=new LinkedHashMap<>(p.validate(false));
+        var obsolete=obsolete(conn,year,p);
+        var errors=new ArrayList<String>();
+        for(Object error:list(result.get("errors"))) errors.add(string(error));
+        int removable=0;
+        for(var row:obsolete) {
+            if(number(row.get("has_grades"))!=0) errors.add("مضمون دارای نمرات ثبت‌شده خارج از نصاب است: "+
+                p.label(new TimetableSolver.Course(id(row,"class_id"),id(row,"subject_id"))));
+            else removable++;
+        }
+        result.put("errors",errors);
+        result.put("valid",errors.isEmpty()&&list(result.get("missing")).isEmpty());
+        result.put("removable_connections",removable);
+        return result;
+    }
     static Map<String,Object> validate(long year,Map<String,Object> draft) throws SQLException {
-        try(Connection conn=Database.connect()) {return problem(conn,year,draft).validate(false);}
+        try(Connection conn=Database.connect()) {return validation(conn,year,problem(conn,year,draft));}
     }
     static Map<String,Object> save(long year,long revision,Map<String,Object> draft,boolean publish) throws SQLException {
         return Database.writeTransaction(conn -> {
             var old=stored(conn,year);
             if(number(old.get("revision"))!=revision) throw new IllegalArgumentException("پیش‌نویس تغییر کرده است؛ صفحه را دوباره بارگذاری کنید.");
             var p=problem(conn,year,draft);
-            var validation=p.validate(publish);
+            var validation=validation(conn,year,p);
             if(publish && !Boolean.TRUE.equals(validation.get("valid")))
                 throw new IllegalArgumentException("برنامه با محدودیت‌های درسی سازگار نیست.");
             if(publish) {
-                // Existing subject identities and their grade records remain intact.
-                for(var e:p.entries) Database.execute(conn,"""
+                for(var row:obsolete(conn,year,p)) Database.execute(conn,"DELETE FROM class_subjects WHERE id=?",id(row,"id"));
+                var assignments=new LinkedHashMap<TimetableSolver.Course,Long>();
+                for(var e:p.entries) assignments.put(e.course(),e.teacher());
+                for(var e:assignments.entrySet()) Database.execute(conn,"""
                     INSERT INTO class_subjects(class_id,subject_id,teacher_id) VALUES(?,?,?)
                     ON CONFLICT(class_id,subject_id) DO UPDATE SET teacher_id=excluded.teacher_id,
                     updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-                    """,e.course().classId(),e.course().subjectId(),e.teacher());
+                    """,e.getKey().classId(),e.getKey().subjectId(),e.getValue());
             }
             String json=MiniJson.stringify(draft);
             Database.execute(conn,"""
@@ -116,6 +142,10 @@ final class Timetable {
             }
         });
         return job.result;
+    }
+    static synchronized void reset() {
+        for(var job:jobs.values()) if(job.future!=null) job.future.cancel(true);
+        jobs.clear();
     }
     static synchronized Map<String,Object> status(long year) {
         var job=jobs.get(year);

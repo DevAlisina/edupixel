@@ -2370,6 +2370,7 @@
       if (userDeleteModal.open) userDeleteModal.close();
       if (avatarPicker.modal.open) avatarPicker.modal.close();
       if (userEditModal.open) userEditModal.close();
+      if (timetableModal.open) timetableModal.close();
       prepareSettingsPage(destination);
       prepareAcademicPage(destination);
       Object.entries(pages).forEach(([id, page]) => {

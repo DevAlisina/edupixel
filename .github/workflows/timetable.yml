@@ -1,0 +1,42 @@
+name: Timetable validation
+on:
+  push:
+    branches: [experimental]
+    paths:
+      - 'src/**'
+      - 'public/modern*'
+      - 'public/ui-matrix.js'
+      - 'tests/LifecycleTest.java'
+      - '.github/workflows/timetable.yml'
+  pull_request:
+    paths:
+      - 'src/Timetable*.java'
+      - 'public/modern-timetable.js'
+      - 'public/ui-matrix.js'
+      - 'tests/LifecycleTest.java'
+permissions:
+  contents: read
+jobs:
+  timetable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Restore dependencies
+        run: bash scripts/restore-dependencies.sh
+      - name: Compile server and lifecycle tests
+        run: |
+          mkdir -p build/classes
+          javac --release 21 -encoding UTF-8 -cp 'lib/*' -d build/classes src/*.java tests/LifecycleTest.java
+      - name: Verify JavaScript
+        run: |
+          node --check public/modern.js
+          node --check public/modern-data.js
+          node --check public/ui-matrix.js
+          node --check public/modern-timetable.js
+      - name: Verify database and scheduling lifecycle
+        run: java -cp 'build/classes:lib/*' LifecycleTest

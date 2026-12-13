@@ -198,7 +198,7 @@ final class TimetableSolver {
             // A bounded randomized constructive search chooses constrained courses first.
             // Each candidate is complete before it is returned; exhaustion is not a proof of infeasibility.
             long deadline=System.nanoTime()+TimeUnitSeconds.TEN;
-            var random=new Random(0x454455L);
+            var random=new Random();
             List<Entry> best=List.of();
             for(int attempt=0;attempt<400 && System.nanoTime()<deadline&&!Thread.currentThread().isInterrupted();attempt++) {
                 var state=new State();initial.result.forEach(state::add);
@@ -207,6 +207,7 @@ final class TimetableSolver {
                 order.sort(Comparator.comparingDouble(c->(double)candidates.get(c).size()/needs.get(c)));
                 boolean failed=false;
                 for(var c:order) {
+                    if(System.nanoTime()>=deadline||Thread.currentThread().isInterrupted()) {failed=true;break;}
                     int remaining=needs.get(c)-state.count.getOrDefault(c,0);
                     if(remaining==0) continue;
                     var eligible=new ArrayList<>(candidates.get(c));
@@ -231,8 +232,9 @@ final class TimetableSolver {
                         var opts=options(state,c,chosen);
                         if(opts.isEmpty()) {failed=true;break;}
                         Collections.shuffle(opts,random);
-                        opts.sort(Comparator.comparingLong(e->state.result.stream()
-                            .filter(x->x.course().equals(c)&&x.day()==e.day()).count()));
+                        int[] distribution=new int[6];
+                        for(var existing:state.result) if(existing.course().equals(c)) distribution[existing.day()]++;
+                        opts.sort(Comparator.comparingInt(e->distribution[e.day()]));
                         state.add(opts.getFirst());
                     }
                     if(failed) break;

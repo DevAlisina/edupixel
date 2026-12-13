@@ -97,6 +97,7 @@ public class Main {
         }
         mdns.close();
         mdns = TechnicalSettings.MdnsPublication.disabled();
+        Timetable.reset();
         Auth.reset();
         activeServer = null;
         executor = null;

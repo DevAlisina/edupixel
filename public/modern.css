@@ -671,9 +671,9 @@ body.grid-view.grid-toolbar-view > main.ui-grid-page:not([hidden]) {
     .profile-trigger, .profile-avatar { overflow: hidden; padding: 0; }
     .ui-avatar-modal { height: auto; max-height: var(--modal-max-height); }
 
-.ui-matrix-scroll { overflow:auto; max-height:65vh; border:1px solid var(--table-line); }
+.ui-matrix-scroll { overflow:auto; max-height:65vh; border:1px solid var(--table-border); }
 .ui-matrix { width:max-content; min-width:100%; border-collapse:separate; border-spacing:0; }
-.ui-matrix th,.ui-matrix td { border-block-end:1px solid var(--table-line); border-inline-end:1px solid var(--table-line); padding:calc(var(--ui-scale) * 6px); text-align:center; min-width:calc(var(--ui-scale) * 66px); }
+.ui-matrix th,.ui-matrix td { border-block-end:1px solid var(--table-border); border-inline-end:1px solid var(--table-border); padding:calc(var(--ui-scale) * 6px); text-align:center; min-width:calc(var(--ui-scale) * 66px); }
 .ui-matrix th { background:var(--surface-subtle); font-weight:650; }
 .ui-matrix thead th { position:sticky; top:0; z-index:2; height:calc(var(--ui-scale) * 36px); }
 .ui-matrix thead tr:nth-child(2) th { top:calc(var(--ui-scale) * 36px); }

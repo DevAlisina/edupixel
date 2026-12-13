@@ -2,6 +2,47 @@ import java.nio.file.*;
 import java.net.*;
 import java.net.http.*;
 public class LifecycleTest {
+    private static void testTimetable() throws Exception {
+        Database.execute("INSERT INTO academic_years(id,name,start_date,end_date) VALUES (999,'Timetable','2026-03-21','2026-12-20')");
+        Database.execute("INSERT INTO classes(id,name,grade_level,section_group,academic_year_id) VALUES (901,'A','9','A',999),(902,'B','10','B',999)");
+        Database.execute("INSERT INTO subjects(id,name) VALUES (901,'Timetable mathematics')");
+        Database.execute("INSERT INTO teachers(id,full_name) VALUES (901,'Teacher A'),(902,'Teacher B')");
+        var draft=new java.util.LinkedHashMap<>(Timetable.empty());
+        draft.put("periods",java.util.List.of(2,0,0,0,0,0));
+        draft.put("curriculum",java.util.List.of(
+            java.util.Map.of("grade","9","subject_id",901,"hours",2),
+            java.util.Map.of("grade","10","subject_id",901,"hours",2)));
+        draft.put("qualifications",java.util.List.of(
+            java.util.Map.of("grade","9","subject_id",901,"teacher_id",901),
+            java.util.Map.of("grade","10","subject_id",901,"teacher_id",902)));
+        var locked=java.util.Map.of("class_id",901,"subject_id",901,"teacher_id",901,"day",0,"period",0,"locked",true);
+        draft.put("entries",java.util.List.of(locked));
+        if(Boolean.TRUE.equals(Timetable.validate(999,draft).get("valid")))throw new AssertionError("Partial timetable accepted");
+        Timetable.generate(999,draft);
+        java.util.Map<String,Object> result;
+        long deadline=System.nanoTime()+15_000_000_000L;
+        do {Thread.sleep(20);result=Timetable.status(999);}while("running".equals(result.get("status"))&&System.nanoTime()<deadline);
+        if(!"complete".equals(result.get("status")))throw new AssertionError(result);
+        draft.put("entries",result.get("entries"));
+        if(!Boolean.TRUE.equals(Timetable.validate(999,draft).get("valid")))throw new AssertionError("Generated timetable invalid");
+        var entries=Timetable.rows(result.get("entries"));
+        if(entries.stream().noneMatch(e->Boolean.TRUE.equals(e.get("locked"))&&Timetable.id(e,"class_id")==901&&Timetable.id(e,"period")==0))
+            throw new AssertionError("Locked lesson changed");
+        Database.execute("INSERT INTO class_subjects(id,class_id,subject_id) VALUES (901,901,901)");
+        var saved=Timetable.save(999,0,draft,true);
+        if(Timetable.number(saved.get("revision"))!=1||saved.get("published")==null)throw new AssertionError(saved);
+        if(Timetable.id(Database.queryOne("SELECT * FROM class_subjects WHERE id=901"),"teacher_id")!=901)
+            throw new AssertionError("Existing assignment identity changed");
+        try{Timetable.save(999,0,draft,true);throw new AssertionError("Stale revision accepted");}
+        catch(IllegalArgumentException expected){}
+        draft.put("qualifications",java.util.List.of());
+        if(Boolean.TRUE.equals(Timetable.validate(999,draft).get("valid")))throw new AssertionError("Unqualified teacher accepted");
+        try{Timetable.save(999,1,draft,true);throw new AssertionError("Invalid timetable published");}
+        catch(IllegalArgumentException expected){}
+        if(Timetable.number(Timetable.load(999).get("revision"))!=1)throw new AssertionError("Invalid publication changed revision");
+        System.out.println("Timetable scheduling and publication passed");
+    }
+
     public static void main(String[] args) throws Exception {
         Path root = Files.createTempDirectory("edupixel-test-");
         try {
@@ -37,6 +78,7 @@ public class LifecycleTest {
                     Database.execute("UPDATE enrollments SET term1_status='REGISTERED' WHERE id=1");
                     testGradeBatch(port, client);
                     testReportTerms();
+                    testTimetable();
                 }
                 try { Main.start(root.toString(), "public", 0); throw new AssertionError(); } catch (IllegalStateException expected) {}
                 Main.stop(); Main.stop();
