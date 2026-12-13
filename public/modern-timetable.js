@@ -60,7 +60,7 @@ function ttNeed(classId,subjectId){return timetableState.draft.curriculum.find(r
 function ttQualified(classId,subjectId,teacherId){
   const s=timetableState,p=ttPolicy(teacherId),c=ttClass(classId);
   return s.draft.qualifications.some(q=>q.teacher_id===teacherId&&q.subject_id===subjectId&&q.grade===String(c?.grade))
-    &&(!p?.classes?.length||p.classes.includes(classId))
+    &&(!(p?.restrict_classes||p?.classes?.length)||p.classes.includes(classId))
     &&!s.draft.assignments.some(a=>a.class_id===classId&&a.subject_id===subjectId&&a.teacher_id!==teacherId);
 }
 function ttApi(s,action='',method='GET',body){return modernApi('/api/timetables/'+s.year+(action?'/'+action:''),method,body);}
@@ -86,7 +86,7 @@ function scheduleTimetableValidation(){
   },180);
 }
 async function openTimetable(){
-  if(timetableState){renderTimetable();scheduleTimetableValidation();return;}
+  if(timetableState){if(timetableState.personal){await loadTimetable(timetableState.year);return;}renderTimetable();scheduleTimetableValidation();return;}
   const year=Number(workspaceYear.value||academicYearTable.rows[0]?.id);
   if(!year){byId('timetableContent').textContent='ابتدا سال تحصیلی را ایجاد کنید.';return;}
   await loadTimetable(year);
@@ -96,9 +96,15 @@ async function loadTimetable(year){
   timetableDestroy(timetableSelects);
   byId('timetableContent').textContent='در حال بارگذاری…';
   try{
+    if(!modernAccount.is_admin){
+      const data=await ttApi({year},'personal');
+      if(token!==timetableLoadToken)return;
+      timetableState={year,personal:true,data};
+      renderPersonalTimetable();return;
+    }
     const r=await ttApi({year});
     if(token!==timetableLoadToken)return;
-    timetableState={year,revision:r.revision,draft:r.draft,published:r.published,view:'settings',classId:null,teacherId:null,
+    timetableState={year,revision:r.revision,draft:r.draft,published:r.published,publishedStale:r.published_stale,view:'settings',classId:null,teacherId:null,
       version:0,dirty:false,busy:false,validation:null,error:'',notice:''};
     renderTimetable();scheduleTimetableValidation();
   }catch(e){if(token===timetableLoadToken)byId('timetableContent').textContent=e.message;}
@@ -121,12 +127,13 @@ function renderTimetable(){
   }));
   const summary=timetableElement('p',null,'ui-timetable-status');summary.id='timetableSummary';root.append(summary);
   const navigation=timetableElement('div',null,'ui-list ui-list--actions');
-  for(const [key,title,iconName] of [['settings','تنظیمات و نصاب درسی','settings'],['teachers','صلاحیت و ظرفیت اساتید','teacher'],['classes','برنامه صنف‌ها','school'],['staff','برنامه اساتید','calendar']]){
+  for(const [key,title,iconName] of [['settings','تنظیمات و نصاب درسی','settings'],['teachers','صلاحیت و ظرفیت اساتید','teacher'],['classes','برنامه صنف‌ها','school'],['staff','برنامه اساتید','calendar'],...(s.published?[['published','برنامه تأییدشده','calendar']]:[])]){
     navigation.append(List.createAction({label:title,symbol:iconName,checked:s.view===key,onClick:()=>{s.view=key;renderTimetable();}}));
   }
   root.append(navigation);
   const workspace=timetableElement('section');root.append(workspace);
-  if(s.view==='settings')renderTimetableSettings(workspace);
+  if(s.view==='published')renderPublishedTimetable(workspace);
+  else if(s.view==='settings')renderTimetableSettings(workspace);
   else if(s.view==='teachers')renderTimetableTeachers(workspace);
   else renderTimetableGrid(workspace,s.view==='staff');
   const status=timetableElement('p',null,'ui-timetable-status');status.id='timetableStatus';status.setAttribute('aria-live','polite');root.append(status);
@@ -136,6 +143,7 @@ function renderTimetable(){
   const cancel=timetableButton('لغو محاسبه',async()=>{try{await ttApi(s,'cancel','POST',{});}catch(e){toast(e.message);}});cancel.id='timetableCancel';
   const publish=timetableButton('تأیید و اعمال برنامه',()=>saveTimetable(true),true);publish.id='timetablePublish';
   buttons.append(save,generate,cancel,publish);root.append(buttons);
+  if(s.view==='published')buttons.hidden=true;
   updateIcons();updateTimetableStatus();
 }
 function renderTimetableSettings(root){
@@ -144,6 +152,12 @@ function renderTimetableSettings(root){
   const fields=timetableElement('div',null,'ui-timetable-settings');
   d.periods.forEach((p,i)=>fields.append(timetableField(timetableDays[i],'number',p,n=>{d.periods[i]=n;ttChanged(true);},0,16)));
   time.append(fields);
+  const preference=ttSection(root,'ترجیحات نرم حل‌گر');
+  const preferences=d.preferences??={gaps:3,spread:5,balance:2,seconds:10};
+  const weights=timetableElement('div',null,'ui-timetable-settings');
+  for(const [key,label,max,min] of [['gaps','کاهش فاصله زنگ‌های استاد',10,0],['spread','توزیع مضمون در هفته',10,0],['balance','تعادل بار تدریس',10,0],['seconds','زمان محاسبه (ثانیه)',30,1]])
+    weights.append(timetableField(label,'number',preferences[key],v=>{preferences[key]=v;ttChanged();},min,max));
+  preference.append(weights,timetableElement('p','وزن صفر به معنای نادیده گرفتن ترجیح است؛ محدودیت‌های سخت همواره الزامی هستند.'));
   const shifts=[...new Set(classes.map(c=>String(c.shift??'')))];
   if(shifts.length>1){
     const shiftSection=ttSection(root,'نوبت‌های آموزشی');
@@ -188,10 +202,13 @@ function renderTimetableTeachers(root){
       });return input;
     }}));
   const restrictions=ttSection(root,'صنف‌های مجاز');
-  restrictions.append(timetableElement('p','اگر هیچ صنفی انتخاب نشده باشد، تمام صنف‌های دارای صلاحیت مجاز هستند.'));
+  restrictions.append(timetableCheckbox('محدود به صنف‌های انتخاب‌شده',!!(p.restrict_classes||p.classes.length),checked=>{
+    const policy=ttEnsurePolicy(id);policy.restrict_classes=checked;if(!checked)policy.classes=[];ttChanged(true);
+  }));
+  restrictions.append(timetableElement('p','با فعال کردن محدودیت، تنها صنف‌های انتخاب‌شده مجاز هستند.'));
   const list=timetableElement('div',null,'ui-list ui-list--actions');
   for(const c of classes)list.append(List.createAction({label:c.name,symbol:'school',checked:p.classes.includes(c.id),onClick:()=>{
-    const target=ttEnsurePolicy(id);target.classes=target.classes.includes(c.id)?target.classes.filter(v=>v!==c.id):[...target.classes,c.id];ttChanged(true);
+    const target=ttEnsurePolicy(id);target.restrict_classes=true;target.classes=target.classes.includes(c.id)?target.classes.filter(v=>v!==c.id):[...target.classes,c.id];ttChanged(true);
   }}));restrictions.append(list);
   const availability=ttSection(root,'زمان عدم حضور استاد');
   const max=Math.max(...d.periods.map(n=>n+Math.max(0,...classes.map(c=>ttOffset(c)))));
@@ -205,7 +222,7 @@ function renderTimetableTeachers(root){
 }
 function ttCell(entry,primary,secondary,action){
   const b=timetableElement('button',null,'ui-matrix-cell');b.type='button';b.disabled=timetableState.busy;
-  if(entry){b.append(timetableElement('span',primary),timetableElement('small',secondary));b.setAttribute('aria-pressed',String(!!entry.locked));if(entry.locked)b.append(timetableElement('small','قفل'));}
+  if(entry){b.append(timetableElement('span',primary),timetableElement('small',secondary));b.setAttribute('aria-pressed',String(!!entry.locked));if(entry.locked||entry.time_locked)b.append(timetableElement('small',entry.locked?'قفل کامل':'قفل زمان'));}
   else b.textContent='—';
   b.addEventListener('click',()=>action(b));return b;
 }
@@ -243,7 +260,7 @@ function editTimetableCell(classId,day,period,trigger,fixedTeacher=null){
   const content=byId('timetableEditContent'),apply=byId('timetableEditApply'),cancel=byId('timetableEditCancel');
   const original=classId!=null?ttAt(classId,day,period):null;
   let selectedClass=classId,subject=original?.subject_id??null,teacher=original?.teacher_id??fixedTeacher,
-    locked=!!original?.locked,assignmentLocked=!!(original&&s.draft.assignments.some(a=>ttCourse(a,original))),
+    locked=!!original?.locked,timeLocked=!!original?.time_locked,assignmentLocked=!!(original&&s.draft.assignments.some(a=>ttCourse(a,original))),
     targetDay=day,targetPeriod=period,remove=false,proposed=null,sequence=0;
   let status;
   const localPeriod=()=>fixedTeacher!=null?period-ttOffset(ttClass(selectedClass)):targetPeriod;
@@ -252,16 +269,17 @@ function editTimetableCell(classId,day,period,trigger,fixedTeacher=null){
     const draft=ttClone(s.draft);
     if(original){
       const current=draft.entries.find(e=>e.class_id===original.class_id&&e.day===original.day&&e.period===original.period);
-      if(current?.locked&&(remove||targetDay!==day||targetPeriod!==period||subject!==original.subject_id||teacher!==original.teacher_id))
+      if(current?.locked&&locked&&(remove||targetDay!==day||targetPeriod!==period||subject!==original.subject_id||teacher!==original.teacher_id))
         throw Error('ابتدا قفل زنگ را باز کنید.');
+      if(current?.time_locked&&timeLocked&&(remove||targetDay!==day||targetPeriod!==period||subject!==original.subject_id))throw Error('ابتدا قفل زمان را باز کنید.');
       draft.entries=draft.entries.filter(e=>!(e.class_id===original.class_id&&e.day===original.day&&e.period===original.period));
     }
     if(remove)return draft;
     if(selectedClass==null||subject==null||teacher==null)throw Error('صنف، مضمون و استاد را تعیین کنید.');
-    const e={class_id:selectedClass,subject_id:subject,teacher_id:teacher,day:targetDay,period:localPeriod(),locked};
+    const e={class_id:selectedClass,subject_id:subject,teacher_id:teacher,day:targetDay,period:localPeriod(),locked,time_locked:timeLocked};
     const existing=draft.entries.find(x=>x.class_id===e.class_id&&x.day===e.day&&x.period===e.period);
     if(existing){
-      if(!original||existing.locked)throw Error('زنگ مقصد اشغال یا قفل شده است.');
+      if(!original||existing.locked||existing.time_locked)throw Error('زنگ مقصد اشغال یا قفل شده است.');
       existing.day=original.day;existing.period=original.period;
     }
     for(const row of draft.entries.filter(x=>ttCourse(x,e))){
@@ -279,8 +297,10 @@ function editTimetableCell(classId,day,period,trigger,fixedTeacher=null){
       status.textContent='در حال اعتبارسنجی…';
       const result=await ttApi(s,'validate','POST',{draft});
       if(token!==sequence)return;
-      const old=s.validation?.errors??[];
-      const newErrors=result.errors.filter(e=>!old.includes(e));
+      const baseline=s.validation??await ttApi(s,'validate','POST',{draft:s.draft});
+      if(token!==sequence)return;
+      const old=[...baseline.errors];
+      const newErrors=result.errors.filter(e=>{const index=old.indexOf(e);if(index<0)return true;old.splice(index,1);return false;});
       status.textContent=newErrors.length?newErrors.join('\n'):'تغییر قابل اعمال است. زنگ‌های باقی‌مانده: '+timetableNumber(result.missing.reduce((n,x)=>n+x.hours,0));
       if(!newErrors.length){proposed=draft;apply.disabled=false;}
     }catch(e){if(token===sequence)status.textContent=e.message;}
@@ -299,6 +319,7 @@ function editTimetableCell(classId,day,period,trigger,fixedTeacher=null){
         timetableSelect('زنگ مقصد',Array.from({length:s.draft.periods[targetDay]},(_,value)=>({value,label:'زنگ '+timetableNumber(value+1)})),targetPeriod,v=>{targetPeriod=Number(v);validate();},true));
     }
     content.append(timetableCheckbox('قفل کامل زنگ',locked,v=>{locked=v;validate();}),
+      timetableCheckbox('قفل زمان مستقل از استاد',timeLocked,v=>{timeLocked=v;validate();}),
       timetableCheckbox('قفل تخصیص استاد به مضمون صنف',assignmentLocked,v=>{assignmentLocked=v;validate();}));
     if(original)content.append(timetableCheckbox('حذف زنگ',remove,v=>{remove=v;validate();}));
     status=timetableElement('p',null,'ui-timetable-status');status.setAttribute('aria-live','polite');content.append(status);
@@ -314,10 +335,18 @@ function updateTimetableStatus(){
   const theoretical=s.draft.periods.map(n=>n*teacherTable.rows.length);
   summary.textContent='اساتید: '+timetableNumber(teacherTable.rows.length)+' | صنف‌ها: '+timetableNumber(classes.length)+' | ظرفیت نظری روزانه (یک نوبت): '+theoretical.map(timetableNumber).join('، ')+
     (v?'\nظرفیت مؤثر روزانه: '+v.daily_capacity.map(timetableNumber).join('، ')+' | ظرفیت مؤثر هفتگی: '+timetableNumber(v.capacity)+' | نیاز هفتگی: '+timetableNumber(v.demand)+' | زنگ‌های تنظیم‌شده: '+timetableNumber(v.scheduled):'');
-  const messages=[s.notice,s.error,s.published?'یک نسخه تأییدشده برای این سال وجود دارد.':''];
+  const messages=[s.notice,s.error,s.published?(s.publishedStale?'برنامه تأییدشده با اطلاعات عملیاتی فعلی ناسازگار است؛ دوباره تنظیم و تأیید کنید.':'یک نسخه تأییدشده برای این سال وجود دارد.'):''];
   if(v){messages.push(...v.errors);if(v.missing.length)messages.push('زنگ‌های باقی‌مانده: '+timetableNumber(v.missing.reduce((n,x)=>n+x.hours,0)));if(v.capacity<v.demand)messages.push('ظرفیت هفتگی اساتید از نیاز درسی کمتر است.');if(v.removable_connections)messages.push('اتصال‌های خارج از نصاب و بدون نمره که هنگام تأیید حذف می‌شوند: '+timetableNumber(v.removable_connections));if(v.valid)messages.push('تمام محدودیت‌های سخت رعایت شده‌اند.');}
   else if(!s.error)messages.push('در حال بررسی محدودیت‌ها…');
   status.textContent=messages.filter(Boolean).join('\n');
+  byId('timetableChanges')?.remove();
+  if(v?.changes?.length){
+    const changes=document.createElement('details');changes.id='timetableChanges';
+    changes.append(timetableElement('summary','تغییرات اتصال‌های تدریس ('+timetableNumber(v.changes.length)+')'));
+    changes.append(MatrixTable.render({label:'صنف — مضمون',columns:[{key:'before',label:'استاد فعلی'},{key:'after',label:'استاد پیشنهادی'}],
+      rows:v.changes.map(x=>({...x,label:x.course})),renderCell:(row,col)=>row[col.key]}));
+    status.after(changes);
+  }
   byId('timetablePublish').disabled=s.busy||!v?.valid;
   byId('timetableSave').disabled=s.busy;
   byId('timetableGenerate').disabled=s.busy;
@@ -332,7 +361,7 @@ async function saveTimetable(publish){
   try{
     const r=await ttApi(s,publish?'publish':'','POST',{draft:s.draft,revision:s.revision});
     if(s!==timetableState)return;
-    s.revision=r.revision;s.published=r.published;if(version===s.version)s.dirty=false;
+    s.revision=r.revision;s.published=r.published;s.publishedStale=r.published_stale;if(version===s.version)s.dirty=false;
     s.notice=publish?'برنامه زمانی تأیید و اعمال شد.':'پیش‌نویس ذخیره شد.';
     if(publish)await reloadModernData();
     updateTimetableStatus();
@@ -349,10 +378,52 @@ async function generateTimetable(){
     if(s!==timetableState)return;
     s.notice=result.message??(result.errors??[]).join('\n');
     if(result.status==='complete'&&version===s.version){
-      s.draft.entries=result.entries;s.view='classes';s.notice='برنامه زمانی تولید شد.';ttChanged();
+      s.draft.entries=result.entries;s.view='classes';s.notice='برنامه زمانی تولید شد. امتیاز هزینه: '+timetableNumber(result.score??0);ttChanged();
     }else if(result.status==='complete')s.notice='تنظیمات هنگام محاسبه تغییر کرده است؛ دوباره تولید کنید.';
+    else if(result.status==='incomplete'&&version===s.version&&result.entries?.length&&confirm('برنامه کامل یافت نشد. پیش‌نویس جزئی جایگزین شود؟')){s.draft.entries=result.entries;s.view='classes';ttChanged();}
     else if(result.status==='cancelled')s.notice='محاسبه لغو شد.';
     else if(result.status==='invalid'&&!s.notice)s.notice='محدودیت‌ها ناسازگار هستند.';
   }catch(e){s.notice=e.message;}
   finally{if(s===timetableState){s.busy=false;renderTimetable();scheduleTimetableValidation();}}
+}
+
+function renderPersonalTimetable(){
+  const s=timetableState,root=byId('timetableContent');timetableDestroy(timetableSelects);root.replaceChildren();
+  root.append(timetableSelect('سال تحصیلی',academicYearTable.rows.map(y=>({value:y.id,label:y.name})),s.year,v=>loadTimetable(Number(v))));
+  if(s.data.status!=='published'){root.append(timetableElement('p',s.data.status==='stale'?'برنامه نیازمند بازبینی مدیریت است.':'برنامه تأییدشده موجود نیست.'));return;}
+  const d=s.data;
+  root.append(MatrixTable.render({label:'روز',columns:Array.from({length:Math.max(...d.periods)},(_,key)=>({key,label:'زنگ '+timetableNumber(key+1)})),rows:timetableDays.map((label,key)=>({label,key})),renderCell:(row,col)=>{
+    const e=d.entries.find(x=>x.day===row.key&&x.period===col.key);
+    return ttReadCell(e?.class_name,e?.subject_name);
+  }}));
+  root.append(timetableButton('چاپ برنامه شخصی',()=>openExistingPreview('/timetable-print.html?year='+s.year+'&mode=personal')));
+}
+function ttReadCell(primary,secondary){
+  const block=timetableElement('div',null,'ui-matrix-cell');
+  block.append(timetableElement('span',primary??'—'),timetableElement('small',secondary??''));return block;
+}
+function renderPublishedTimetable(root){
+  const s=timetableState,d=s.published;
+  if(!d)return;
+  if(s.publishedStale){root.append(timetableElement('p','نسخه تأییدشده با اطلاعات فعلی سازگار نیست. برای انتشار دوباره، پیش‌نویس را تنظیم کنید.'));return;}
+  const classes=ttClasses();
+  if(!classes.some(c=>c.id===s.classId))s.classId=classes[0]?.id;
+  const mode=s.publishedMode??'class';
+  root.append(timetableSelect('نمای برنامه',[{value:'class',label:'صنف'},{value:'staff',label:'اساتید'}],mode,v=>{s.publishedMode=v;renderTimetable();}));
+  if(mode==='class'){
+    root.append(timetableSelect('صنف',classes.map(c=>({value:c.id,label:c.name})),s.classId,v=>{s.classId=Number(v);renderTimetable();}));
+    root.append(MatrixTable.render({label:'روز',columns:Array.from({length:Math.max(...d.periods)},(_,key)=>({key,label:'زنگ '+timetableNumber(key+1)})),rows:timetableDays.map((label,key)=>({label,key})),renderCell:(row,col)=>{
+      const e=d.entries.find(x=>x.class_id===s.classId&&x.day===row.key&&x.period===col.key);
+      return ttReadCell(ttSubject(e?.subject_id)?.name,d.teachers.find(t=>t.teacher_id===e?.teacher_id)?.display_name|| (e?ttName(e.teacher_id):''));
+    }}));
+  }else{
+    const offset=c=>d.shifts.find(x=>x.shift===String(c?.shift??''))?.offset??0;
+    const max=Math.max(0,...classes.map(offset)),groups=[],columns=[];
+    d.periods.forEach((n,day)=>{if(n){groups.push({label:timetableDays[day],count:n+max});for(let period=0;period<n+max;period++)columns.push({day,period,label:timetableNumber(period+1)});}});
+    root.append(MatrixTable.render({label:'استاد',groups,columns,rows:teacherTable.rows.map(t=>({key:t.id,label:t.fullName})),renderCell:(row,col)=>{
+      const e=d.entries.find(x=>x.teacher_id===row.key&&x.day===col.day&&x.period+offset(ttClass(x.class_id))===col.period);
+      return ttReadCell(ttClass(e?.class_id)?.name,ttSubject(e?.subject_id)?.name);
+    }}));
+  }
+  root.append(timetableButton('چاپ برنامه',()=>openExistingPreview('/timetable-print.html?year='+s.year+'&mode='+mode+(mode==='class'?'&class_id='+s.classId:''))));
 }

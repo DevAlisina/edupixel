@@ -153,7 +153,7 @@ function canWriteSubject(classId,subjectId){
 }
 
 function allowedPage(destination){
-  return !!modernAccount&&(modernAccount.is_admin||['dashboard','help','students','classes','class-records','student-records','student-profile','enrollments','enrollment-profile','attendance','grades','extended','password'].includes(destination));
+  return !!modernAccount&&(modernAccount.is_admin||['dashboard','help','students','classes','class-records','student-records','student-profile','enrollments','enrollment-profile','attendance','grades','extended','password','timetable'].includes(destination));
 }
 
 function canEditPage(page){
@@ -172,7 +172,7 @@ function configureRole(){
   byId('profileUsername').textContent=modernAccount.username;
   refreshAccountAvatar();
   if(admin)return;
-  const hide=['school-settings','teachers','academic-years','subjects','class-subjects','timetable','users','settings','report/grade12-summary','students/new','enrollments/new','teachers/new','academic-years/new','classes/new','subjects/new','class-subjects/new'];
+  const hide=['school-settings','teachers','academic-years','subjects','class-subjects','users','settings','report/grade12-summary','students/new','enrollments/new','teachers/new','academic-years/new','classes/new','subjects/new','class-subjects/new'];
   for(const id of hide)document.querySelectorAll('[data-target="'+id+'"]').forEach(el=>el.hidden=true);
   for(const id of ['teacherEmptyAdd','academicYearEmptyAdd','subjectEmptyAdd','classEmptyAdd','studentEmptyAdd','enrollmentEmptyAdd'])byId(id)?.setAttribute('hidden','');
   profileToolbar.setActions([{label:'سوانح',run:()=>openStudentRecordPreview(profileId)}]);

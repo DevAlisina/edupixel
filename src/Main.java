@@ -169,6 +169,9 @@ public class Main {
     private static void authorizeTeacher(HttpExchange ex, Auth.Account user, boolean read) throws SQLException {
         String path = ex.getRequestURI().getPath();
         if (path.startsWith("/api/auth/") || (read && path.equals("/api/ui-settings"))) return;
+        if(read && path.matches("/api/timetables/[0-9]+/personal")) {
+            requireScope(Access.years(user),parseParamLong(path.split("/")[3],"academic_year_id"));return;
+        }
         if (!path.startsWith("/api/")) {
             if (!read) throw new Access.Denied();
             var query = parseQuery(ex);
@@ -776,15 +779,18 @@ public class Main {
     }
 
     private static void timetables(HttpExchange ex) throws Exception {
-        if (!ACCOUNT.get().admin()) throw new Access.Denied();
         String sub=subPath(ex,"/api/timetables");
-        if(sub==null || !sub.matches("/[0-9]+(?:/(validate|generate|status|cancel|publish))?")) {
+        if(sub==null || !sub.matches("/[0-9]+(?:/(validate|generate|status|cancel|publish|personal))?")) {
             notFound(ex); return;
         }
         String[] parts=sub.substring(1).split("/");
         long year=parseParamLong(parts[0],"academic_year_id");
         String action=parts.length==1?"":parts[1];
         String method=ex.getRequestMethod();
+        if(action.equals("personal")&&"GET".equals(method)&&!ACCOUNT.get().admin()) {
+            sendJson(ex,200,Timetable.personal(year,ACCOUNT.get().teacherId()));return;
+        }
+        if(!ACCOUNT.get().admin())throw new Access.Denied();
         if("GET".equals(method)) {
             if(action.isEmpty()) sendJson(ex,200,Timetable.load(year));
             else if(action.equals("status")) sendJson(ex,200,Timetable.status(year));

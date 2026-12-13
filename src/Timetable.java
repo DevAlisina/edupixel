@@ -59,8 +59,47 @@ final class Timetable {
         var result=new LinkedHashMap<String,Object>();
         result.put("revision",row.get("revision"));
         result.put("draft",MiniJson.parseObject((String)row.get("draft")));
-        if(row.get("published")!=null) result.put("published",MiniJson.parseObject((String)row.get("published")));
+        if(row.get("published")!=null) {
+            var published=MiniJson.parseObject((String)row.get("published"));
+            result.put("published",published);
+            result.put("published_stale",stale(conn,year,published));
+        }
         return result;
+    }
+    private static String structure(TimetableSolver.Problem p) {
+        return MiniJson.stringify(p.classes.values().stream().map(c->List.of(id(c,"id"),
+            string(c.get("grade_level")),string(c.get("shift")))).toList());
+    }
+    private static boolean stale(Connection conn,long year,Map<String,Object> published) throws SQLException {
+        try {
+            var p=problem(conn,year,published);
+            if(published.containsKey("structure")&&!structure(p).equals(published.get("structure")))return true;
+            if(!Boolean.TRUE.equals(p.validate(true).get("valid")))return true;
+            var expected=new HashMap<TimetableSolver.Course,Long>();
+            for(var e:p.entries)expected.put(e.course(),e.teacher());
+            var actual=new HashMap<TimetableSolver.Course,Long>();
+            for(var row:Database.queryList(conn,"SELECT cs.class_id,cs.subject_id,cs.teacher_id FROM class_subjects cs JOIN classes c ON c.id=cs.class_id WHERE c.academic_year_id=?",year)) {
+                if(row.get("teacher_id")==null)return true;
+                actual.put(new TimetableSolver.Course(id(row,"class_id"),id(row,"subject_id")),id(row,"teacher_id"));
+            }
+            return !expected.equals(actual);
+        } catch(IllegalArgumentException e){return true;}
+    }
+    static Map<String,Object> personal(long year,long teacher) throws SQLException {
+        try(Connection conn=Database.connect()) {
+            var stored=stored(conn,year);
+            if(!stored.containsKey("published"))return Map.of("status","unpublished");
+            if(Boolean.TRUE.equals(stored.get("published_stale")))return Map.of("status","stale");
+            var plan=object(stored.get("published"));
+            var p=problem(conn,year,plan);
+            var entries=new ArrayList<Map<String,Object>>();
+            for(var e:p.entries)if(e.teacher()==teacher)entries.add(Map.of(
+                "day",e.day(),"period",e.period()+p.offset(e.course().classId()),
+                "class_name",p.name(p.classes.get(e.course().classId())),
+                "subject_name",p.name(p.subjects.get(e.course().subjectId()))));
+            int offset=p.classes.keySet().stream().mapToInt(p::offset).max().orElse(0);
+            return Map.of("status","published","periods",Arrays.stream(p.periods).map(n->n==0?0:n+offset).boxed().toList(),"entries",entries);
+        }
     }
     static Map<String,Object> load(long year) throws SQLException {
         try(Connection conn=Database.connect()) {return stored(conn,year);}
@@ -93,6 +132,21 @@ final class Timetable {
         result.put("errors",errors);
         result.put("valid",errors.isEmpty()&&list(result.get("missing")).isEmpty());
         result.put("removable_connections",removable);
+        var current=new HashMap<TimetableSolver.Course,Map<String,Object>>();
+        for(var row:Database.queryList(conn,"SELECT cs.class_id,cs.subject_id,cs.teacher_id FROM class_subjects cs JOIN classes c ON c.id=cs.class_id WHERE c.academic_year_id=?",year))
+            current.put(new TimetableSolver.Course(id(row,"class_id"),id(row,"subject_id")),row);
+        var proposed=new LinkedHashMap<TimetableSolver.Course,Long>();
+        for(var e:p.entries)proposed.putIfAbsent(e.course(),e.teacher());
+        var changes=new ArrayList<Map<String,Object>>();
+        for(var e:proposed.entrySet()) {
+            var before=current.get(e.getKey());
+            Long old=before==null||before.get("teacher_id")==null?null:id(before,"teacher_id");
+            if(!Objects.equals(old,e.getValue()))changes.add(Map.of("course",p.label(e.getKey()),
+                "before",old==null?"—":p.teacherName(old),"after",p.teacherName(e.getValue())));
+        }
+        for(var row:obsolete)changes.add(Map.of("course",p.label(new TimetableSolver.Course(id(row,"class_id"),id(row,"subject_id"))),
+            "before","اتصال موجود","after","حذف اتصال"));
+        result.put("changes",changes);
         return result;
     }
     static Map<String,Object> validate(long year,Map<String,Object> draft) throws SQLException {
@@ -117,11 +171,13 @@ final class Timetable {
                     """,e.getKey().classId(),e.getKey().subjectId(),e.getValue());
             }
             String json=MiniJson.stringify(draft);
+            var snapshot=new LinkedHashMap<>(draft);
+            snapshot.put("structure",structure(p));
             Database.execute(conn,"""
                 INSERT INTO timetable_plans(academic_year_id,revision,draft,published) VALUES(?,1,?,?)
                 ON CONFLICT(academic_year_id) DO UPDATE SET revision=revision+1,draft=excluded.draft,
                 published=COALESCE(excluded.published,timetable_plans.published)
-                """,year,json,publish?json:null);
+                """,year,json,publish?MiniJson.stringify(snapshot):null);
             return stored(conn,year);
         });
     }
