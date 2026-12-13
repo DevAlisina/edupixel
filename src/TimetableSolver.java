@@ -278,6 +278,104 @@ final class TimetableSolver {
             if(balanceWeight>0)eligible.sort(Comparator.comparingDouble(t->(double)state.load.getOrDefault(t,0)/Math.max(1,capacities.get(t))));
             return eligible;
         }
+        private boolean regularCalendar() {
+            return entries.stream().noneMatch(e->e.locked()||e.timeLocked())
+                &&classes.keySet().stream().map(this::offset).distinct().count()<=1
+                &&policies.values().stream().allMatch(p->p.unavailable().isEmpty()&&p.daily()>=Arrays.stream(periods).max().orElse(0));
+        }
+        // Assign complete courses before coloring the class/teacher multigraph.
+        // A regular bipartite graph decomposes into perfect matchings, one for each time slot.
+        private State colorSchedule(Random random,long deadline) {
+            var courseOrder=new ArrayList<>(needs.keySet());
+            Collections.shuffle(courseOrder,random);
+            courseOrder.sort(Comparator.comparingDouble(c->(double)candidates.get(c).size()/needs.get(c)));
+            int n=courseOrder.size(),depth=0,steps=0;
+            var assignments=new HashMap<Course,Long>();
+            var loads=new HashMap<Long,Integer>();
+            var frames=new ArrayList<List<Long>>();
+            int[] next=new int[n];
+            while(depth>=0&&depth<n&&steps++<Math.max(10000,n*100)&&System.nanoTime()<deadline&&!Thread.currentThread().isInterrupted()) {
+                Course c=courseOrder.get(depth);
+                if(frames.size()==depth) {
+                    var choices=new ArrayList<>(candidates.get(c));
+                    Collections.shuffle(choices,random);
+                    choices.sort(Comparator.comparingDouble(t->(double)loads.getOrDefault(t,0)/Math.max(1,capacities.get(t))));
+                    frames.add(choices);next[depth]=0;
+                }
+                var choices=frames.get(depth);
+                if(next[depth]>=choices.size()) {
+                    frames.removeLast();depth--;
+                    if(depth>=0){Course previous=courseOrder.get(depth);long t=assignments.remove(previous);loads.merge(t,-needs.get(previous),Integer::sum);}
+                    continue;
+                }
+                long t=choices.get(next[depth]++);
+                if(loads.getOrDefault(t,0)+needs.get(c)>capacities.get(t))continue;
+                assignments.put(c,t);loads.merge(t,needs.get(c),Integer::sum);depth++;
+            }
+            if(depth!=n)return null;
+            var classIds=new ArrayList<>(classes.keySet());
+            var teacherIds=new ArrayList<>(teachers.keySet());
+            var classIndex=new HashMap<Long,Integer>();
+            var teacherIndex=new HashMap<Long,Integer>();
+            for(int i=0;i<classIds.size();i++)classIndex.put(classIds.get(i),i);
+            for(int i=0;i<teacherIds.size();i++)teacherIndex.put(teacherIds.get(i),i);
+            int size=Math.max(classIds.size(),teacherIds.size());
+            // Dummy edges regularize the graph, including unused teachers and empty periods.
+            int[][] multiplicity=new int[size][size];
+            int[] left=new int[size],right=new int[size];
+            var real=new HashMap<Long,List<Course>>();
+            for(var c:courseOrder){
+                int i=classIndex.get(c.classId()),j=teacherIndex.get(assignments.get(c)),count=needs.get(c);
+                multiplicity[i][j]+=count;left[i]+=count;right[j]+=count;
+                var lessons=real.computeIfAbsent((long)i*size+j,k->new ArrayList<>());
+                for(int k=0;k<count;k++)lessons.add(c);
+            }
+            for(int i=0,j=0;i<size;i++)while(left[i]<slots){
+                while(j<size&&right[j]==slots)j++;
+                if(j>=size)throw new IllegalStateException("Invalid matching degree");
+                int count=Math.min(slots-left[i],slots-right[j]);
+                multiplicity[i][j]+=count;left[i]+=count;right[j]+=count;
+            }
+            var times=new ArrayList<int[]>();
+            for(int d=0;d<6;d++)for(int p=0;p<periods[d];p++)times.add(new int[]{d,p});
+            // Alternate days before filling the next period to spread repeated subjects.
+            times.sort(Comparator.comparingInt(t->t[1]));
+            var state=new State();
+            for(var time:times) {
+                if(System.nanoTime()>=deadline||Thread.currentThread().isInterrupted())return null;
+                int[] matched=new int[size];Arrays.fill(matched,-1);
+                var order=new ArrayList<Integer>();
+                for(int i=0;i<size;i++)order.add(i);
+                Collections.shuffle(order,random);
+                for(int i:order)if(!augment(i,multiplicity,matched,new boolean[size],size,random))return null;
+                for(int j=0;j<size;j++){
+                    int i=matched[j];multiplicity[i][j]--;
+                    var lessons=real.get((long)i*size+j);
+                    if(lessons==null||lessons.isEmpty())continue;
+                    int best=0,cost=Integer.MAX_VALUE;
+                    for(int k=0;k<lessons.size();k++){
+                        var c=lessons.get(k);
+                        var e=new Entry(c,teacherIds.get(j),time[0],time[1],false,false);
+                        int score=state.slotCost(e);
+                        if(score<cost){cost=score;best=k;}
+                    }
+                    var c=lessons.remove(best);
+                    var e=new Entry(c,teacherIds.get(j),time[0],time[1],false,false);
+                    if(state.check(e)!=null)return null;state.add(e);
+                }
+            }
+            return state;
+        }
+        private boolean augment(int i,int[][] graph,int[] matched,boolean[] seen,int size,Random random){
+            int start=random.nextInt(size);
+            for(int k=0;k<size;k++){
+                int j=(start+k)%size;
+                if(graph[i][j]==0||seen[j])continue;
+                seen[j]=true;
+                if(matched[j]<0||augment(matched[j],graph,matched,seen,size,random)){matched[j]=i;return true;}
+            }
+            return false;
+        }
         Map<String,Object> solve() {return solve(new Random());}
         Map<String,Object> solve(Random random) {
             var initial=new State();
@@ -299,6 +397,16 @@ final class TimetableSolver {
             long deadline=System.nanoTime()+seconds*1_000_000_000L;
             List<Entry> best=List.copyOf(initial.result); long bestScore=Long.MAX_VALUE;
             boolean complete=false; int visited=0;
+            if(regularCalendar()) {
+                for(int attempt=0;attempt<4&&System.nanoTime()<deadline&&!Thread.currentThread().isInterrupted();attempt++){
+                    State colored=colorSchedule(random,deadline);
+                    if(colored==null)continue;
+                    long score=colored.score();
+                    if(!complete||score<bestScore){best=List.copyOf(colored.result);bestScore=score;}
+                    complete=true;
+                }
+                if(complete)return Map.of("status","complete","entries",best.stream().map(Entry::json).toList(),"score",bestScore,"visited",visited);
+            }
             for(int attempt=0;attempt<24&&System.nanoTime()<deadline&&!Thread.currentThread().isInterrupted();attempt++){
                 var state=new State();initial.result.forEach(state::add);
                 var order=new ArrayList<>(needs.keySet());
