@@ -80,13 +80,13 @@ function scheduleTimetableValidation(){
     try {
       const result=await ttApi(s,'validate','POST',{draft:s.draft});
       if(s!==timetableState||token!==timetableValidationToken||version!==s.version)return;
-      s.validation=result;s.error='';
+      s.validation=result;s.error='';if('published_stale' in result)s.publishedStale=result.published_stale;
     }catch(e){if(s!==timetableState||token!==timetableValidationToken)return;s.error=e.message;}
     updateTimetableStatus();
   },180);
 }
 async function openTimetable(){
-  if(timetableState){if(timetableState.personal){await loadTimetable(timetableState.year);return;}renderTimetable();scheduleTimetableValidation();return;}
+  if(timetableState){if(timetableState.personal||(!timetableState.dirty&&!timetableState.busy)){await loadTimetable(timetableState.year);return;}renderTimetable();scheduleTimetableValidation();return;}
   const year=Number(workspaceYear.value||academicYearTable.rows[0]?.id);
   if(!year){byId('timetableContent').textContent='ابتدا سال تحصیلی را ایجاد کنید.';return;}
   await loadTimetable(year);
@@ -105,7 +105,7 @@ async function loadTimetable(year){
     const r=await ttApi({year});
     if(token!==timetableLoadToken)return;
     timetableState={year,revision:r.revision,draft:r.draft,published:r.published,publishedStale:r.published_stale,view:'settings',classId:null,teacherId:null,
-      version:0,dirty:false,busy:false,validation:null,error:'',notice:''};
+      version:0,dirty:!!r.removed_references,busy:false,validation:null,error:'',notice:r.removed_references?'ارجاع‌های حذف‌شده از پیش‌نویس پاک شده‌اند: '+timetableNumber(r.removed_references):''};
     renderTimetable();scheduleTimetableValidation();
   }catch(e){if(token===timetableLoadToken)byId('timetableContent').textContent=e.message;}
 }
@@ -340,11 +340,16 @@ function updateTimetableStatus(){
   else if(!s.error)messages.push('در حال بررسی محدودیت‌ها…');
   status.textContent=messages.filter(Boolean).join('\n');
   byId('timetableChanges')?.remove();
-  if(v?.changes?.length){
+  if(v?.changes?.length||v?.slot_changes?.length){
     const changes=document.createElement('details');changes.id='timetableChanges';
-    changes.append(timetableElement('summary','تغییرات اتصال‌های تدریس ('+timetableNumber(v.changes.length)+')'));
+    changes.append(timetableElement('summary','تغییرات اتصال‌های تدریس ('+timetableNumber((v.changes??[]).length)+')'));
     changes.append(MatrixTable.render({label:'صنف — مضمون',columns:[{key:'before',label:'استاد فعلی'},{key:'after',label:'استاد پیشنهادی'}],
       rows:v.changes.map(x=>({...x,label:x.course})),renderCell:(row,col)=>row[col.key]}));
+    if(v.slot_changes?.length){
+      changes.append(timetableElement('h2','تغییر زنگ‌ها نسبت به نسخه تأییدشده'));
+      changes.append(MatrixTable.render({label:'صنف — زمان',columns:[{key:'before',label:'قبلی'},{key:'after',label:'پیشنهادی'}],
+        rows:v.slot_changes.map(x=>({...x,label:x.class+' — '+timetableDays[x.day]+'، '+timetableNumber(x.period+1)})),renderCell:(row,col)=>row[col.key]}));
+    }
     status.after(changes);
   }
   byId('timetablePublish').disabled=s.busy||!v?.valid;

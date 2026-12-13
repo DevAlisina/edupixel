@@ -58,13 +58,43 @@ final class Timetable {
         var row=rs.getFirst();
         var result=new LinkedHashMap<String,Object>();
         result.put("revision",row.get("revision"));
-        result.put("draft",MiniJson.parseObject((String)row.get("draft")));
+        var draft=MiniJson.parseObject((String)row.get("draft"));
+        int removed=pruneDraft(conn,year,draft);
+        result.put("draft",draft);
+        if(removed>0)result.put("removed_references",removed);
         if(row.get("published")!=null) {
             var published=MiniJson.parseObject((String)row.get("published"));
             result.put("published",published);
             result.put("published_stale",stale(conn,year,published));
         }
         return result;
+    }
+    private static int pruneDraft(Connection conn,long year,Map<String,Object> draft) throws SQLException {
+        var classes=new HashMap<Long,String>();
+        for(var c:Database.queryList(conn,"SELECT id,grade_level FROM classes WHERE academic_year_id=?",year))
+            classes.put(id(c,"id"),string(c.get("grade_level")));
+        var teachers=new HashSet<Long>();
+        for(var t:Database.queryList(conn,"SELECT id FROM teachers"))teachers.add(id(t,"id"));
+        var subjects=new HashSet<Long>();
+        for(var t:Database.queryList(conn,"SELECT id FROM subjects"))subjects.add(id(t,"id"));
+        int removed=0;
+        for(String key:List.of("curriculum","qualifications","teachers","entries","assignments")){
+            var records=new ArrayList<Map<String,Object>>();
+            for(var row:rows(draft.get(key))){
+                if((row.containsKey("teacher_id")&&!teachers.contains(id(row,"teacher_id")))||
+                   (row.containsKey("subject_id")&&!subjects.contains(id(row,"subject_id")))||
+                   (row.containsKey("class_id")&&!classes.containsKey(id(row,"class_id")))){removed++;continue;}
+                if(key.equals("teachers")){
+                    var copy=new LinkedHashMap<>(row);
+                    var allowed=list(row.get("classes"));
+                    var remaining=allowed.stream().filter(c->classes.containsKey(number(c))).toList();
+                    if(!allowed.isEmpty())copy.put("restrict_classes",true);
+                    removed+=allowed.size()-remaining.size();copy.put("classes",remaining);records.add(copy);
+                }else records.add(row);
+            }
+            draft.put(key,records);
+        }
+        return removed;
     }
     private static String structure(TimetableSolver.Problem p) {
         return MiniJson.stringify(p.classes.values().stream().map(c->List.of(id(c,"id"),
@@ -172,6 +202,30 @@ final class Timetable {
         for(var row:obsolete)changes.add(Map.of("course",p.label(new TimetableSolver.Course(id(row,"class_id"),id(row,"subject_id"))),
             "before","اتصال موجود","after","حذف اتصال"));
         result.put("changes",changes);
+        var plans=Database.queryList(conn,"SELECT published FROM timetable_plans WHERE academic_year_id=?",year);
+        if(!plans.isEmpty()&&plans.getFirst().get("published")!=null) {
+            var previous=MiniJson.parseObject((String)plans.getFirst().get("published"));
+            result.put("published_stale",stale(conn,year,previous));
+            var oldSlots=new HashMap<TimetableSolver.Position,Map<String,Object>>();
+            for(var e:rows(previous.get("entries")))oldSlots.put(new TimetableSolver.Position(id(e,"class_id"),
+                integer(e.get("day"),0,5),integer(e.get("period"),0,15)),e);
+            var slotChanges=new ArrayList<Map<String,Object>>();
+            for(var e:p.entries){
+                var key=new TimetableSolver.Position(e.course().classId(),e.day(),e.period());
+                var old=oldSlots.remove(key);
+                if(old==null||id(old,"subject_id")!=e.course().subjectId()||id(old,"teacher_id")!=e.teacher()){
+                    String before=old==null?"—":p.name(p.subjects.get(id(old,"subject_id")))+" / "+p.teacherName(id(old,"teacher_id"));
+                    slotChanges.add(Map.of("class",p.name(p.classes.get(e.course().classId())),"day",e.day(),"period",e.period(),
+                        "before",before,"after",p.name(p.subjects.get(e.course().subjectId()))+" / "+p.teacherName(e.teacher())));
+                }
+            }
+            for(var item:oldSlots.entrySet()){
+                var old=item.getValue();var key=item.getKey();
+                slotChanges.add(Map.of("class",p.name(p.classes.get(key.resource())),"day",key.day(),"period",key.period(),
+                    "before",p.name(p.subjects.get(id(old,"subject_id")))+" / "+p.teacherName(id(old,"teacher_id")),"after","—"));
+            }
+            result.put("slot_changes",slotChanges);
+        }
         return result;
     }
     static Map<String,Object> validate(long year,Map<String,Object> draft) throws SQLException {

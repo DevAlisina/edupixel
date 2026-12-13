@@ -40,6 +40,17 @@ public class LifecycleTest {
         try{Timetable.save(999,1,draft,true);throw new AssertionError("Invalid timetable published");}
         catch(IllegalArgumentException expected){}
         if(Timetable.number(Timetable.load(999).get("revision"))!=1)throw new AssertionError("Invalid publication changed revision");
+        var report=Timetable.report(999);
+        if(!"published".equals(report.get("status"))||Timetable.rows(report.get("entries")).size()!=4)
+            throw new AssertionError("Approved report missing lessons");
+        var own=Timetable.personal(999,901);
+        if(!"published".equals(own.get("status"))||Timetable.rows(own.get("entries")).size()!=2)
+            throw new AssertionError("Personal timetable scope failed");
+        Database.execute("UPDATE class_subjects SET teacher_id=902 WHERE id=901");
+        if(!Boolean.TRUE.equals(Timetable.load(999).get("published_stale"))||!"stale".equals(Timetable.personal(999,901).get("status")))
+            throw new AssertionError("Modified operational assignment did not invalidate publication");
+        Database.execute("UPDATE class_subjects SET teacher_id=901 WHERE id=901");
+        if(Boolean.TRUE.equals(Timetable.load(999).get("published_stale")))throw new AssertionError("Restored assignment remains stale");
         System.out.println("Timetable scheduling and publication passed");
     }
 

@@ -1,0 +1,26 @@
+name: Timetable platform packages
+on:
+  push:
+    branches: [experimental]
+    paths:
+      - '.github/workflows/timetable-platforms.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  jvm:
+    uses: ./.github/workflows/fat-jar.yml
+  windows:
+    needs: jvm
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86, x64]
+    uses: ./.github/workflows/windows-portable.yml
+    with:
+      architecture: ${{ matrix.arch }}
+  android-native:
+    uses: ./.github/workflows/android-native.yml
+  android-apk:
+    needs: android-native
+    uses: ./.github/workflows/android-app.yml
